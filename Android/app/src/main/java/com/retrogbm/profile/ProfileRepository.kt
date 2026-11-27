@@ -2,6 +2,7 @@ package com.retrogbm.profile
 
 import android.util.Log
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
 import java.io.File
 import java.io.IOException
 
@@ -46,11 +47,26 @@ class ProfileRepository {
         }
     }
 
+    // Older profiles kept the ROM folder under "options". Read it once so it can be moved into the settings
+    fun loadLegacyRomDirectory(path: String): String? {
+        val file = File(path)
+        if (!file.exists()) {
+            return null
+        }
+
+        return try {
+            val root = JsonParser.parseString(file.readText())
+            val options = if (root.isJsonObject) root.asJsonObject.get("options") else null
+            val romDirectories = if (options != null && options.isJsonObject) options.asJsonObject.get("romDirectories") else null
+            if (romDirectories != null && romDirectories.isJsonPrimitive) romDirectories.asString else null
+        } catch (e: Exception) {
+            Log.e("ProfileRepository", "Error reading the ROM directory from the profile", e)
+            null
+        }
+    }
+
     private fun createNewProfile(file: File): ProfileData {
         val profile = ProfileData(
-            options = ProfileOptions(
-                romDirectories = ""
-            ),
             gameData = mutableListOf()
         )
 
