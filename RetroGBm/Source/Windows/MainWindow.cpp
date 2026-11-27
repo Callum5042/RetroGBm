@@ -468,11 +468,11 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 		case m_MenuOptionsDmgColours:
 		{
-			auto& enabled = m_Application->ProfileDataList.options.dmg_colourisation;
+			auto& enabled = m_Application->AppSettings.dmg_colourisation;
 			enabled = !enabled;
 			if (auto emulator = m_Application->GetEmulator()) emulator->SetDmgColourisation(enabled);
 			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsDmgColours, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
-			SaveProfile("profile.json", m_Application->ProfileDataList);
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
@@ -787,8 +787,8 @@ void MainWindow::OpenDialogRomDirectory()
 	std::string path;
 	if (OpenFileDialogRomDirectory(&path))
 	{
-		m_Application->ProfileDataList.options.rom_directories = path;
-		SaveProfile("profile.json", m_Application->ProfileDataList);
+		m_Application->AppSettings.rom_directories = path;
+		SaveSettings("settings.json", m_Application->AppSettings);
 
 		m_RomPath = path;
 		this->RefreshRomList();
@@ -806,7 +806,7 @@ std::filesystem::path MainWindow::GetRomListItemPath(int row)
 	ListView_GetItemText(m_ListHwnd, row, 0, buf, MAX_PATH);
 
 	// The list is filled from the ROM directory in the profile
-	const std::string& directory = m_Application->ProfileDataList.options.rom_directories;
+	const std::string& directory = m_Application->AppSettings.rom_directories;
 	std::filesystem::path path = directory.empty() ? m_RomPath : std::filesystem::path(directory);
 	return path / buf;
 }
@@ -1220,16 +1220,16 @@ void MainWindow::HandleKey(bool state, WORD scancode)
 		return;
 	}
 
-	const UINT key_a = this->m_Application->ProfileDataList.options.key_a;
-	const UINT key_b = this->m_Application->ProfileDataList.options.key_b;
+	const UINT key_a = this->m_Application->AppSettings.key_a;
+	const UINT key_b = this->m_Application->AppSettings.key_b;
 
-	const UINT key_start = this->m_Application->ProfileDataList.options.key_start;
-	const UINT key_select = this->m_Application->ProfileDataList.options.key_select;
+	const UINT key_start = this->m_Application->AppSettings.key_start;
+	const UINT key_select = this->m_Application->AppSettings.key_select;
 
-	const UINT key_up = this->m_Application->ProfileDataList.options.key_up;
-	const UINT key_down = this->m_Application->ProfileDataList.options.key_down;
-	const UINT key_left = this->m_Application->ProfileDataList.options.key_left;
-	const UINT key_right = this->m_Application->ProfileDataList.options.key_right;
+	const UINT key_up = this->m_Application->AppSettings.key_up;
+	const UINT key_down = this->m_Application->AppSettings.key_down;
+	const UINT key_left = this->m_Application->AppSettings.key_left;
+	const UINT key_right = this->m_Application->AppSettings.key_right;
 
 	UINT key = MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK_EX);
 	if (state)
@@ -1391,7 +1391,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsStretchDisplay, L"Stretch Display");
 	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
-	AppendMenuW(m_OptionsMenuItem, (m_Application->ProfileDataList.options.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkHost, L"Network Host");
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkConnect, L"Network Connect");
@@ -1488,9 +1488,9 @@ void MainWindow::CreateRomListWindow()
 		std::vector<std::wstring> history;
 
 		std::string path;
-		if (!m_Application->ProfileDataList.options.rom_directories.empty())
+		if (!m_Application->AppSettings.rom_directories.empty())
 		{
-			path = m_Application->ProfileDataList.options.rom_directories;
+			path = m_Application->AppSettings.rom_directories;
 		}
 
 		for (const auto& entry : std::filesystem::directory_iterator(path))

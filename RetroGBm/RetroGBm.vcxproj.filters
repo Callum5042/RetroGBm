@@ -84,6 +84,9 @@
     <ClCompile Include="Source\ProfileParser.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\SettingsParser.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\Render\DisplayOutput.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -171,6 +174,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\ProfileParser.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\SettingsParser.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\json.hpp">

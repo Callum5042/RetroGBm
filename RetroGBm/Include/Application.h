@@ -24,6 +24,7 @@
 #include "Networking/WinNetworkOutput.h"
 
 #include "ProfileParser.h"
+#include "SettingsParser.h"
 
 class Emulator;
 
@@ -74,6 +75,7 @@ public:
 
 	// Profile Data
 	ProfileData ProfileDataList;
+	Settings AppSettings;
 	std::chrono::steady_clock::time_point CurrentTimeStamp;
 	std::string CurrentFilename;
 	std::string Checksum;

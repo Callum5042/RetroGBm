@@ -144,7 +144,7 @@ void Application::LoadRom(const std::string& file)
 
 	bool enable_bootrom = !SkipBootRom;
 	m_Emulator->SetBootRom(enable_bootrom);
-	m_Emulator->SetDmgColourisation(ProfileDataList.options.dmg_colourisation);
+	m_Emulator->SetDmgColourisation(AppSettings.dmg_colourisation);
 
 	std::filesystem::path battery_path = "RomData";
 	std::filesystem::create_directories(battery_path);
@@ -434,6 +434,9 @@ void Application::Init()
 {
 	// Load the profile json
 	ProfileDataList = ParseProfile("profile.json");
+
+	// Load the device settings, moving them out of an older profile if needed
+	AppSettings = ParseSettings("settings.json", "profile.json");
 
 	// Render device
 	m_RenderDevice = std::make_unique<Render::RenderDevice>();

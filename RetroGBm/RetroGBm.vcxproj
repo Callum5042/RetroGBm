@@ -150,6 +150,7 @@
     <ClCompile Include="Source\Audio\XAudio2Output.cpp" />
     <ClCompile Include="Source\Networking\WinNetworkOutput.cpp" />
     <ClCompile Include="Source\ProfileParser.cpp" />
+    <ClCompile Include="Source\SettingsParser.cpp" />
     <ClCompile Include="Source\Render\DisplayOutput.cpp" />
     <ClCompile Include="Source\Windows\PropertiesWindow.cpp" />
     <ClCompile Include="Source\Main.cpp" />
@@ -181,6 +182,7 @@
     <ClInclude Include="Include\hashpp.h" />
     <ClInclude Include="Include\Networking\WinNetworkOutput.h" />
     <ClInclude Include="Include\ProfileParser.h" />
+    <ClInclude Include="Include\SettingsParser.h" />
     <ClInclude Include="Include\Render\DisplayOutput.h" />
     <ClInclude Include="Include\stb_image_write.h" />
     <ClInclude Include="Include\Windows\PropertiesWindow.h" />
