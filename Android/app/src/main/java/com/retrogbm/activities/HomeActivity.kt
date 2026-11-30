@@ -62,7 +62,6 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import com.retrogbm.R
-import com.retrogbm.profile.ProfileOptions
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.TimeFormatter
@@ -76,6 +75,10 @@ data class FileInfo(val fileName: String, var fileUri: Uri?)
 
 class HomeActivity : ComponentActivity() {
 
+    companion object {
+        private const val ROM_DIRECTORY_KEY = "rom_directory"
+    }
+
     // Dependency
     private val profileRepository = ProfileRepository()
 
@@ -88,19 +91,23 @@ class HomeActivity : ComponentActivity() {
         // val romPath = absolutePath?.let { "$it/ROMS" }
 
         val profileData = profileRepository.loadProfileData(profilePath)
-        val romPathIntent = intent.getStringExtra("ROM_DIRECTORY")
-        if (!romPathIntent.isNullOrEmpty()) {
-            if (profileData.options == null){
-                profileData.options = ProfileOptions(
-                    romDirectories = ""
-                )
-            }
 
-            profileData.options?.romDirectories = romPathIntent
-            profileRepository.saveProfileData(profilePath, profileData)
+        // The ROM folder is device specific, so it is kept in the settings rather than the shared profile
+        val sharedPreferences = getSharedPreferences("retrogbm_settings_prefs", MODE_PRIVATE)
+        if (!sharedPreferences.contains(ROM_DIRECTORY_KEY)) {
+            // Older versions kept it in the profile. Only a content:// URI is usable here, a
+            // profile copied from Windows holds a Windows path
+            val legacyRomPath = profileRepository.loadLegacyRomDirectory(profilePath)
+            val romDirectory = if (legacyRomPath?.startsWith("content://") == true) legacyRomPath else ""
+            sharedPreferences.edit().putString(ROM_DIRECTORY_KEY, romDirectory).apply()
         }
 
-        var romPath = profileData.options?.romDirectories
+        val romPathIntent = intent.getStringExtra("ROM_DIRECTORY")
+        if (!romPathIntent.isNullOrEmpty()) {
+            sharedPreferences.edit().putString(ROM_DIRECTORY_KEY, romPathIntent).apply()
+        }
+
+        var romPath = sharedPreferences.getString(ROM_DIRECTORY_KEY, "")
 
         if (romPath.isNullOrEmpty()) {
             romPath = absolutePath?.let { "$it/ROMS" }

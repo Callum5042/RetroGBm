@@ -28,23 +28,6 @@ void to_json(nlohmann::json& j, const ProfileGameData& p)
 	};
 }
 
-void to_json(nlohmann::json& j, const ProfileOptions& p)
-{
-	j = nlohmann::json
-	{
-		{"romDirectories", p.rom_directories},
-		{"dmgColourisation", p.dmg_colourisation},
-		{"key_a", p.key_a},
-		{"key_b", p.key_b},
-		{"key_start", p.key_start},
-		{"key_select", p.key_select},
-		{"key_up", p.key_up},
-		{"key_down", p.key_down},
-		{"key_left", p.key_left},
-		{"key_right", p.key_right},
-	};
-}
-
 ProfileData ParseProfile(const std::filesystem::path& path)
 {
 	ProfileData profile;
@@ -101,26 +84,16 @@ ProfileData ParseProfile(const std::filesystem::path& path)
 			if (game.contains("lastPlayed")) profileData.lastPlayed = game["lastPlayed"].get<std::string>();
 			if (game.contains("totalPlayTimeMinutes")) profileData.totalPlayTimeMinutes = game["totalPlayTimeMinutes"].get<int>();
 
+			// Older profiles can hold blank entries, which match no game. Drop them so they are not saved again
+			if (profileData.checksum.empty() && profileData.filename.empty())
+			{
+				continue;
+			}
+
 			profile.gameData.push_back(profileData);
 		}
 	}
 
-	// Options
-	if (doc.contains("options") && doc["options"].is_object())
-	{
-		const auto& optionsJson = doc["options"];
-		if (optionsJson.contains("dmgColourisation") && optionsJson["dmgColourisation"].is_boolean())
-			profile.options.dmg_colourisation = optionsJson["dmgColourisation"].get<bool>();
-		if (optionsJson.contains("romDirectories")) profile.options.rom_directories = optionsJson["romDirectories"].get<std::string>();
-		if (optionsJson.contains("key_a")) profile.options.key_a = optionsJson["key_a"].get<int>();
-		if (optionsJson.contains("key_b")) profile.options.key_b = optionsJson["key_b"].get<int>();
-		if (optionsJson.contains("key_start")) profile.options.key_start = optionsJson["key_start"].get<int>();
-		if (optionsJson.contains("key_select")) profile.options.key_select = optionsJson["key_select"].get<int>();
-		if (optionsJson.contains("key_up")) profile.options.key_up = optionsJson["key_up"].get<int>();
-		if (optionsJson.contains("key_down")) profile.options.key_down = optionsJson["key_down"].get<int>();
-		if (optionsJson.contains("key_left")) profile.options.key_left = optionsJson["key_left"].get<int>();
-		if (optionsJson.contains("key_right")) profile.options.key_right = optionsJson["key_right"].get<int>();
-	}
 
 	return profile;
 }
@@ -128,7 +101,6 @@ ProfileData ParseProfile(const std::filesystem::path& path)
 void SaveProfile(const std::filesystem::path& path, const ProfileData& data)
 {
 	nlohmann::json j;
-	j["options"] = data.options;
 	j["gameData"] = data.gameData;
 
 	std::string json = j.dump(2);
