@@ -182,6 +182,7 @@
     <ClCompile Include="InstructionsTests.cpp" />
     <ClCompile Include="InterruptTests.cpp" />
     <ClCompile Include="JoypadTests.cpp" />
+    <ClCompile Include="SgbTests.cpp" />
     <ClCompile Include="NullDisplayOutput.cpp" />
     <ClCompile Include="NullSoundOutput.cpp" />
     <ClCompile Include="OamTests.cpp" />

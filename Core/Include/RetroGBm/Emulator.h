@@ -27,6 +27,7 @@ class Display;
 class IBus;
 class BaseCartridge;
 class Apu;
+class Sgb;
 
 class IDisplayOutput;
 class ISoundOutput;
@@ -119,6 +120,9 @@ public:
 	inline Joypad* GetJoypad() { return m_Joypad.get(); }
 	inline BaseCartridge* GetCartridge() { return m_Cartridge.get(); }
 
+	// Only set while running a game with Super Game Boy features
+	inline Sgb* GetSgb() { return m_Sgb.get(); }
+
 	void* GetVideoBuffer();
 	int GetVideoPitch();
 
@@ -202,6 +206,7 @@ private:
 	std::unique_ptr<Dma> m_Dma;
 	std::unique_ptr<Joypad> m_Joypad;
 	std::unique_ptr<Apu> m_Apu;
+	std::unique_ptr<Sgb> m_Sgb;
 
 	bool m_Running = false;
 	bool m_Halted = false;

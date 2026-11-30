@@ -14,6 +14,7 @@
 #include "RetroGBm/Dma.h"
 #include "RetroGBm/Timer.h"
 #include "RetroGBm/Joypad.h"
+#include "RetroGBm/Sgb.h"
 #include "RetroGBm/Display.h"
 #include "RetroGBm/Ppu.h"
 #include "RetroGBm/Apu.h"
@@ -83,6 +84,7 @@ Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* sound
 	m_Dma = std::make_unique<Dma>();
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -130,6 +132,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Ppu = std::make_unique<Ppu>(this, m_Cpu.get(), m_Display.get(), m_Cartridge.get());
 	m_Dma = std::make_unique<Dma>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -321,6 +324,7 @@ void Emulator::Restart()
 
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 	ResetRewind();
 
 	this->Pause(false);
@@ -516,7 +520,23 @@ uint8_t Emulator::ReadIO(uint16_t address)
 {
 	if (address == 0xFF00)
 	{
-		return m_Joypad->GamepadGetOutput();
+		uint8_t output = m_Joypad->GamepadGetOutput();
+
+		// In Super Game Boy multiplayer, with neither select line low the low bits give the controller number
+		// (F for the first). Only the first controller has buttons.
+		if (m_Sgb && m_Sgb->IsMultiplayer())
+		{
+			if ((output & 0x30) == 0x30)
+			{
+				output = uint8_t(0xF0 | (0x0F - m_Sgb->GetCurrentPlayer()));
+			}
+			else if (m_Sgb->GetCurrentPlayer() != 0)
+			{
+				output |= 0x0F;
+			}
+		}
+
+		return output;
 	}
 	else if (address == 0xFF01)
 	{
@@ -597,6 +617,10 @@ void Emulator::WriteIO(uint16_t address, uint8_t value)
 	if (address == 0xFF00)
 	{
 		m_Joypad->Write(value);
+		if (m_Sgb)
+		{
+			m_Sgb->WriteJoypad(value);
+		}
 		return;
 	}
 	else if (address == 0xFF01)

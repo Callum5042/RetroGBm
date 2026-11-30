@@ -158,6 +158,9 @@ const CartridgeDataV2 BuildCartridgeData(const std::vector<uint8_t>& filedata)
 	// Version
 	data.version = filedata[0x014C];
 
+	// Super Game Boy support
+	data.sgb_flag = filedata[0x0146];
+
 	// Check for gameboy colour support
 	int title_trim = 0;
 	uint8_t cgb_flag = filedata[0x0143];
