@@ -31,6 +31,10 @@ class EmulatorWrapper {
         networkOutput.onSendData { data ->
             linkSession.sendData(data)
         }
+
+        linkSession.onJoined = { address ->
+            RetroGBmApp.getInstance().recentHosts.add(address)
+        }
     }
 
     fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true) {

@@ -74,6 +74,9 @@ class LinkSession {
     private var serverSocket: ServerSocket? = null
     private var writer: ExecutorService? = null
 
+    // Called with the host's address when this device joins one, for the recent hosts list
+    var onJoined: ((String) -> Unit)? = null
+
     // Listen for one player to join, as the Windows host does
     fun host() {
         val gen = begin(LinkStatus(LinkState.Hosting, isHost = true))
@@ -224,6 +227,10 @@ class LinkSession {
                 peerAddress = peerAddress,
                 linkedSince = SystemClock.elapsedRealtime(),
             )
+        }
+
+        if (!_status.value.isHost) {
+            onJoined?.invoke(peerAddress)
         }
 
         thread(name = "LinkReceive") { receive(s, gen) }

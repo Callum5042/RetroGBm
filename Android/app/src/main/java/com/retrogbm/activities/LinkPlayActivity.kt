@@ -64,6 +64,9 @@ import androidx.compose.ui.unit.sp
 import com.retrogbm.LinkSession
 import com.retrogbm.LinkState
 import com.retrogbm.LinkStatus
+import com.retrogbm.RecentHost
+import com.retrogbm.RetroGBmApp
+import com.retrogbm.joinedLabel
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
 import kotlinx.coroutines.delay
@@ -100,7 +103,10 @@ fun LinkPlayScreen(onBack: () -> Unit) {
     val status by linkSession.status.collectAsState()
 
     var tab by rememberSaveable { mutableStateOf(if (status.state != LinkState.None && !status.isHost) LinkTab.Join else LinkTab.Host) }
-    var address by rememberSaveable { mutableStateOf("") }
+    val recentHosts by RetroGBmApp.getInstance().recentHosts.hosts.collectAsState()
+
+    // Start with the last host joined, ready to join again
+    var address by rememberSaveable { mutableStateOf(recentHosts.firstOrNull()?.address ?: "") }
 
     // A session and its result stay on the tab that started them
     LaunchedEffect(status.state, status.isHost) {
@@ -162,7 +168,7 @@ fun LinkPlayScreen(onBack: () -> Unit) {
             when {
                 status.state == LinkState.Linked -> LinkedContent(status, linkSession)
                 tab == LinkTab.Host -> HostContent(status, ownState, linkSession)
-                else -> JoinContent(status, ownState, address, onAddressChange = { address = it }, onJoin = {
+                else -> JoinContent(status, ownState, address, recentHosts, onAddressChange = { address = it }, onJoin = {
                     if (address.isNotBlank()) linkSession.join(address.trim())
                 })
             }
@@ -287,6 +293,7 @@ private fun JoinContent(
     status: LinkStatus,
     ownState: Boolean,
     address: String,
+    recentHosts: List<RecentHost>,
     onAddressChange: (String) -> Unit,
     onJoin: () -> Unit,
 ) {
@@ -327,6 +334,28 @@ private fun JoinContent(
                         Text("•  The other player is hosting and their screen says Waiting for a player.", fontSize = 14.sp)
                         Text("•  Both devices are on the same Wi-Fi network.", fontSize = 14.sp)
                         Text("•  The address matches the one the host shows.", fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+
+        // Recent hosts share the space under the address with the join status. Tapping one fills the address.
+        recentHosts.isNotEmpty() -> Column {
+            Text("Recent", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            recentHosts.forEach { host ->
+                Surface(
+                    onClick = { onAddressChange(host.address) },
+                    color = if (host.address == address.trim()) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.height(56.dp).padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(host.address, fontFamily = FontFamily.Monospace, fontSize = 16.sp)
+                        Text(host.joinedLabel(), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
