@@ -186,6 +186,7 @@
     <ClCompile Include="NullSoundOutput.cpp" />
     <ClCompile Include="OamTests.cpp" />
     <ClCompile Include="PpuTests.cpp" />
+    <ClCompile Include="RewindTests.cpp" />
     <ClCompile Include="SaveStateTests.cpp" />
     <ClCompile Include="MockCartridge.cpp" />
     <ClCompile Include="RamTests.cpp" />

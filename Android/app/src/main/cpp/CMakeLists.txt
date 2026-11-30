@@ -71,6 +71,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${EmulatorCoreSrcDir}/Joypad.cpp
         ${EmulatorCoreSrcDir}/Ppu.cpp
         ${EmulatorCoreSrcDir}/Ram.cpp
+        ${EmulatorCoreSrcDir}/RewindBuffer.cpp
         ${EmulatorCoreSrcDir}/Timer.cpp
         ${EmulatorCoreSrcDir}/HighTimer.cpp
         ${EmulatorCoreSrcDir}/Apu.cpp

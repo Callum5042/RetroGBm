@@ -70,6 +70,11 @@ class EmulatorWrapper {
         setEmulationSpeedMultiplier(emulatorPtr, speedMultiplier)
     }
 
+    // While rewinding, emulation goes back through the last few seconds
+    fun setRewinding(rewinding: Boolean) {
+        setRewinding(emulatorPtr, rewinding)
+    }
+
     fun getCartridgeTitle(): String {
         return cartridgeGetTitle(emulatorPtr)
     }
@@ -136,6 +141,7 @@ class EmulatorWrapper {
     private external fun resume(emulatorPtr: Long)
     private external fun restart(emulatorPtr: Long)
     private external fun setEmulationSpeedMultiplier(emulatorPtr: Long, speedMultiplier: Float)
+    private external fun setRewinding(emulatorPtr: Long, rewinding: Boolean)
 
     private external fun getCheatCodes(emulatorPtr: Long): Array<CheatCode>
     private external fun setCheatCodes(emulatorPtr: Long, codes: Array<CheatCode>)

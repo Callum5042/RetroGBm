@@ -76,7 +76,7 @@ public:
 	// Keyboard and controller input are tracked separately and combined, so one can't cancel the other
 	void SetKeyboardButton(JoypadButton button, bool state);
 
-	// Presses or releases the Game Boy buttons bound to a virtual key
+	// Presses or releases the Game Boy buttons and the held hotkeys bound to a virtual key
 	void OnKeyboardKey(UINT virtual_key_code, bool state);
 	void ReleaseKeyboardButtons();
 
@@ -152,6 +152,11 @@ private:
 	std::array<bool, HotkeyCount> m_ControllerHotkeys = {};
 	void PollController();
 	void UpdateJoypad();
+
+	// Rewind is held on either the keyboard or the controller
+	bool m_KeyboardRewind = false;
+	bool m_ControllerRewind = false;
+	void UpdateRewind();
 
 	// Default codes
 	void SetDefaultCheatCodes();

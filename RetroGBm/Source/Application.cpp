@@ -442,12 +442,30 @@ void Application::OnKeyboardKey(UINT virtual_key_code, bool state)
 			SetKeyboardButton(static_cast<JoypadButton>(i), state);
 		}
 	}
+
+	const int rewind = AppSettings.keyboard_hotkeys[static_cast<size_t>(Hotkey::Rewind)];
+	if (rewind != 0 && rewind == static_cast<int>(virtual_key_code))
+	{
+		m_KeyboardRewind = state;
+		UpdateRewind();
+	}
 }
 
 void Application::ReleaseKeyboardButtons()
 {
 	m_KeyboardButtons = {};
 	UpdateJoypad();
+
+	m_KeyboardRewind = false;
+	UpdateRewind();
+}
+
+void Application::UpdateRewind()
+{
+	if (m_Emulator != nullptr)
+	{
+		m_Emulator->SetRewinding(m_KeyboardRewind || m_ControllerRewind);
+	}
 }
 
 void Application::ShowControlsWindow()
@@ -476,6 +494,12 @@ void Application::PollController()
 		}
 
 		m_ControllerHotkeys = {};
+		if (m_ControllerRewind)
+		{
+			m_ControllerRewind = false;
+			UpdateRewind();
+		}
+
 		return;
 	}
 
@@ -511,6 +535,13 @@ void Application::PollController()
 		}
 
 		m_ControllerHotkeys[i] = pressed;
+	}
+
+	const bool rewind = m_ControllerHotkeys[static_cast<size_t>(Hotkey::Rewind)];
+	if (rewind != m_ControllerRewind)
+	{
+		m_ControllerRewind = rewind;
+		UpdateRewind();
 	}
 }
 

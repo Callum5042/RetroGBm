@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
@@ -167,6 +169,27 @@ fun EmulatorMenuBar(
                 Icon(
                     painter = painterResource(id = R.drawable.baseline_history_24),
                     contentDescription = stringResource(id = R.string.quick_load)
+                )
+            }
+            // Rewind, while held
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            viewModel.emulator.setRewinding(true)
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                viewModel.emulator.setRewinding(false)
+                            }
+                        })
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FastRewind,
+                    contentDescription = stringResource(id = R.string.rewind)
                 )
             }
             // Emulation speed

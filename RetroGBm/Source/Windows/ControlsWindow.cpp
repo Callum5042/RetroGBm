@@ -129,6 +129,7 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{ Hotkey::DoubleSpeed, L"Double speed" },
 		{ Hotkey::FrameAdvance, L"Frame advance" },
 		{ Hotkey::Screenshot, L"Screenshot" },
+		{ Hotkey::Rewind, L"Rewind (hold)" },
 	};
 
 	for (Device device : { Device::Keyboard, Device::Controller })

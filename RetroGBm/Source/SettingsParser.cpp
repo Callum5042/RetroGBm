@@ -13,7 +13,7 @@ namespace
 {
 	// JSON names, in JoypadButton and Hotkey order
 	const std::array<const char*, JoypadButtonCount> ButtonKeys = { "a", "b", "start", "select", "up", "down", "left", "right" };
-	const std::array<const char*, HotkeyCount> HotkeyKeys = { "pause", "restart", "double_speed", "frame_advance", "screenshot" };
+	const std::array<const char*, HotkeyCount> HotkeyKeys = { "pause", "restart", "double_speed", "frame_advance", "screenshot", "rewind" };
 
 	const std::pair<int, const char*> ControllerButtonNames[] =
 	{
