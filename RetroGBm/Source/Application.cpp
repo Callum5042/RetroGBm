@@ -421,10 +421,21 @@ void Application::SetKeyboardButton(JoypadButton button, bool state)
 	UpdateJoypad();
 }
 
+void Application::OnKeyboardKey(UINT virtual_key_code, bool state)
+{
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		if (AppSettings.keyboard_buttons[i] != 0 && AppSettings.keyboard_buttons[i] == static_cast<int>(virtual_key_code))
+		{
+			SetKeyboardButton(static_cast<JoypadButton>(i), state);
+		}
+	}
+}
+
 void Application::PollController()
 {
 	XINPUT_STATE state = {};
-	if (XInputGetState(0, &state) != ERROR_SUCCESS)
+	if (XInputGetState(AppSettings.controller_index, &state) != ERROR_SUCCESS)
 	{
 		// Release anything the controller was holding when it was unplugged
 		if (m_ControllerButtons != std::array<bool, JoypadButtonCount>{})
@@ -433,22 +444,52 @@ void Application::PollController()
 			UpdateJoypad();
 		}
 
+		m_ControllerHotkeys = {};
 		return;
 	}
 
 	const XINPUT_GAMEPAD& pad = state.Gamepad;
-	auto held = [&pad](WORD mask) { return (pad.wButtons & mask) != 0; };
 
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::A)] = held(XINPUT_GAMEPAD_A) || held(XINPUT_GAMEPAD_Y);
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::B)] = held(XINPUT_GAMEPAD_B) || held(XINPUT_GAMEPAD_X);
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Start)] = held(XINPUT_GAMEPAD_START);
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Select)] = held(XINPUT_GAMEPAD_BACK);
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Up)] = held(XINPUT_GAMEPAD_DPAD_UP) || pad.sThumbLY > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Down)] = held(XINPUT_GAMEPAD_DPAD_DOWN) || pad.sThumbLY < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Left)] = held(XINPUT_GAMEPAD_DPAD_LEFT) || pad.sThumbLX < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
-	m_ControllerButtons[static_cast<size_t>(JoypadButton::Right)] = held(XINPUT_GAMEPAD_DPAD_RIGHT) || pad.sThumbLX > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+	// Fold the analog triggers into the button bits so they can be bound like any other button
+	int held = pad.wButtons;
+	if (pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+	{
+		held |= ControllerLeftTrigger;
+	}
+	if (pad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+	{
+		held |= ControllerRightTrigger;
+	}
+
+	auto is_held = [held](int binding) { return binding != 0 && (held & binding) == binding; };
+
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		m_ControllerButtons[i] = is_held(AppSettings.controller_buttons[i]);
+	}
+
+	if (AppSettings.stick_as_dpad)
+	{
+		const int deadzone = 32767 * AppSettings.stick_deadzone / 100;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Up)] |= pad.sThumbLY > deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Down)] |= pad.sThumbLY < -deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Left)] |= pad.sThumbLX < -deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Right)] |= pad.sThumbLX > deadzone;
+	}
 
 	UpdateJoypad();
+
+	// Hotkeys fire once when their button goes down
+	for (size_t i = 0; i < HotkeyCount; ++i)
+	{
+		bool pressed = is_held(AppSettings.controller_hotkeys[i]);
+		if (pressed && !m_ControllerHotkeys[i])
+		{
+			m_MainWindow->RunHotkey(static_cast<Hotkey>(i));
+		}
+
+		m_ControllerHotkeys[i] = pressed;
+	}
 }
 
 void Application::UpdateJoypad()
@@ -496,7 +537,7 @@ void Application::Init()
 
 	// Initialize controller
 	XINPUT_STATE state;
-	DWORD dwResult = XInputGetState(0, &state);
+	DWORD dwResult = XInputGetState(AppSettings.controller_index, &state);
 
 	if (dwResult == ERROR_SUCCESS)
 	{

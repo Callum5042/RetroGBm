@@ -1151,30 +1151,48 @@ void MainWindow::OnClose()
 
 void MainWindow::OnKeyPressed(UINT virtual_key_code)
 {
-	const WORD RKey = 0x52;
-	const WORD PKey = 0x50;
-	const WORD CKey = 0x43;
-
-	// Restart
-	if (virtual_key_code == RKey)
+	if (m_Application == nullptr)
 	{
-		RestartEmulation();
+		return;
 	}
 
-	// Pause
-	if (virtual_key_code == PKey || virtual_key_code == CKey)
+	for (size_t i = 0; i < HotkeyCount; ++i)
 	{
-		ToggleEmulationPaused();
+		int binding = m_Application->AppSettings.keyboard_hotkeys[i];
+		if (binding != 0 && binding == static_cast<int>(virtual_key_code))
+		{
+			RunHotkey(static_cast<Hotkey>(i));
+		}
 	}
+}
 
-	// Save state
-	if (virtual_key_code == VK_F5)
+void MainWindow::RunHotkey(Hotkey hotkey)
+{
+	Emulator* emulator = m_Application->GetEmulator();
+
+	switch (hotkey)
 	{
-		// m_Application->SaveState();
-	}
-	else if (virtual_key_code == VK_F8)
-	{
-		// m_Application->LoadState();
+		case Hotkey::Pause:
+			ToggleEmulationPaused();
+			break;
+		case Hotkey::Restart:
+			RestartEmulation();
+			break;
+		case Hotkey::DoubleSpeed:
+			ToggleEmulationDoubleSpeed();
+			break;
+		case Hotkey::FrameAdvance:
+			if (emulator->IsRunning() && emulator->IsPaused())
+			{
+				emulator->FrameAdvance();
+			}
+			break;
+		case Hotkey::Screenshot:
+			if (emulator->IsRunning())
+			{
+				TakeScreenshot();
+			}
+			break;
 	}
 }
 
@@ -1220,55 +1238,13 @@ void MainWindow::HandleKey(bool state, WORD scancode)
 		return;
 	}
 
-	const UINT key_a = this->m_Application->AppSettings.key_a;
-	const UINT key_b = this->m_Application->AppSettings.key_b;
-
-	const UINT key_start = this->m_Application->AppSettings.key_start;
-	const UINT key_select = this->m_Application->AppSettings.key_select;
-
-	const UINT key_up = this->m_Application->AppSettings.key_up;
-	const UINT key_down = this->m_Application->AppSettings.key_down;
-	const UINT key_left = this->m_Application->AppSettings.key_left;
-	const UINT key_right = this->m_Application->AppSettings.key_right;
-
 	UINT key = MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK_EX);
 	if (state)
 	{
 		this->OnKeyPressed(key);
 	}
 
-	if (key == key_a)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::A, state);
-	}
-	else if (key == key_b)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::B, state);
-	}
-	else if (key == key_start)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Start, state);
-	}
-	else if (key == key_select)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Select, state);
-	}
-	else if (key == key_up)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Up, state);
-	}
-	else if (key == key_down)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Down, state);
-	}
-	else if (key == key_left)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Left, state);
-	}
-	else if (key == key_right)
-	{
-		m_Application->SetKeyboardButton(JoypadButton::Right, state);
-	}
+	m_Application->OnKeyboardKey(key, state);
 }
 
 void MainWindow::OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)

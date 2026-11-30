@@ -198,42 +198,13 @@ void Window::HandleKey(bool state, WORD scancode)
 		return;
 	}
 
-	const WORD ZKey = 0x5A;
-	const WORD XKey = 0x58;
-
 	UINT key = MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK_EX);
 	if (state)
 	{
 		this->OnKeyPressed(key);
 	}
 
-	switch (key)
-	{
-		case ZKey:
-			m_Application->SetKeyboardButton(JoypadButton::B, state);
-			break;
-		case XKey:
-			m_Application->SetKeyboardButton(JoypadButton::A, state);
-			break;
-		case VK_RETURN:
-			m_Application->SetKeyboardButton(JoypadButton::Start, state);
-			break;
-		case VK_TAB:
-			m_Application->SetKeyboardButton(JoypadButton::Select, state);
-			break;
-		case VK_UP:
-			m_Application->SetKeyboardButton(JoypadButton::Up, state);
-			break;
-		case VK_DOWN:
-			m_Application->SetKeyboardButton(JoypadButton::Down, state);
-			break;
-		case VK_LEFT:
-			m_Application->SetKeyboardButton(JoypadButton::Left, state);
-			break;
-		case VK_RIGHT:
-			m_Application->SetKeyboardButton(JoypadButton::Right, state);
-			break;
-	}
+	m_Application->OnKeyboardKey(key, state);
 }
 
 void Window::OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)

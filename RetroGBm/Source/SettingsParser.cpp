@@ -3,10 +3,49 @@
 
 #include <RetroGBm/Logger.h>
 
+#include <algorithm>
 #include <fstream>
+#include <utility>
 
 namespace
 {
+	// JSON names, in JoypadButton and Hotkey order
+	const std::array<const char*, JoypadButtonCount> ButtonKeys = { "a", "b", "start", "select", "up", "down", "left", "right" };
+	const std::array<const char*, HotkeyCount> HotkeyKeys = { "pause", "restart", "double_speed", "frame_advance", "screenshot" };
+
+	const std::pair<int, const char*> ControllerButtonNames[] =
+	{
+		{ XINPUT_GAMEPAD_A, "A" },
+		{ XINPUT_GAMEPAD_B, "B" },
+		{ XINPUT_GAMEPAD_X, "X" },
+		{ XINPUT_GAMEPAD_Y, "Y" },
+		{ XINPUT_GAMEPAD_LEFT_SHOULDER, "LB" },
+		{ XINPUT_GAMEPAD_RIGHT_SHOULDER, "RB" },
+		{ ControllerLeftTrigger, "LT" },
+		{ ControllerRightTrigger, "RT" },
+		{ XINPUT_GAMEPAD_START, "Start" },
+		{ XINPUT_GAMEPAD_BACK, "Back" },
+		{ XINPUT_GAMEPAD_LEFT_THUMB, "L3" },
+		{ XINPUT_GAMEPAD_RIGHT_THUMB, "R3" },
+		{ XINPUT_GAMEPAD_DPAD_UP, "D-pad Up" },
+		{ XINPUT_GAMEPAD_DPAD_DOWN, "D-pad Down" },
+		{ XINPUT_GAMEPAD_DPAD_LEFT, "D-pad Left" },
+		{ XINPUT_GAMEPAD_DPAD_RIGHT, "D-pad Right" },
+	};
+
+	int GetControllerButtonFromName(const std::string& name)
+	{
+		for (const auto& [button, button_name] : ControllerButtonNames)
+		{
+			if (name == button_name)
+			{
+				return button;
+			}
+		}
+
+		return 0;
+	}
+
 	bool ReadJson(const std::filesystem::path& path, nlohmann::json* doc)
 	{
 		std::ifstream file(path);
@@ -30,7 +69,7 @@ namespace
 	}
 
 	template <typename T>
-	void ReadValue(const nlohmann::json& doc, const char* key, T* value)
+	void ReadValue(const nlohmann::json& doc, const std::string& key, T* value)
 	{
 		if (!doc.contains(key))
 		{
@@ -43,8 +82,28 @@ namespace
 		}
 		catch (const std::exception& e)
 		{
-			Logger::Warning("Ignoring setting '" + std::string(key) + "': " + std::string(e.what()));
+			Logger::Warning("Ignoring setting '" + key + "': " + std::string(e.what()));
 		}
+	}
+
+	void ReadControllerButton(const nlohmann::json& doc, const std::string& key, int* value)
+	{
+		std::string name;
+		if (!doc.contains(key))
+		{
+			return;
+		}
+
+		ReadValue(doc, key, &name);
+
+		int button = GetControllerButtonFromName(name);
+		if (button == 0 && !name.empty())
+		{
+			Logger::Warning("Ignoring setting '" + key + "': unknown controller button '" + name + "'");
+			return;
+		}
+
+		*value = button;
 	}
 
 	Settings ReadSettings(const nlohmann::json& doc)
@@ -57,14 +116,25 @@ namespace
 
 		ReadValue(doc, "romDirectories", &settings.rom_directories);
 		ReadValue(doc, "dmgColourisation", &settings.dmg_colourisation);
-		ReadValue(doc, "key_a", &settings.key_a);
-		ReadValue(doc, "key_b", &settings.key_b);
-		ReadValue(doc, "key_start", &settings.key_start);
-		ReadValue(doc, "key_select", &settings.key_select);
-		ReadValue(doc, "key_up", &settings.key_up);
-		ReadValue(doc, "key_down", &settings.key_down);
-		ReadValue(doc, "key_left", &settings.key_left);
-		ReadValue(doc, "key_right", &settings.key_right);
+
+		for (size_t i = 0; i < JoypadButtonCount; ++i)
+		{
+			ReadValue(doc, std::string("key_") + ButtonKeys[i], &settings.keyboard_buttons[i]);
+			ReadControllerButton(doc, std::string("pad_") + ButtonKeys[i], &settings.controller_buttons[i]);
+		}
+
+		for (size_t i = 0; i < HotkeyCount; ++i)
+		{
+			ReadValue(doc, std::string("key_") + HotkeyKeys[i], &settings.keyboard_hotkeys[i]);
+			ReadControllerButton(doc, std::string("pad_") + HotkeyKeys[i], &settings.controller_hotkeys[i]);
+		}
+
+		ReadValue(doc, "controllerIndex", &settings.controller_index);
+		ReadValue(doc, "stickAsDpad", &settings.stick_as_dpad);
+		ReadValue(doc, "stickDeadzone", &settings.stick_deadzone);
+
+		settings.controller_index = std::clamp(settings.controller_index, 0, static_cast<int>(XUSER_MAX_COUNT) - 1);
+		settings.stick_deadzone = std::clamp(settings.stick_deadzone, 5, 95);
 
 		return settings;
 	}
@@ -74,6 +144,19 @@ namespace
 		// Profiles shared from Android hold a content:// URI here, which is no use on Windows
 		return path.find("://") == std::string::npos;
 	}
+}
+
+std::string GetControllerButtonName(int button)
+{
+	for (const auto& [value, name] : ControllerButtonNames)
+	{
+		if (button == value)
+		{
+			return name;
+		}
+	}
+
+	return "";
 }
 
 Settings ParseSettings(const std::filesystem::path& path, const std::filesystem::path& legacy_profile_path)
@@ -109,19 +192,34 @@ Settings ParseSettings(const std::filesystem::path& path, const std::filesystem:
 
 void SaveSettings(const std::filesystem::path& path, const Settings& settings)
 {
-	nlohmann::json j =
+	nlohmann::ordered_json j;
+	j["romDirectories"] = settings.rom_directories;
+	j["dmgColourisation"] = settings.dmg_colourisation;
+
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
 	{
-		{"romDirectories", settings.rom_directories},
-		{"dmgColourisation", settings.dmg_colourisation},
-		{"key_a", settings.key_a},
-		{"key_b", settings.key_b},
-		{"key_start", settings.key_start},
-		{"key_select", settings.key_select},
-		{"key_up", settings.key_up},
-		{"key_down", settings.key_down},
-		{"key_left", settings.key_left},
-		{"key_right", settings.key_right},
-	};
+		j[std::string("key_") + ButtonKeys[i]] = settings.keyboard_buttons[i];
+	}
+
+	for (size_t i = 0; i < HotkeyCount; ++i)
+	{
+		j[std::string("key_") + HotkeyKeys[i]] = settings.keyboard_hotkeys[i];
+	}
+
+	j["controllerIndex"] = settings.controller_index;
+
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		j[std::string("pad_") + ButtonKeys[i]] = GetControllerButtonName(settings.controller_buttons[i]);
+	}
+
+	for (size_t i = 0; i < HotkeyCount; ++i)
+	{
+		j[std::string("pad_") + HotkeyKeys[i]] = GetControllerButtonName(settings.controller_hotkeys[i]);
+	}
+
+	j["stickAsDpad"] = settings.stick_as_dpad;
+	j["stickDeadzone"] = settings.stick_deadzone;
 
 	std::ofstream file(path, std::ios_base::trunc);
 	if (!file)

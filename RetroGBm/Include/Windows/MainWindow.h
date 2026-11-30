@@ -12,6 +12,7 @@
 #include "Render/RenderTexture.h"
 
 #include <Windows/NetworkConnectWindow.h>
+#include "SettingsParser.h"
 
 class Application;
 
@@ -40,6 +41,9 @@ public:
 	void SetStatusBarState(const std::string& text);
 
 	void DisableNetworkConnectMenu();
+
+	// Runs the emulator action for a keyboard or controller hotkey
+	void RunHotkey(Hotkey hotkey);
 
 protected:
 	void OnClose();

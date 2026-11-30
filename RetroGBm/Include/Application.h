@@ -70,6 +70,9 @@ public:
 	// Keyboard and controller input are tracked separately and combined, so one can't cancel the other
 	void SetKeyboardButton(JoypadButton button, bool state);
 
+	// Presses or releases the Game Boy buttons bound to a virtual key
+	void OnKeyboardKey(UINT virtual_key_code, bool state);
+
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
 	
@@ -127,10 +130,10 @@ private:
 	std::thread m_EmulatorThread;
 
 	// Input
-	static constexpr size_t JoypadButtonCount = 8;
 	std::array<bool, JoypadButtonCount> m_KeyboardButtons = {};
 	std::array<bool, JoypadButtonCount> m_ControllerButtons = {};
 	std::array<bool, JoypadButtonCount> m_JoypadButtons = {};
+	std::array<bool, HotkeyCount> m_ControllerHotkeys = {};
 	void PollController();
 	void UpdateJoypad();
 
