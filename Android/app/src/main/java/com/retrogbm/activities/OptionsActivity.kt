@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -248,6 +249,7 @@ fun ListContent() {
                 onChange = { it ->
                     if (hosting) {
                         hosting = false
+                        Emulator.emulator.linkSession.disconnect()
                     } else {
                         hosting = true
                         hostingPopup = it
@@ -271,20 +273,35 @@ fun ListContent() {
 
             // Hosting pop up
             if (hostingPopup) {
+                val address = remember { Emulator.emulator.linkSession.localIpAddress() }
+
                 CustomPopup(
                     title = "Host",
+                    confirmText = "Host",
                     onConfirm = {
-                        hosting = false
+                        hosting = true
                         hostingPopup = false
+
+                        Emulator.emulator.linkSession.host()
                     },
                     onCancel = {
                         hosting = false
                         hostingPopup = false
                     }
                 ) {
-                    Text(
-                        text = "Android hosting not yet available"
-                    )
+                    if (address != null) {
+                        Text(
+                            text = "The other player connects to this IP address. Both devices need to be on the same network."
+                        )
+                        Text(
+                            text = address,
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                    } else {
+                        Text(
+                            text = "No network found. Connect to Wi-Fi, or turn on this device's hotspot, then try again."
+                        )
+                    }
                 }
             }
 

@@ -7,7 +7,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -34,7 +37,53 @@ class LinkSession {
     private var generation = 0
 
     private var socket: Socket? = null
+    private var serverSocket: ServerSocket? = null
     private var writer: ExecutorService? = null
+
+    // Listen for one player to connect, as the Windows host does
+    fun host() {
+        val gen = begin()
+        val address = localIpAddress()
+        _status.value = "Starting host"
+
+        thread(name = "LinkHost") {
+            val server = try {
+                ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(PORT))
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Failed to listen on port $PORT", e)
+                end(gen, "Could not host on port $PORT")
+                return@thread
+            }
+
+            synchronized(lock) {
+                if (gen != generation) {
+                    server.close()
+                    return@thread
+                }
+
+                serverSocket = server
+                _status.value = "Hosting on ${address ?: "this device"}, waiting for a player"
+            }
+
+            val peer = try {
+                server.accept()
+            } catch (e: IOException) {
+                // Hosting was stopped
+                return@thread
+            }
+
+            // Only one player can link, so stop listening
+            synchronized(lock) {
+                if (serverSocket === server) serverSocket = null
+            }
+            server.close()
+
+            attach(peer, gen, "Hosting, connected to ${peer.inetAddress.hostAddress}")
+        }
+    }
 
     fun connect(ip: String) {
         val gen = begin()
@@ -103,6 +152,13 @@ class LinkSession {
     }
 
     private fun closeLocked() {
+        try {
+            serverSocket?.close()
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed to close server socket", e)
+        }
+        serverSocket = null
+
         writer?.shutdownNow()
         writer = null
 
@@ -146,5 +202,26 @@ class LinkSession {
         }
 
         end(gen, "Disconnected")
+    }
+
+    // The address the other player enters to connect. Prefers Wi-Fi, then the phone's own hotspot.
+    fun localIpAddress(): String? {
+        val candidates = try {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp && !it.isLoopback }
+                .flatMap { nic ->
+                    nic.inetAddresses.toList()
+                        .filterIsInstance<Inet4Address>()
+                        .filter { it.isSiteLocalAddress }
+                        .map { nic.name to it.hostAddress }
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read network interfaces", e)
+            emptyList()
+        }
+
+        return candidates.firstOrNull { it.first.startsWith("wlan") }?.second
+            ?: candidates.firstOrNull { it.first.startsWith("ap") || it.first.startsWith("swlan") }?.second
+            ?: candidates.firstOrNull()?.second
     }
 }
