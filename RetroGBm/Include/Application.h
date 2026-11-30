@@ -4,6 +4,7 @@
 #include <thread>
 #include <vector>
 #include <chrono>
+#include <array>
 
 #include "Windows/MainWindow.h"
 #include "Windows/TileWindow.h"
@@ -13,6 +14,7 @@
 #include "Windows/PropertiesWindow.h"
 #include "Windows/CpuRegistersWindow.h"
 #include "Windows/CheatsWindow.h"
+#include "Windows/ControlsWindow.h"
 
 #include "Render/RenderDevice.h"
 #include "Render/RenderShader.h"
@@ -25,6 +27,8 @@
 
 #include "ProfileParser.h"
 #include "SettingsParser.h"
+
+#include <RetroGBm/Joypad.h>
 
 class Emulator;
 
@@ -63,6 +67,16 @@ public:
 	void ShowPropertiesWindow(const std::filesystem::path& rom_path);
 
 	inline MainWindow* GetMainWindow() const { return m_MainWindow.get(); }
+
+	// Keyboard and controller input are tracked separately and combined, so one can't cancel the other
+	void SetKeyboardButton(JoypadButton button, bool state);
+
+	// Presses or releases the Game Boy buttons bound to a virtual key
+	void OnKeyboardKey(UINT virtual_key_code, bool state);
+	void ReleaseKeyboardButtons();
+
+	// Opens Options > Controls
+	void ShowControlsWindow();
 
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
@@ -116,9 +130,20 @@ private:
 	// Properties window
 	std::unique_ptr<PropertiesWindow> m_PropertiesWindow = nullptr;
 
+	// Controls window
+	std::unique_ptr<ControlsWindow> m_ControlsWindow = nullptr;
+
 	// Emulator
 	std::unique_ptr<Emulator> m_Emulator;
 	std::thread m_EmulatorThread;
+
+	// Input
+	std::array<bool, JoypadButtonCount> m_KeyboardButtons = {};
+	std::array<bool, JoypadButtonCount> m_ControllerButtons = {};
+	std::array<bool, JoypadButtonCount> m_JoypadButtons = {};
+	std::array<bool, HotkeyCount> m_ControllerHotkeys = {};
+	void PollController();
+	void UpdateJoypad();
 
 	// Default codes
 	void SetDefaultCheatCodes();

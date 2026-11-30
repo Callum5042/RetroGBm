@@ -163,6 +163,7 @@
     <ClCompile Include="Source\Render\RenderTexture.cpp" />
     <ClCompile Include="Source\Windows\NetworkConnectWindow.cpp" />
     <ClCompile Include="Source\Windows\TileExportDialog.cpp" />
+    <ClCompile Include="Source\Windows\ControlsWindow.cpp" />
     <ClCompile Include="Source\Windows\TileSheetView.cpp" />
     <ClCompile Include="Source\Windows\OamGridView.cpp" />
     <ClCompile Include="Source\Windows\OamScreenView.cpp" />
@@ -195,6 +196,7 @@
     <ClInclude Include="Include\Render\RenderTexture.h" />
     <ClInclude Include="Include\Windows\NetworkConnectWindow.h" />
     <ClInclude Include="Include\Windows\TileExportDialog.h" />
+    <ClInclude Include="Include\Windows\ControlsWindow.h" />
     <ClInclude Include="Include\Windows\TileSheetView.h" />
     <ClInclude Include="Include\Windows\OamGridView.h" />
     <ClInclude Include="Include\Windows\OamScreenView.h" />

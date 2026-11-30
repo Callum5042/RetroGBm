@@ -142,6 +142,9 @@ void Application::LoadRom(const std::string& file)
 
 	m_Emulator = std::make_unique<Emulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
 
+	// The new joypad starts with nothing pressed
+	m_JoypadButtons = {};
+
 	bool enable_bootrom = !SkipBootRom;
 	m_Emulator->SetBootRom(enable_bootrom);
 	m_Emulator->SetDmgColourisation(AppSettings.dmg_colourisation);
@@ -310,6 +313,12 @@ void Application::Run()
 				m_Running = false;
 			}
 
+			// Let the controls window capture keys and handle Tab, Enter and Esc
+			if (m_ControlsWindow != nullptr && m_ControlsWindow->HandleDialogMessage(&msg))
+			{
+				continue;
+			}
+
 			// Let the cheats window handle Tab, Enter and Esc
 			if (CheatsWindow != nullptr && CheatsWindow->HandleDialogMessage(&msg))
 			{
@@ -400,25 +409,7 @@ void Application::Run()
 					CpuRegistersWindow->Update();
 				}
 
-				// Poll Controller state
-				XINPUT_STATE state;
-				if (XInputGetState(0, &state) == ERROR_SUCCESS)
-				{
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::A, (state.Gamepad.wButtons & XINPUT_GAMEPAD_A) || (state.Gamepad.wButtons & XINPUT_GAMEPAD_Y));
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::B, (state.Gamepad.wButtons & XINPUT_GAMEPAD_B) || (state.Gamepad.wButtons & XINPUT_GAMEPAD_X));
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Start, state.Gamepad.wButtons & XINPUT_GAMEPAD_START);
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Select, state.Gamepad.wButtons & XINPUT_GAMEPAD_BACK);
-
-					bool up = (state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_UP) || (state.Gamepad.sThumbLY > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-					bool down = (state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_DOWN) || (state.Gamepad.sThumbLY < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-					bool right = (state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) || (state.Gamepad.sThumbLX > XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-					bool left = (state.Gamepad.wButtons & XINPUT_GAMEPAD_DPAD_LEFT) || (state.Gamepad.sThumbLX < -XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
-
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Up, up);
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Down, down);
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Right, right);
-					m_Emulator->GetJoypad()->SetJoypad(JoypadButton::Left, left);
-				}
+				PollController();
 			}
 			else
 			{
@@ -428,6 +419,112 @@ void Application::Run()
 	}
 
 	this->StopEmulator();
+}
+
+void Application::SetKeyboardButton(JoypadButton button, bool state)
+{
+	m_KeyboardButtons[static_cast<size_t>(button)] = state;
+	UpdateJoypad();
+}
+
+void Application::OnKeyboardKey(UINT virtual_key_code, bool state)
+{
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		if (AppSettings.keyboard_buttons[i] != 0 && AppSettings.keyboard_buttons[i] == static_cast<int>(virtual_key_code))
+		{
+			SetKeyboardButton(static_cast<JoypadButton>(i), state);
+		}
+	}
+}
+
+void Application::ReleaseKeyboardButtons()
+{
+	m_KeyboardButtons = {};
+	UpdateJoypad();
+}
+
+void Application::ShowControlsWindow()
+{
+	if (m_ControlsWindow == nullptr)
+	{
+		m_ControlsWindow = std::make_unique<ControlsWindow>(this);
+	}
+
+	m_ControlsWindow->Show(m_MainWindow->GetHwnd());
+}
+
+void Application::PollController()
+{
+	// The controls window reads the controller itself while it is open, so presses there don't reach the game
+	const bool controls_open = m_ControlsWindow != nullptr && m_ControlsWindow->IsOpen();
+
+	XINPUT_STATE state = {};
+	if (controls_open || XInputGetState(AppSettings.controller_index, &state) != ERROR_SUCCESS)
+	{
+		// Release anything the controller was holding when it was unplugged
+		if (m_ControllerButtons != std::array<bool, JoypadButtonCount>{})
+		{
+			m_ControllerButtons = {};
+			UpdateJoypad();
+		}
+
+		m_ControllerHotkeys = {};
+		return;
+	}
+
+	const XINPUT_GAMEPAD& pad = state.Gamepad;
+
+	const int held = GetHeldControllerButtons(pad);
+
+	auto is_held = [held](int binding) { return binding != 0 && (held & binding) == binding; };
+
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		m_ControllerButtons[i] = is_held(AppSettings.controller_buttons[i]);
+	}
+
+	if (AppSettings.stick_as_dpad)
+	{
+		const int deadzone = 32767 * AppSettings.stick_deadzone / 100;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Up)] |= pad.sThumbLY > deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Down)] |= pad.sThumbLY < -deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Left)] |= pad.sThumbLX < -deadzone;
+		m_ControllerButtons[static_cast<size_t>(JoypadButton::Right)] |= pad.sThumbLX > deadzone;
+	}
+
+	UpdateJoypad();
+
+	// Hotkeys fire once when their button goes down
+	for (size_t i = 0; i < HotkeyCount; ++i)
+	{
+		bool pressed = is_held(AppSettings.controller_hotkeys[i]);
+		if (pressed && !m_ControllerHotkeys[i])
+		{
+			m_MainWindow->RunHotkey(static_cast<Hotkey>(i));
+		}
+
+		m_ControllerHotkeys[i] = pressed;
+	}
+}
+
+void Application::UpdateJoypad()
+{
+	if (m_Emulator == nullptr)
+	{
+		return;
+	}
+
+	// Only pass on changes, so a button held on one device isn't released by the other
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		bool pressed = m_KeyboardButtons[i] || m_ControllerButtons[i];
+		if (pressed != m_JoypadButtons[i])
+		{
+			m_JoypadButtons[i] = pressed;
+			m_Emulator->GetJoypad()->SetJoypad(static_cast<JoypadButton>(i), pressed);
+		}
+	}
 }
 
 void Application::Init()
@@ -456,7 +553,7 @@ void Application::Init()
 
 	// Initialize controller
 	XINPUT_STATE state;
-	DWORD dwResult = XInputGetState(0, &state);
+	DWORD dwResult = XInputGetState(AppSettings.controller_index, &state);
 
 	if (dwResult == ERROR_SUCCESS)
 	{

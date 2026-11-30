@@ -476,6 +476,10 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			break;
 		}
 
+		case m_MenuOptionsControls:
+			m_Application->ShowControlsWindow();
+			break;
+
 		case m_MenuOptionsNetworkHost:
 		{
 			UINT menu_state = GetMenuState(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND);
@@ -1151,30 +1155,48 @@ void MainWindow::OnClose()
 
 void MainWindow::OnKeyPressed(UINT virtual_key_code)
 {
-	const WORD RKey = 0x52;
-	const WORD PKey = 0x50;
-	const WORD CKey = 0x43;
-
-	// Restart
-	if (virtual_key_code == RKey)
+	if (m_Application == nullptr)
 	{
-		RestartEmulation();
+		return;
 	}
 
-	// Pause
-	if (virtual_key_code == PKey || virtual_key_code == CKey)
+	for (size_t i = 0; i < HotkeyCount; ++i)
 	{
-		ToggleEmulationPaused();
+		int binding = m_Application->AppSettings.keyboard_hotkeys[i];
+		if (binding != 0 && binding == static_cast<int>(virtual_key_code))
+		{
+			RunHotkey(static_cast<Hotkey>(i));
+		}
 	}
+}
 
-	// Save state
-	if (virtual_key_code == VK_F5)
+void MainWindow::RunHotkey(Hotkey hotkey)
+{
+	Emulator* emulator = m_Application->GetEmulator();
+
+	switch (hotkey)
 	{
-		// m_Application->SaveState();
-	}
-	else if (virtual_key_code == VK_F8)
-	{
-		// m_Application->LoadState();
+		case Hotkey::Pause:
+			ToggleEmulationPaused();
+			break;
+		case Hotkey::Restart:
+			RestartEmulation();
+			break;
+		case Hotkey::DoubleSpeed:
+			ToggleEmulationDoubleSpeed();
+			break;
+		case Hotkey::FrameAdvance:
+			if (emulator->IsRunning() && emulator->IsPaused())
+			{
+				emulator->FrameAdvance();
+			}
+			break;
+		case Hotkey::Screenshot:
+			if (emulator->IsRunning())
+			{
+				TakeScreenshot();
+			}
+			break;
 	}
 }
 
@@ -1220,55 +1242,13 @@ void MainWindow::HandleKey(bool state, WORD scancode)
 		return;
 	}
 
-	const UINT key_a = this->m_Application->AppSettings.key_a;
-	const UINT key_b = this->m_Application->AppSettings.key_b;
-
-	const UINT key_start = this->m_Application->AppSettings.key_start;
-	const UINT key_select = this->m_Application->AppSettings.key_select;
-
-	const UINT key_up = this->m_Application->AppSettings.key_up;
-	const UINT key_down = this->m_Application->AppSettings.key_down;
-	const UINT key_left = this->m_Application->AppSettings.key_left;
-	const UINT key_right = this->m_Application->AppSettings.key_right;
-
 	UINT key = MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK_EX);
 	if (state)
 	{
 		this->OnKeyPressed(key);
 	}
 
-	if (key == key_a)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::A, state);
-	}
-	else if (key == key_b)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::B, state);
-	}
-	else if (key == key_start)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Start, state);
-	}
-	else if (key == key_select)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Select, state);
-	}
-	else if (key == key_up)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Up, state);
-	}
-	else if (key == key_down)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Down, state);
-	}
-	else if (key == key_left)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Left, state);
-	}
-	else if (key == key_right)
-	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Right, state);
-	}
+	m_Application->OnKeyboardKey(key, state);
 }
 
 void MainWindow::OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -1387,6 +1367,8 @@ void MainWindow::CreateMenuBar()
 
 	// Options menu
 	m_OptionsMenuItem = CreateMenu();
+	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsControls, L"Controls");
+	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsEnableAudio, L"Enable Audio");
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsStretchDisplay, L"Stretch Display");
 	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
