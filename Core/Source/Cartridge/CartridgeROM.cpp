@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cartridge/CartridgeROM.h"
+#include "RetroGBm/VideoState.h"
 
 CartridgeROM::CartridgeROM(CartridgeDataV2 cartridge_data) noexcept : BaseCartridge(cartridge_data)
 {
@@ -50,18 +51,12 @@ void CartridgeROM::Write(uint16_t address, uint8_t value)
 	}
 }
 
-void CartridgeROM::SaveState(std::fstream* file)
+void CartridgeROM::SaveState(std::ostream& file)
 {
-	int ram_size = static_cast<int>(m_ExternalRam.size());
-	file->write(reinterpret_cast<const char*>(&ram_size), sizeof(ram_size));
-	file->write(reinterpret_cast<const char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
+	VideoState::WriteBlock(file, m_ExternalRam);
 }
 
-void CartridgeROM::LoadState(std::fstream* file)
+void CartridgeROM::LoadState(std::istream& file, int version)
 {
-	int ram_size = 0;
-	file->read(reinterpret_cast<char*>(&ram_size), sizeof(ram_size));
-
-	m_ExternalRam.resize(ram_size);
-	file->read(reinterpret_cast<char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
+	VideoState::ReadBlock(file, m_ExternalRam);
 }

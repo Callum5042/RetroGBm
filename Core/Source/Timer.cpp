@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Timer.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Emulator.h"
 #include "RetroGBm/Cpu.h"
 
@@ -160,13 +161,44 @@ void Timer::Write(uint16_t address, uint8_t value)
 	}
 }
 
-void Timer::SaveState(std::fstream* file)
+void Timer::SaveState(std::ostream& file)
 {
-	file->write(reinterpret_cast<const char*>(&m_Context), sizeof(TimerContext));
+	using VideoState::Write;
+	Write(file, m_Context.div);
+	Write(file, m_Context.tima);
+	Write(file, m_Context.tma);
+	Write(file, m_Context.tac);
+
+	Write(file, m_TimerHasOverflown);
+	Write(file, m_TimerReloading);
+	Write(file, int32_t(m_TimerOverflowTicks));
 }
 
-void Timer::LoadState(std::fstream* file)
+void Timer::LoadState(std::istream& file, int version)
 {
-	std::ifstream of("timer.bin", std::ios::in | std::ios::binary);
-	file->read(reinterpret_cast<char*>(&m_Context), sizeof(TimerContext));
+	using VideoState::Read;
+	Read(file, m_Context.div);
+	Read(file, m_Context.tima);
+	Read(file, m_Context.tma);
+	Read(file, m_Context.tac);
+
+	if (version < 3)
+	{
+		// Version 2 wrote the context as a struct with one byte of padding and no reload state
+		uint8_t padding;
+		Read(file, padding);
+
+		m_TimerHasOverflown = false;
+		m_TimerReloading = false;
+		m_TimerOverflowTicks = 0;
+		return;
+	}
+
+	Read(file, m_TimerHasOverflown);
+	Read(file, m_TimerReloading);
+
+	int32_t overflow_ticks;
+	Read(file, overflow_ticks);
+	if (overflow_ticks < 0 || overflow_ticks > 4) throw std::runtime_error("Invalid timer state");
+	m_TimerOverflowTicks = overflow_ticks;
 }

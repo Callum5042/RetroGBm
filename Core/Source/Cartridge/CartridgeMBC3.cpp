@@ -1,9 +1,12 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cartridge/CartridgeMBC3.h"
 #include "RetroGBm/Logger.h"
+#include "RetroGBm/VideoState.h"
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 CartridgeMBC3::CartridgeMBC3(CartridgeDataV2 cartridge_data) : BaseCartridge(cartridge_data)
 {
@@ -130,57 +133,100 @@ void CartridgeMBC3::Write(uint16_t address, uint8_t value)
 	}
 }
 
-void CartridgeMBC3::SaveState(std::fstream* file)
+void CartridgeMBC3::SaveState(std::ostream& file)
 {
-	int ram_size = static_cast<int>(m_ExternalRam.size());
-	file->write(reinterpret_cast<const char*>(&ram_size), sizeof(ram_size));
-	file->write(reinterpret_cast<const char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
+	VideoState::WriteBlock(file, m_ExternalRam);
+	VideoState::Write(file, m_ExternalRamEnabled);
+	VideoState::Write(file, m_RomBank);
+	VideoState::Write(file, m_RamBank);
 
-	file->write(reinterpret_cast<const char*>(&m_ExternalRamEnabled), sizeof(m_ExternalRamEnabled));
-	file->write(reinterpret_cast<const char*>(&m_RomBank), sizeof(m_RomBank));
-	file->write(reinterpret_cast<const char*>(&m_RamBank), sizeof(m_RamBank));
-
-	// RTC
-	int rtc_size = static_cast<int>(m_RtcRegisters.size());
-	file->write(reinterpret_cast<const char*>(&rtc_size), sizeof(rtc_size));
-	file->write(reinterpret_cast<const char*>(m_RtcRegisters.data()), m_RtcRegisters.size() * sizeof(uint8_t));
-
-	file->write(reinterpret_cast<const char*>(&m_RtcData), sizeof(m_RtcData));
-
-	Logger::Info("Unix epoch: " + std::to_string(m_RtcData.m_UnixEpoch));
+	// The clock itself follows real time and is not restored, so only the latch and the latched registers are stored
+	VideoState::WriteBlock(file, m_RtcRegisters);
+	VideoState::Write(file, m_RtcData.m_RtcLatched);
 }
 
-void CartridgeMBC3::LoadState(std::fstream* file)
+void CartridgeMBC3::LoadState(std::istream& file, int version)
 {
-	int ram_size = 0;
-	file->read(reinterpret_cast<char*>(&ram_size), sizeof(ram_size));
+	VideoState::ReadBlock(file, m_ExternalRam);
+	VideoState::Read(file, m_ExternalRamEnabled);
+	VideoState::Read(file, m_RomBank);
+	VideoState::Read(file, m_RamBank);
 
-	m_ExternalRam.resize(ram_size);
-	file->read(reinterpret_cast<char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
-
-	file->read(reinterpret_cast<char*>(&m_ExternalRamEnabled), sizeof(m_ExternalRamEnabled));
-	file->read(reinterpret_cast<char*>(&m_RomBank), sizeof(m_RomBank));
-	file->read(reinterpret_cast<char*>(&m_RamBank), sizeof(m_RamBank));
+	// Both are set by the same register write
+	m_RtcEnabled = m_ExternalRamEnabled;
 
 	// RTC
 	// The clock follows real time, so loading a state keeps the live clock and its halt and carry flags.
 	// The latch and the latched registers still come from the state, as they're what the game last read
-	const RtcData live_clock = m_RtcData;
 	const uint8_t live_flags = m_RtcRegisters[4] & 0xC0;
+	VideoState::ReadBlock<int32_t>(file, m_RtcRegisters);
 
-	int rtc_size = 0;
-	file->read(reinterpret_cast<char*>(&rtc_size), sizeof(rtc_size));
+	if (version < 3)
+	{
+		// Version 2 wrote the whole RtcData struct, whose layout depends on the build that saved it
+		std::vector<uint8_t> rtc_data(sizeof(RtcData));
+		file.read(reinterpret_cast<char*>(rtc_data.data()), rtc_data.size());
+		if (!file) throw std::runtime_error("Truncated video state");
 
-	m_RtcRegisters.resize(5);
-	file->read(reinterpret_cast<char*>(m_RtcRegisters.data()), m_RtcRegisters.size() * sizeof(uint8_t));
-
-	file->read(reinterpret_cast<char*>(&m_RtcData), sizeof(m_RtcData));
-
-	const bool latched = m_RtcData.m_RtcLatched;
-	m_RtcData = live_clock;
-	m_RtcData.m_RtcLatched = latched;
+		m_RtcData.m_RtcLatched = rtc_data[offsetof(RtcData, m_RtcLatched)] != 0;
+	}
+	else
+	{
+		VideoState::Read(file, m_RtcData.m_RtcLatched);
+	}
 
 	m_RtcRegisters[4] = (m_RtcRegisters[4] & ~0xC0) | live_flags;
+}
+
+void CartridgeMBC3::WriteBatteryRtc(std::ostream& file)
+{
+	// Fixed layout matching the RtcData struct as 64-bit builds wrote it before, so older battery saves still load
+	using VideoState::Write;
+	Write(file, static_cast<int32_t>(m_RtcRegisters.size()));
+	file.write(reinterpret_cast<const char*>(m_RtcRegisters.data()), m_RtcRegisters.size());
+
+	Write(file, m_RtcData.m_RtcSeconds);
+	Write(file, m_RtcData.m_RtcMinutes);
+	Write(file, m_RtcData.m_RtcHours);
+	Write(file, uint8_t(0));
+	Write(file, m_RtcData.m_RtcDays);
+	Write(file, m_RtcData.m_RtcLatched);
+	Write(file, uint8_t(0));
+	Write(file, static_cast<int64_t>(m_RtcData.m_UnixEpoch));
+}
+
+void CartridgeMBC3::ReadBatteryRtc(std::istream& file)
+{
+	int32_t rtc_size = 0;
+	file.read(reinterpret_cast<char*>(&rtc_size), sizeof(rtc_size));
+	file.read(reinterpret_cast<char*>(m_RtcRegisters.data()), m_RtcRegisters.size());
+
+	// 64-bit builds wrote 16 bytes; 32-bit builds wrote 12 as their time_t is 4 bytes
+	std::vector<uint8_t> data(std::istreambuf_iterator<char>(file), {});
+	if (data.size() < 12)
+	{
+		return;
+	}
+
+	m_RtcData.m_RtcSeconds = data[0];
+	m_RtcData.m_RtcMinutes = data[1];
+	m_RtcData.m_RtcHours = data[2];
+	m_RtcData.m_RtcDays = static_cast<uint16_t>(data[4] | (data[5] << 8));
+	m_RtcData.m_RtcLatched = data[6] != 0;
+
+	const size_t epoch_size = data.size() >= 16 ? 8 : 4;
+	int64_t epoch = 0;
+	for (size_t i = 0; i < epoch_size; ++i)
+	{
+		epoch |= int64_t(data[8 + i]) << (i * 8);
+	}
+
+	if (epoch_size == 4)
+	{
+		epoch = static_cast<int32_t>(epoch);
+	}
+
+	m_RtcData.m_UnixEpoch = static_cast<time_t>(epoch);
 }
 
 void CartridgeMBC3::UpdateRTC()

@@ -36,6 +36,9 @@
     <ClCompile Include="AdvanceTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SaveStateTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="BusTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

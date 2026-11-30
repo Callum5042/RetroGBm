@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cartridge/CartridgeMBC1.h"
+#include "RetroGBm/VideoState.h"
 
 CartridgeMBC1::CartridgeMBC1(CartridgeDataV2 cartridge_data) : BaseCartridge(cartridge_data)
 {
@@ -104,26 +105,22 @@ void CartridgeMBC1::Write(uint16_t address, uint8_t value)
 	}
 }
 
-void CartridgeMBC1::SaveState(std::fstream* file)
+void CartridgeMBC1::SaveState(std::ostream& file)
 {
-	int ram_size = static_cast<int>(m_ExternalRam.size());
-	file->write(reinterpret_cast<const char*>(&ram_size), sizeof(ram_size));
-	file->write(reinterpret_cast<const char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
-
-	file->write(reinterpret_cast<const char*>(&m_ExternalRamEnabled), sizeof(m_ExternalRamEnabled));
-	file->write(reinterpret_cast<const char*>(&m_RomBank), sizeof(m_RomBank));
-	file->write(reinterpret_cast<const char*>(&m_BankMode), sizeof(m_BankMode));
+	VideoState::WriteBlock(file, m_ExternalRam);
+	VideoState::Write(file, m_ExternalRamEnabled);
+	VideoState::Write(file, m_RomBank);
+	VideoState::Write(file, static_cast<int32_t>(m_BankMode));
 }
 
-void CartridgeMBC1::LoadState(std::fstream* file)
+void CartridgeMBC1::LoadState(std::istream& file, int version)
 {
-	int ram_size = 0;
-	file->read(reinterpret_cast<char*>(&ram_size), sizeof(ram_size));
+	VideoState::ReadBlock(file, m_ExternalRam);
+	VideoState::Read(file, m_ExternalRamEnabled);
+	VideoState::Read(file, m_RomBank);
 
-	m_ExternalRam.resize(ram_size);
-	file->read(reinterpret_cast<char*>(m_ExternalRam.data()), m_ExternalRam.size() * sizeof(uint8_t));
-
-	file->read(reinterpret_cast<char*>(&m_ExternalRamEnabled), sizeof(m_ExternalRamEnabled));
-	file->read(reinterpret_cast<char*>(&m_RomBank), sizeof(m_RomBank));
-	file->read(reinterpret_cast<char*>(&m_BankMode), sizeof(m_BankMode));
+	int32_t bank_mode;
+	VideoState::Read(file, bank_mode);
+	if (bank_mode != 0 && bank_mode != 1) throw std::runtime_error("Invalid MBC1 state");
+	m_BankMode = static_cast<BankMode>(bank_mode);
 }

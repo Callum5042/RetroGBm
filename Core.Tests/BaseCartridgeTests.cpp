@@ -31,11 +31,11 @@ namespace CoreTests
 		{
 		}
 
-		void SaveState(std::fstream* file) override
+		void SaveState(std::ostream& file) override
 		{
 		}
 
-		void LoadState(std::fstream* file) override
+		void LoadState(std::istream& file, int version) override
 		{
 		}
 	};

@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Joypad.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Cpu.h"
 #include "RetroGBm/Emulator.h"
 
@@ -116,4 +117,16 @@ uint8_t Joypad::GamepadGetOutput()
 	}
 
 	return output;
+}
+
+void Joypad::SaveState(std::ostream& file) const
+{
+	VideoState::Write(file, m_SelectButtons);
+	VideoState::Write(file, m_SelectDPad);
+}
+
+void Joypad::LoadState(std::istream& file)
+{
+	VideoState::Read(file, m_SelectButtons);
+	VideoState::Read(file, m_SelectDPad);
 }

@@ -207,26 +207,26 @@ void Display::Blank()
 	UpdateDisplay();
 }
 
-void Display::SaveState(std::fstream* file)
+void Display::SaveState(std::ostream& file)
 {
-	VideoState::Write(*file, m_DmgColourisation);
-	for (auto value : m_Registers) VideoState::Write(*file, value);
-	for (auto value : m_Background) VideoState::Write(*file, value);
-	for (auto value : m_Objects) VideoState::Write(*file, value);
-	VideoState::Write(*file, m_BgIndex); VideoState::Write(*file, m_ObjIndex); VideoState::Write(*file, m_Priority);
-	for (auto value : m_Front) VideoState::Write(*file, value);
-	for (auto value : m_Back) VideoState::Write(*file, value);
+	VideoState::Write(file, m_DmgColourisation);
+	for (auto value : m_Registers) VideoState::Write(file, value);
+	for (auto value : m_Background) VideoState::Write(file, value);
+	for (auto value : m_Objects) VideoState::Write(file, value);
+	VideoState::Write(file, m_BgIndex); VideoState::Write(file, m_ObjIndex); VideoState::Write(file, m_Priority);
+	for (auto value : m_Front) VideoState::Write(file, value);
+	for (auto value : m_Back) VideoState::Write(file, value);
 }
 
-void Display::LoadState(std::fstream* file)
+void Display::LoadState(std::istream& file)
 {
-	VideoState::Read(*file, m_DmgColourisation);
-	for (auto& value : m_Registers) VideoState::Read(*file, value);
-	for (auto& value : m_Background) VideoState::Read(*file, value);
-	for (auto& value : m_Objects) VideoState::Read(*file, value);
-	VideoState::Read(*file, m_BgIndex); VideoState::Read(*file, m_ObjIndex); VideoState::Read(*file, m_Priority);
-	for (auto& value : m_Front) VideoState::Read(*file, value);
-	for (auto& value : m_Back) VideoState::Read(*file, value);
+	VideoState::Read(file, m_DmgColourisation);
+	for (auto& value : m_Registers) VideoState::Read(file, value);
+	for (auto& value : m_Background) VideoState::Read(file, value);
+	for (auto& value : m_Objects) VideoState::Read(file, value);
+	VideoState::Read(file, m_BgIndex); VideoState::Read(file, m_ObjIndex); VideoState::Read(file, m_Priority);
+	for (auto& value : m_Front) VideoState::Read(file, value);
+	for (auto& value : m_Back) VideoState::Read(file, value);
 	if (m_Output) m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
 }
 

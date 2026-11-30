@@ -31,6 +31,9 @@ public:
 	void Write(uint16_t address, uint8_t value) override;
 	int Read(uint16_t address) override;
 
+	void SaveState(std::ostream& file) const override;
+	void LoadState(std::istream& file) override;
+
 private:
 	SoundContext* m_Context = nullptr;
 	FrequencySweep m_FrequencySweep;

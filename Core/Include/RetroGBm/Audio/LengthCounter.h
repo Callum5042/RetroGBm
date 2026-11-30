@@ -1,5 +1,8 @@
 #pragma once
 
+#include <istream>
+#include <ostream>
+
 #include "RetroGBm/Constants.h"
 
 class LengthCounter
@@ -18,6 +21,9 @@ public:
 
 	inline bool IsEnabled() const { return m_Enabled; }
 	inline int GetLength() const { return m_Length; }
+
+	void SaveState(std::ostream& file) const;
+	void LoadState(std::istream& file);
 
 private:
 	const int m_Divider = GameBoy::TicksPerSec / 256;

@@ -1,5 +1,8 @@
 #pragma once
 
+#include <istream>
+#include <ostream>
+
 class FrequencySweep
 {
 public:
@@ -20,6 +23,9 @@ public:
     int Calculate();
 
     bool IsEnabled() const { return !m_Overflow; }
+
+    void SaveState(std::ostream& file) const;
+    void LoadState(std::istream& file);
 
 private:
     int m_Divider = 0;

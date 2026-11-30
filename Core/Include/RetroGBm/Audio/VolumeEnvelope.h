@@ -1,5 +1,8 @@
 #pragma once
 
+#include <istream>
+#include <ostream>
+
 class VolumeEnvelope
 {
 public:
@@ -12,6 +15,9 @@ public:
 
     void Tick();
     int GetVolume();
+
+    void SaveState(std::ostream& file) const;
+    void LoadState(std::istream& file);
 
 private:
     int m_Tick = 0;

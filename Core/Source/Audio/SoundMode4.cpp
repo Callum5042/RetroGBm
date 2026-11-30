@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/SoundMode4.h"
+#include "RetroGBm/VideoState.h"
 
 #include "RetroGBm/Emulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
@@ -143,4 +144,25 @@ int SoundMode4::Read(uint16_t address)
         default:
             throw std::runtime_error("Illegal state");
     }
+}
+
+void SoundMode4::SaveState(std::ostream& file) const
+{
+	SoundModeBase::SaveState(file);
+	m_VolumeEnvelope.SaveState(file);
+	m_PolynomialCounter.SaveState(file);
+	m_Lfsr.SaveState(file);
+	VideoState::Write(file, int32_t(m_LastResult));
+}
+
+void SoundMode4::LoadState(std::istream& file)
+{
+	SoundModeBase::LoadState(file);
+	m_VolumeEnvelope.LoadState(file);
+	m_PolynomialCounter.LoadState(file);
+	m_Lfsr.LoadState(file);
+
+	int32_t last_result;
+	VideoState::Read(file, last_result);
+	m_LastResult = last_result;
 }

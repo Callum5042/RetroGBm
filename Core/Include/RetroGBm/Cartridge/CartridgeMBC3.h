@@ -28,8 +28,12 @@ public:
 	uint8_t Read(uint16_t address) override;
 	void Write(uint16_t address, uint8_t value) override;
 
-	void SaveState(std::fstream* file) override;
-	void LoadState(std::fstream* file) override;
+	void SaveState(std::ostream& file) override;
+	void LoadState(std::istream& file, int version) override;
+
+	// The RTC part of the battery save, which follows the cartridge RAM
+	void WriteBatteryRtc(std::ostream& file);
+	void ReadBatteryRtc(std::istream& file);
 
 	// Adds the real time passed since the clock was last updated, unless the clock is halted
 	void UpdateRTC();

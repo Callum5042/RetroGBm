@@ -198,6 +198,10 @@ private:
 
 	bool GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated, double* time_played);
 
+	// Every subsystem's state after the save state header, must be called with m_EmulatorMutex held
+	void WriteState(std::ostream& file);
+	void ReadState(std::istream& file, int version);
+
 	// Save state timestamps
 	std::chrono::steady_clock::time_point m_CurrentTimeStamp;
 	std::map<std::string, std::chrono::steady_clock::time_point> m_StateTimestamps;

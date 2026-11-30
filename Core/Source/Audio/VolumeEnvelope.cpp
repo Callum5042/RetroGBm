@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/VolumeEnvelope.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Constants.h"
 
 VolumeEnvelope::VolumeEnvelope()
@@ -55,4 +56,28 @@ void VolumeEnvelope::Tick()
 int VolumeEnvelope::GetVolume()
 {
     return IsEnabled() ? m_Volume : m_InitialVolume;
+}
+
+void VolumeEnvelope::SaveState(std::ostream& file) const
+{
+	using VideoState::Write;
+	Write(file, int32_t(m_Tick));
+	Write(file, int32_t(m_InitialVolume));
+	Write(file, int32_t(m_EnvelopeDirection));
+	Write(file, int32_t(m_Sweep));
+	Write(file, int32_t(m_Volume));
+	Write(file, m_Finished);
+}
+
+void VolumeEnvelope::LoadState(std::istream& file)
+{
+	int32_t values[5];
+	for (auto& value : values) VideoState::Read(file, value);
+	VideoState::Read(file, m_Finished);
+
+	m_Tick = values[0];
+	m_InitialVolume = values[1];
+	m_EnvelopeDirection = values[2];
+	m_Sweep = values[3];
+	m_Volume = values[4];
 }

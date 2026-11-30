@@ -125,10 +125,10 @@ public:
         for (int dots : { 39, 83, 95, 123, 300, 456 * 145 })
         {
             Fixture f; f.Off(); f.Tile(0, 0xAA, 0x55); f.display.Write(0xFF43, 3); f.On(); f.Dots(dots);
-            { std::fstream file(path, std::ios::binary | std::ios::out); f.display.SaveState(&file); f.ppu.SaveState(&file); }
+            { std::fstream file(path, std::ios::binary | std::ios::out); f.display.SaveState(file); f.ppu.SaveState(file); }
             f.Dots(70224); std::vector<uint32_t> expected(static_cast<uint32_t*>(f.display.GetVideoBuffer()), static_cast<uint32_t*>(f.display.GetVideoBuffer()) + 23040);
             auto ly = f.display.Read(0xFF44); auto dot = f.ppu.GetDot();
-            { std::fstream file(path, std::ios::binary | std::ios::in); f.display.LoadState(&file); f.ppu.LoadState(&file); }
+            { std::fstream file(path, std::ios::binary | std::ios::in); f.display.LoadState(file); f.ppu.LoadState(file); }
             f.Dots(70224); Assert::AreEqual(int(ly), int(f.display.Read(0xFF44))); Assert::AreEqual(int(dot), int(f.ppu.GetDot()));
             Assert::IsTrue(std::equal(expected.begin(), expected.end(), static_cast<uint32_t*>(f.display.GetVideoBuffer())));
         }

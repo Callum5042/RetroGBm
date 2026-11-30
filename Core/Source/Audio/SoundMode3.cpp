@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/SoundMode3.h"
+#include "RetroGBm/VideoState.h"
 
 #include "RetroGBm/Emulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
@@ -299,4 +300,31 @@ void SoundMode3::ResetFreqDivider()
 {
     int channel_frequency = 2048 - (GetNr3() | ((GetNr4() & 0b111) << 8));
     m_FrequencyDivider = channel_frequency * 2;
+}
+
+void SoundMode3::SaveState(std::ostream& file) const
+{
+	SoundModeBase::SaveState(file);
+	VideoState::WriteBlock(file, m_WaveRam);
+	for (int value : { m_Tick, m_FrequencyDivider, m_LastOutput, m_TicksSinceRead, m_LastReadAddress, m_Buffer })
+	{
+		VideoState::Write(file, int32_t(value));
+	}
+
+	VideoState::Write(file, m_Triggered);
+}
+
+void SoundMode3::LoadState(std::istream& file)
+{
+	SoundModeBase::LoadState(file);
+	VideoState::ReadBlock(file, m_WaveRam);
+	for (int* value : { &m_Tick, &m_FrequencyDivider, &m_LastOutput, &m_TicksSinceRead, &m_LastReadAddress, &m_Buffer })
+	{
+		int32_t read;
+		VideoState::Read(file, read);
+		*value = read;
+	}
+
+	if (m_LastReadAddress < 0 || m_LastReadAddress >= static_cast<int>(m_WaveRam.size())) throw std::runtime_error("Invalid wave state");
+	VideoState::Read(file, m_Triggered);
 }

@@ -545,43 +545,43 @@ void Ppu::PaceFrame()
 	}
 }
 
-void Ppu::SaveState(std::fstream* file)
+void Ppu::SaveState(std::ostream& file)
 {
 	using VideoState::Write;
 	for (auto value : m_Vram)
 	{
-		Write(*file, value);
+		Write(file, value);
 	}
 
 	for (auto value : m_Oam)
 	{
-		Write(*file, value);
+		Write(file, value);
 	}
 
 	for (auto value : m_Fetched)
 	{
-		Write(*file, value);
+		Write(file, value);
 	}
 
 	for (auto o : m_Objects)
 	{
-		Write(*file, o.y);
-		Write(*file, o.x);
-		Write(*file, o.tile);
-		Write(*file, o.flags);
-		Write(*file, o.order);
+		Write(file, o.y);
+		Write(file, o.x);
+		Write(file, o.tile);
+		Write(file, o.flags);
+		Write(file, o.order);
 	}
 
 	auto pixel = [&](VideoPixel p)
 	{
-		Write(*file, p.colour);
-		Write(*file, p.palette);
-		Write(*file, p.priority);
-		Write(*file, p.order);
-		Write(*file, p.objectX);
+		Write(file, p.colour);
+		Write(file, p.palette);
+		Write(file, p.priority);
+		Write(file, p.order);
+		Write(file, p.objectX);
 	};
 
-	Write(*file, uint8_t(m_BackgroundFifo.size()));
+	Write(file, uint8_t(m_BackgroundFifo.size()));
 	for (auto p : m_BackgroundFifo)
 	{
 		pixel(p);
@@ -592,72 +592,72 @@ void Ppu::SaveState(std::fstream* file)
 		pixel(p);
 	}
 
-	Write(*file, m_Dot);
-	Write(*file, m_TransferDots);
-	Write(*file, m_Line);
-	Write(*file, m_FirstLine);
-	Write(*file, m_Bank);
-	Write(*file, m_Count);
-	Write(*file, m_WindowLine);
-	Write(*file, m_WindowTriggered);
-	Write(*file, m_WindowActive);
-	Write(*file, m_WindowUsed);
-	Write(*file, m_StatLine);
-	Write(*file, m_FetchPhase);
-	Write(*file, m_FetchX);
-	Write(*file, m_Tile);
-	Write(*file, m_Attribute);
-	Write(*file, m_Low);
-	Write(*file, m_High);
-	Write(*file, m_TileAddress);
-	Write(*file, m_X);
-	Write(*file, m_LastObjectTile);
-	Write(*file, m_Discard);
-	Write(*file, m_Startup);
-	Write(*file, m_ObjectStall);
-	Write(*file, m_CurrentObject);
-	Write(*file, m_HBlank);
-	Write(*file, m_Frame);
+	Write(file, m_Dot);
+	Write(file, m_TransferDots);
+	Write(file, m_Line);
+	Write(file, m_FirstLine);
+	Write(file, m_Bank);
+	Write(file, m_Count);
+	Write(file, m_WindowLine);
+	Write(file, m_WindowTriggered);
+	Write(file, m_WindowActive);
+	Write(file, m_WindowUsed);
+	Write(file, m_StatLine);
+	Write(file, m_FetchPhase);
+	Write(file, m_FetchX);
+	Write(file, m_Tile);
+	Write(file, m_Attribute);
+	Write(file, m_Low);
+	Write(file, m_High);
+	Write(file, m_TileAddress);
+	Write(file, m_X);
+	Write(file, m_LastObjectTile);
+	Write(file, m_Discard);
+	Write(file, m_Startup);
+	Write(file, m_ObjectStall);
+	Write(file, m_CurrentObject);
+	Write(file, m_HBlank);
+	Write(file, m_Frame);
 }
 
-void Ppu::LoadState(std::fstream* file)
+void Ppu::LoadState(std::istream& file)
 {
 	using VideoState::Read;
 	for (auto& value : m_Vram)
 	{
-		Read(*file, value);
+		Read(file, value);
 	}
 
 	for (auto& value : m_Oam)
 	{
-		Read(*file, value);
+		Read(file, value);
 	}
 
 	for (auto& value : m_Fetched)
 	{
-		Read(*file, value);
+		Read(file, value);
 	}
 
 	for (auto& o : m_Objects)
 	{
-		Read(*file, o.y);
-		Read(*file, o.x);
-		Read(*file, o.tile);
-		Read(*file, o.flags);
-		Read(*file, o.order);
+		Read(file, o.y);
+		Read(file, o.x);
+		Read(file, o.tile);
+		Read(file, o.flags);
+		Read(file, o.order);
 	}
 
 	auto pixel = [&](VideoPixel& p)
 	{
-		Read(*file, p.colour);
-		Read(*file, p.palette);
-		Read(*file, p.priority);
-		Read(*file, p.order);
-		Read(*file, p.objectX);
+		Read(file, p.colour);
+		Read(file, p.palette);
+		Read(file, p.priority);
+		Read(file, p.order);
+		Read(file, p.objectX);
 	};
 
 	uint8_t size;
-	Read(*file, size);
+	Read(file, size);
 	if (size > 16)
 	{
 		throw std::runtime_error("Invalid video FIFO state");
@@ -674,32 +674,32 @@ void Ppu::LoadState(std::fstream* file)
 		pixel(p);
 	}
 
-	Read(*file, m_Dot);
-	Read(*file, m_TransferDots);
-	Read(*file, m_Line);
-	Read(*file, m_FirstLine);
-	Read(*file, m_Bank);
-	Read(*file, m_Count);
-	Read(*file, m_WindowLine);
-	Read(*file, m_WindowTriggered);
-	Read(*file, m_WindowActive);
-	Read(*file, m_WindowUsed);
-	Read(*file, m_StatLine);
-	Read(*file, m_FetchPhase);
-	Read(*file, m_FetchX);
-	Read(*file, m_Tile);
-	Read(*file, m_Attribute);
-	Read(*file, m_Low);
-	Read(*file, m_High);
-	Read(*file, m_TileAddress);
-	Read(*file, m_X);
-	Read(*file, m_LastObjectTile);
-	Read(*file, m_Discard);
-	Read(*file, m_Startup);
-	Read(*file, m_ObjectStall);
-	Read(*file, m_CurrentObject);
-	Read(*file, m_HBlank);
-	Read(*file, m_Frame);
+	Read(file, m_Dot);
+	Read(file, m_TransferDots);
+	Read(file, m_Line);
+	Read(file, m_FirstLine);
+	Read(file, m_Bank);
+	Read(file, m_Count);
+	Read(file, m_WindowLine);
+	Read(file, m_WindowTriggered);
+	Read(file, m_WindowActive);
+	Read(file, m_WindowUsed);
+	Read(file, m_StatLine);
+	Read(file, m_FetchPhase);
+	Read(file, m_FetchX);
+	Read(file, m_Tile);
+	Read(file, m_Attribute);
+	Read(file, m_Low);
+	Read(file, m_High);
+	Read(file, m_TileAddress);
+	Read(file, m_X);
+	Read(file, m_LastObjectTile);
+	Read(file, m_Discard);
+	Read(file, m_Startup);
+	Read(file, m_ObjectStall);
+	Read(file, m_CurrentObject);
+	Read(file, m_HBlank);
+	Read(file, m_Frame);
 	if (m_Dot >= 456 || m_Line >= 154 || m_Bank > 1 || m_Count > 10 || m_CurrentObject >= 10 || m_FetchPhase > 7 || m_X < 0 || m_X > 160)
 	{
 		throw std::runtime_error("Invalid PPU state");

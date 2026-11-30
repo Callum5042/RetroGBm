@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/FrequencySweep.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Constants.h"
 
 FrequencySweep::FrequencySweep()
@@ -111,4 +112,34 @@ int FrequencySweep::Calculate()
     }
 
     return frequency;
+}
+
+void FrequencySweep::SaveState(std::ostream& file) const
+{
+	using VideoState::Write;
+	for (int value : { m_Divider, m_SweepPace, m_SweepStep, m_Tick, m_Timer, m_ShadowFrequenecy, m_Nr13, m_Nr14 })
+	{
+		Write(file, int32_t(value));
+	}
+
+	Write(file, m_DirectionSubtract);
+	Write(file, m_Overflow);
+	Write(file, m_CounterEnabled);
+	Write(file, m_Negging);
+}
+
+void FrequencySweep::LoadState(std::istream& file)
+{
+	using VideoState::Read;
+	for (int* value : { &m_Divider, &m_SweepPace, &m_SweepStep, &m_Tick, &m_Timer, &m_ShadowFrequenecy, &m_Nr13, &m_Nr14 })
+	{
+		int32_t read;
+		Read(file, read);
+		*value = read;
+	}
+
+	Read(file, m_DirectionSubtract);
+	Read(file, m_Overflow);
+	Read(file, m_CounterEnabled);
+	Read(file, m_Negging);
 }

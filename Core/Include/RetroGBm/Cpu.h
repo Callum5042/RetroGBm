@@ -101,8 +101,8 @@ public:
 	std::string Details();
 
 	// Save state
-	void SaveState(std::fstream* file);
-	void LoadState(std::fstream* file);
+	void SaveState(std::ostream& file);
+	void LoadState(std::istream& file);
 
 private:
 	std::map<RegisterType8, uint8_t> m_Registers;

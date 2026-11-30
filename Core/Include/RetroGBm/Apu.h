@@ -4,6 +4,8 @@
 #include "RetroGBm/Audio/ISoundOutput.h"
 
 #include <memory>
+#include <istream>
+#include <ostream>
 
 struct SoundContext
 {
@@ -57,6 +59,9 @@ public:
 
     void Start();
     void Stop();
+
+    void SaveState(std::ostream& file) const;
+    void LoadState(std::istream& file);
 
 	SoundContext Context = {};
 

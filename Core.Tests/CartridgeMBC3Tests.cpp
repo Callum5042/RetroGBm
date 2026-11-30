@@ -1,6 +1,7 @@
 #include "CppUnitTest.h"
 
 #include <RetroGBm/Cartridge/CartridgeMBC3.h>
+#include <RetroGBm/SaveStateHeader.h>
 
 #include <cstdint>
 #include <ctime>
@@ -547,7 +548,7 @@ namespace CoreTests
 			std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out | std::ios::trunc);
 
 			now += 10;
-			cartridge->SaveState(&file);
+			cartridge->SaveState(file);
 
 			// Halt the live clock for 50 of the next 90 seconds, so it no longer matches the state's clock plus the time passed
 			WriteClockRegister(*cartridge, 0x0C, 0x40);
@@ -557,7 +558,7 @@ namespace CoreTests
 
 			// Act
 			file.seekg(0);
-			cartridge->LoadState(&file);
+			cartridge->LoadState(file, SaveStateVersion);
 			file.close();
 			std::filesystem::remove(path);
 

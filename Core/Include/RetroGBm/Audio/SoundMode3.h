@@ -31,6 +31,9 @@ public:
     void Trigger() override;
     int TickChannel() override;
 
+    void SaveState(std::ostream& file) const override;
+    void LoadState(std::istream& file) override;
+
 private:
     const int DmgWave[16] =
     {

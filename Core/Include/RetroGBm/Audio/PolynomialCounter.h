@@ -1,5 +1,8 @@
 #pragma once
 
+#include <istream>
+#include <ostream>
+
 class PolynomialCounter
 {
 public:
@@ -7,6 +10,9 @@ public:
 
 	void SetRegister(int value);
 	bool Tick();
+
+	void SaveState(std::ostream& file) const;
+	void LoadState(std::istream& file);
 
 private:
 	int m_Tick = 0;
