@@ -1590,6 +1590,13 @@ void MainWindow::OnLinkChanged()
 			break;
 		case LinkState::Linked:
 			SetStatusBarLink("Linked with " + status.peer_address);
+
+			// Remember hosts this PC joined, for the Join tab's recent list
+			if (!status.is_host)
+			{
+				AddRecentLinkAddress(&m_Application->AppSettings, status.peer_address);
+				SaveSettings("settings.json", m_Application->AppSettings);
+			}
 			break;
 		case LinkState::Lost:
 			SetStatusBarLink("Link lost, other player left");

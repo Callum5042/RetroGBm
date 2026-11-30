@@ -4,6 +4,8 @@
 #include <RetroGBm/Logger.h>
 
 #include <algorithm>
+#include <chrono>
+#include <format>
 #include <fstream>
 #include <utility>
 
@@ -136,6 +138,26 @@ namespace
 		settings.controller_index = std::clamp(settings.controller_index, 0, static_cast<int>(XUSER_MAX_COUNT) - 1);
 		settings.stick_deadzone = std::clamp(settings.stick_deadzone, 5, 95);
 
+		if (doc.contains("recentLinkAddresses") && doc["recentLinkAddresses"].is_array())
+		{
+			for (const auto& item : doc["recentLinkAddresses"])
+			{
+				if (!item.is_object() || !item.contains("address") || !item["address"].is_string())
+				{
+					continue;
+				}
+
+				RecentLinkAddress recent;
+				recent.address = item["address"].get<std::string>();
+				if (item.contains("lastJoined") && item["lastJoined"].is_string())
+				{
+					recent.last_joined = item["lastJoined"].get<std::string>();
+				}
+
+				settings.recent_link_addresses.push_back(recent);
+			}
+		}
+
 		return settings;
 	}
 
@@ -205,6 +227,23 @@ Settings ParseSettings(const std::filesystem::path& path, const std::filesystem:
 	return settings;
 }
 
+void AddRecentLinkAddress(Settings* settings, const std::string& address)
+{
+	const size_t max_recent = 5;
+	auto& recent = settings->recent_link_addresses;
+
+	std::erase_if(recent, [&](const RecentLinkAddress& item) { return item.address == address; });
+
+	const auto today = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(
+		std::chrono::current_zone()->to_local(std::chrono::system_clock::now())));
+
+	recent.insert(recent.begin(), { address, std::format("{:%Y-%m-%d}", today) });
+	if (recent.size() > max_recent)
+	{
+		recent.resize(max_recent);
+	}
+}
+
 void SaveSettings(const std::filesystem::path& path, const Settings& settings)
 {
 	nlohmann::ordered_json j;
@@ -235,6 +274,14 @@ void SaveSettings(const std::filesystem::path& path, const Settings& settings)
 
 	j["stickAsDpad"] = settings.stick_as_dpad;
 	j["stickDeadzone"] = settings.stick_deadzone;
+
+	nlohmann::ordered_json recent = nlohmann::ordered_json::array();
+	for (const auto& item : settings.recent_link_addresses)
+	{
+		recent.push_back({ {"address", item.address}, {"lastJoined", item.last_joined} });
+	}
+
+	j["recentLinkAddresses"] = recent;
 
 	std::ofstream file(path, std::ios_base::trunc);
 	if (!file)

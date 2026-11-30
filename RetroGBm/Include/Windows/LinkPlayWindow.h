@@ -99,6 +99,13 @@ private:
 	HWND m_JoinStatus = NULL;
 	static const UINT m_ControlJoinEditId = 103;
 
+	// Recent hosts, from settings.json. Clicking one fills the address, double-clicking joins.
+	HWND m_RecentLabel = NULL;
+	HWND m_RecentList = NULL;
+	static const UINT m_ControlRecentListId = 105;
+	void FillRecent();
+	void PickRecent(int row, bool join);
+
 	// Linked
 	HWND m_LinkedLabels[4] = {};
 	HWND m_LinkedValues[4] = {};

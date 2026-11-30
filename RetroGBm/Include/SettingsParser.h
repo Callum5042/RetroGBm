@@ -3,6 +3,7 @@
 #include <array>
 #include <string>
 #include <filesystem>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -31,6 +32,13 @@ constexpr int ControllerRightTrigger = 0x20000;
 using ButtonBindings = std::array<int, JoypadButtonCount>;
 using HotkeyBindings = std::array<int, HotkeyCount>;
 
+// A host this PC joined for link play
+struct RecentLinkAddress
+{
+	std::string address;
+	std::string last_joined; // Local date, YYYY-MM-DD
+};
+
 // Device specific settings, kept out of profile.json so the profile can be shared between platforms
 struct Settings
 {
@@ -52,7 +60,13 @@ struct Settings
 
 	bool stick_as_dpad = true;
 	int stick_deadzone = 24; // Percent of the stick's travel
+
+	// Hosts this PC joined for link play, most recent first
+	std::vector<RecentLinkAddress> recent_link_addresses;
 };
+
+// Moves the address to the front of the recent list, stamped with today's date
+void AddRecentLinkAddress(Settings* settings, const std::string& address);
 
 // The held buttons as binding bits, with the analog triggers folded in
 int GetHeldControllerButtons(const XINPUT_GAMEPAD& pad);

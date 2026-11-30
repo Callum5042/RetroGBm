@@ -3,6 +3,10 @@
 #include "Utilities/Utilities.h"
 
 #include <CommCtrl.h>
+#include <uxtheme.h>
+#pragma comment(lib, "uxtheme.lib")
+
+#include <chrono>
 
 #include <format>
 #include <string>
@@ -113,6 +117,37 @@ namespace
 		GetWindowTextW(hwnd, text.data(), length + 1);
 		text.resize(static_cast<size_t>(length));
 		return text;
+	}
+
+	// "Today", or a short date such as 28 Nov, from a YYYY-MM-DD string
+	std::wstring FormatJoined(const std::string& date)
+	{
+		const auto today = std::chrono::year_month_day(std::chrono::floor<std::chrono::days>(
+			std::chrono::current_zone()->to_local(std::chrono::system_clock::now())));
+
+		if (date == std::format("{:%Y-%m-%d}", today))
+		{
+			return L"Today";
+		}
+
+		static const wchar_t* months[] = { L"Jan", L"Feb", L"Mar", L"Apr", L"May", L"Jun", L"Jul", L"Aug", L"Sep", L"Oct", L"Nov", L"Dec" };
+		if (date.size() == 10 && date[4] == '-' && date[7] == '-')
+		{
+			int month = std::atoi(date.substr(5, 2).c_str());
+			int day = std::atoi(date.substr(8, 2).c_str());
+			if (month >= 1 && month <= 12 && day >= 1)
+			{
+				std::wstring text = std::format(L"{} {}", day, months[month - 1]);
+				if (date.substr(0, 4) != std::format("{:%Y}", today))
+				{
+					text += L" " + std::wstring(date.begin(), date.begin() + 4);
+				}
+
+				return text;
+			}
+		}
+
+		return L"";
 	}
 
 	std::string Trim(const std::wstring& text)
@@ -247,6 +282,42 @@ void LinkPlayWindow::Create()
 	MoveWindow(m_JoinHint, x, y + 54, width, 18, FALSE);
 
 	m_JoinStatus = CreateLabel(m_Hwnd, m_Font, SS_LEFT);
+
+	m_RecentLabel = CreateLabel(m_Hwnd, m_Font, SS_LEFT, L"Recent");
+	MoveWindow(m_RecentLabel, x, y + 90, width, 18, FALSE);
+
+	m_RecentList = CreateWindowExW(0, WC_LISTVIEW, L"",
+		WS_CHILD | WS_TABSTOP | WS_BORDER | LVS_REPORT | LVS_SINGLESEL | LVS_NOCOLUMNHEADER | LVS_SHOWSELALWAYS,
+		x, y + 112, width, 60,
+		m_Hwnd, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(m_ControlRecentListId)), nullptr, nullptr);
+
+	SendMessageW(m_RecentList, WM_SETFONT, (WPARAM)m_Font, TRUE);
+	SetWindowTheme(m_RecentList, L"Explorer", NULL);
+	ListView_SetExtendedListViewStyle(m_RecentList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+
+	{
+		RECT list_client;
+		GetClientRect(m_RecentList, &list_client);
+
+		LVCOLUMNW column = { 0 };
+		column.mask = LVCF_WIDTH | LVCF_FMT;
+		column.fmt = LVCFMT_LEFT;
+		column.cx = (list_client.right - list_client.left) - 100;
+		ListView_InsertColumn(m_RecentList, 0, &column);
+
+		// The date column takes the rest of the width
+		column.fmt = LVCFMT_RIGHT;
+		column.cx = 100;
+		ListView_InsertColumn(m_RecentList, 1, &column);
+		ListView_SetColumnWidth(m_RecentList, 1, LVSCW_AUTOSIZE_USEHEADER);
+	}
+
+	// Start with the last host joined, ready to join again
+	const auto& recent = m_Application->AppSettings.recent_link_addresses;
+	if (!recent.empty())
+	{
+		SetWindowTextW(m_JoinEdit, Widen(recent.front().address).c_str());
+	}
 
 	// Linked: two rows of label over value
 	const wchar_t* labels[4] = { L"This PC", L"Linked for", L"Address", L"Bytes exchanged" };
@@ -498,6 +569,16 @@ void LinkPlayWindow::Refresh()
 
 	SetVisible(m_JoinStatus, !join_status.empty());
 
+	// Recent hosts share the space under the address with the join status
+	const bool show_recent = join_content && join_status.empty() && !m_Application->AppSettings.recent_link_addresses.empty();
+	if (show_recent)
+	{
+		FillRecent();
+	}
+
+	SetVisible(m_RecentLabel, show_recent);
+	SetVisible(m_RecentList, show_recent);
+
 	// Linked
 	for (int i = 0; i < 4; ++i)
 	{
@@ -533,6 +614,46 @@ void LinkPlayWindow::Refresh()
 	SetWindowTextW(m_ButtonAction, action.c_str());
 
 	InvalidateRect(m_Hwnd, NULL, TRUE);
+}
+
+void LinkPlayWindow::FillRecent()
+{
+	const auto& recent = m_Application->AppSettings.recent_link_addresses;
+
+	ListView_DeleteAllItems(m_RecentList);
+	for (int i = 0; i < static_cast<int>(recent.size()); ++i)
+	{
+		std::wstring address = Widen(recent[i].address);
+		std::wstring joined = FormatJoined(recent[i].last_joined);
+
+		LVITEMW item = { 0 };
+		item.mask = LVIF_TEXT;
+		item.iItem = i;
+		item.pszText = address.data();
+		ListView_InsertItem(m_RecentList, &item);
+		ListView_SetItemText(m_RecentList, i, 1, joined.data());
+	}
+
+	// Fit the list to its rows
+	DWORD size = ListView_ApproximateViewRect(m_RecentList, -1, -1, -1);
+	RECT box;
+	GetWindowRect(m_RecentList, &box);
+	SetWindowPos(m_RecentList, NULL, 0, 0, box.right - box.left, HIWORD(size) + 2, SWP_NOMOVE | SWP_NOZORDER);
+}
+
+void LinkPlayWindow::PickRecent(int row, bool join)
+{
+	const auto& recent = m_Application->AppSettings.recent_link_addresses;
+	if (row < 0 || row >= static_cast<int>(recent.size()))
+	{
+		return;
+	}
+
+	SetWindowTextW(m_JoinEdit, Widen(recent[row].address).c_str());
+	if (join && !IsActive())
+	{
+		m_Application->m_NetworkOutput->Join(recent[row].address);
+	}
 }
 
 void LinkPlayWindow::UpdateLinkedDetails(const LinkStatus& status)
@@ -802,6 +923,24 @@ LRESULT LinkPlayWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 		case WM_NOTIFY:
 		{
 			LPNMHDR nmhdr = reinterpret_cast<LPNMHDR>(lParam);
+			if (nmhdr->idFrom == m_ControlRecentListId)
+			{
+				if (nmhdr->code == LVN_ITEMCHANGED)
+				{
+					auto change = reinterpret_cast<NMLISTVIEW*>(lParam);
+					if ((change->uChanged & LVIF_STATE) && (change->uNewState & LVIS_SELECTED) && !(change->uOldState & LVIS_SELECTED))
+					{
+						PickRecent(change->iItem, false);
+					}
+				}
+				else if (nmhdr->code == NM_DBLCLK)
+				{
+					PickRecent(reinterpret_cast<NMITEMACTIVATE*>(lParam)->iItem, true);
+				}
+
+				break;
+			}
+
 			if (nmhdr->idFrom == m_ControlTabsId)
 			{
 				// The other tab is locked while hosting, joining or linked
