@@ -85,6 +85,7 @@ Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* sound
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -133,6 +134,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Dma = std::make_unique<Dma>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -325,6 +327,7 @@ void Emulator::Restart()
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
 	ResetRewind();
 
 	this->Pause(false);
@@ -989,6 +992,13 @@ void Emulator::WriteState(std::ostream& file)
 	m_Joypad->SaveState(file);
 	VideoState::Write(file, m_SerialData[0]);
 	VideoState::Write(file, m_SerialData[1]);
+
+	// Added in version 4
+	VideoState::Write(file, m_Sgb != nullptr);
+	if (m_Sgb)
+	{
+		m_Sgb->SaveState(file);
+	}
 }
 
 void Emulator::ReadState(std::istream& file, int version)
@@ -1028,6 +1038,21 @@ void Emulator::ReadState(std::istream& file, int version)
 	m_Joypad->LoadState(file);
 	VideoState::Read(file, m_SerialData[0]);
 	VideoState::Read(file, m_SerialData[1]);
+
+	if (version < 4)
+	{
+		// The Super Game Boy keeps its current state
+		return;
+	}
+
+	bool has_sgb = false;
+	VideoState::Read(file, has_sgb);
+	if (has_sgb)
+	{
+		// A state from a game with SGB features always has them, but read past it either way
+		Sgb discarded;
+		(m_Sgb ? *m_Sgb : discarded).LoadState(file);
+	}
 }
 
 void Emulator::SetRewindEnabled(bool enabled)
@@ -1104,7 +1129,7 @@ void Emulator::LoadState(const std::string& filepath)
 	// Validate the format before any subsystem is changed.
 	if (!file || header.version < 2 || header.version > SaveStateVersion)
 	{
-		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 or 3)");
+		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 to 4)");
 	}
 	char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
 	if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))

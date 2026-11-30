@@ -1,6 +1,7 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Display.h"
 #include "RetroGBm/Ppu.h"
+#include "RetroGBm/Sgb.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 #include "RetroGBm/VideoState.h"
 #include "RetroGBm/CompatibilityPalettes.h"
@@ -35,6 +36,7 @@ void Display::Init(bool bootRom)
 
 	m_Front.fill(0xFFFFFFFF);
 	m_Back.fill(0xFFFFFFFF);
+	m_Shades.fill(0);
 }
 
 uint8_t Display::Read(uint16_t address) const
@@ -184,27 +186,68 @@ uint32_t Display::GetColourFromObjectPalette(uint8_t palette, uint8_t index) con
 	return 0xFF000000 | shade * 0x010101;
 }
 
-void Display::SetVideoBufferPixel(int x, int y, uint32_t value)
+void Display::SetVideoBufferPixel(int x, int y, uint32_t value, uint8_t shade)
 {
 	if (x >= 0 && x < ScreenResolutionX && y >= 0 && y < ScreenResolutionY)
 	{
 		m_Back[y * ScreenResolutionX + x] = value;
+		m_Shades[y * ScreenResolutionX + x] = shade;
 	}
 }
 
 void Display::UpdateDisplay()
 {
-	std::copy(m_Back.begin(), m_Back.end(), m_Front.begin());
-	if (m_Output)
+	if (m_Sgb && !m_Colour)
 	{
-		m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+		m_Sgb->EndFrame(m_Shades);
 	}
+
+	Present();
 }
 
 void Display::Blank()
 {
 	m_Back.fill(0xFFFFFFFF);
-	UpdateDisplay();
+	m_Shades.fill(0);
+	Present();
+}
+
+void Display::Present()
+{
+	if (m_Sgb && !m_Colour)
+	{
+		// The SGB colours the whole frame from its shades, so palette changes apply to the next frame shown
+		switch (m_Sgb->GetMask())
+		{
+			case SgbMask::Freeze:
+				break;
+			case SgbMask::Black:
+				m_Front.fill(0xFF000000);
+				break;
+			case SgbMask::Colour0:
+				m_Front.fill(m_Sgb->GetColour(0, 0, 0));
+				break;
+			default:
+				for (int y = 0; y < ScreenResolutionY; ++y)
+				{
+					for (int x = 0; x < ScreenResolutionX; ++x)
+					{
+						int i = y * ScreenResolutionX + x;
+						m_Front[i] = m_Sgb->GetColour(x, y, m_Shades[i]);
+					}
+				}
+				break;
+		}
+	}
+	else
+	{
+		std::copy(m_Back.begin(), m_Back.end(), m_Front.begin());
+	}
+
+	if (m_Output)
+	{
+		m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+	}
 }
 
 void Display::SaveState(std::ostream& file)
