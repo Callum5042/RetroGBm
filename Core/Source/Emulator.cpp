@@ -171,12 +171,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 			CartridgeMBC3* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get());
 			if (mbc3 != nullptr && CartridgeHasRTC(mbc3))
 			{
-				int rtc_size = 0;
-				battery.read(reinterpret_cast<char*>(&rtc_size), sizeof(rtc_size));
-
-				mbc3->m_RtcRegisters.resize(5);
-				battery.read(reinterpret_cast<char*>(mbc3->m_RtcRegisters.data()), mbc3->m_RtcRegisters.size() * sizeof(uint8_t));
-				battery.read(reinterpret_cast<char*>(&mbc3->m_RtcData), sizeof(mbc3->m_RtcData));
+				mbc3->ReadBatteryRtc(battery);
 
 				Logger::Info("MBC3 - Last unix epoch: " + std::to_string(mbc3->m_RtcData.m_UnixEpoch));
 
@@ -208,10 +203,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 			CartridgeMBC3* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get());
 			if (mbc3 != nullptr && CartridgeHasRTC(mbc3))
 			{
-				int rtc_size = static_cast<int>(mbc3->m_RtcRegisters.size());
-				battery.write(reinterpret_cast<const char*>(&rtc_size), sizeof(rtc_size));
-				battery.write(reinterpret_cast<const char*>(mbc3->m_RtcRegisters.data()), mbc3->m_RtcRegisters.size() * sizeof(uint8_t));
-				battery.write(reinterpret_cast<const char*>(&mbc3->m_RtcData), sizeof(mbc3->m_RtcData));
+				mbc3->WriteBatteryRtc(battery);
 			}
 
 			battery.close();
@@ -909,15 +901,22 @@ void Emulator::SaveState(const std::string& filepath)
 	std::copy(m_FileChecksum.begin(), m_FileChecksum.begin() + sizeof(header.checksum), header.checksum);
 
 	file.write(reinterpret_cast<const char*>(&header), sizeof(SaveStateHeader));
+	WriteState(file);
 
-	m_Cpu->SaveState(&file);
-	m_Timer->SaveState(&file);
-	m_Ram->SaveState(&file);
-	m_Cartridge->SaveState(&file);
+	// Store timestamp data
+	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
+}
 
-	m_Display->SaveState(&file);
-	m_Ppu->SaveState(&file);
-	m_Dma->SaveState(&file);
+void Emulator::WriteState(std::ostream& file)
+{
+	m_Cpu->SaveState(file);
+	m_Timer->SaveState(file);
+	m_Ram->SaveState(file);
+	m_Cartridge->SaveState(file);
+
+	m_Display->SaveState(file);
+	m_Ppu->SaveState(file);
+	m_Dma->SaveState(file);
 	VideoState::Write(file, m_DoubleSpeedMode);
 	VideoState::Write(file, m_Halted);
 	VideoState::Write(file, m_HaltBug);
@@ -928,8 +927,50 @@ void Emulator::SaveState(const std::string& filepath)
 		VideoState::Write(file, value);
 	}
 
-	// Store timestamp data
-	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
+	// Added in version 3
+	m_Apu->SaveState(file);
+	m_Joypad->SaveState(file);
+	VideoState::Write(file, m_SerialData[0]);
+	VideoState::Write(file, m_SerialData[1]);
+}
+
+void Emulator::ReadState(std::istream& file, int version)
+{
+	m_Cpu->LoadState(file);
+	m_Timer->LoadState(file, version);
+	m_Ram->LoadState(file, version);
+	m_Cartridge->LoadState(file, version);
+
+	m_Display->LoadState(file);
+	m_Ppu->LoadState(file);
+	m_Dma->LoadState(file, version);
+	VideoState::Read(file, m_DoubleSpeedMode);
+	VideoState::Read(file, m_Halted);
+	VideoState::Read(file, m_HaltBug);
+	VideoState::Read(file, m_HaltNoJump);
+	VideoState::Read(file, m_MapBootRom);
+	m_DmgColourisation = m_Display->GetDmgColourisation();
+
+	// Appended after the original version 2 layout; version 2 states saved before have none
+	m_UndocumentedRegisters = {};
+	if (version >= 3 || file.peek() != std::char_traits<char>::eof())
+	{
+		for (auto& value : m_UndocumentedRegisters)
+		{
+			VideoState::Read(file, value);
+		}
+	}
+
+	if (version < 3)
+	{
+		// The APU, joypad select lines and serial registers keep their current state
+		return;
+	}
+
+	m_Apu->LoadState(file);
+	m_Joypad->LoadState(file);
+	VideoState::Read(file, m_SerialData[0]);
+	VideoState::Read(file, m_SerialData[1]);
 }
 
 void Emulator::LoadState(const std::string& filepath)
@@ -943,9 +984,9 @@ void Emulator::LoadState(const std::string& filepath)
 	file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
 
 	// Validate the format before any subsystem is changed.
-	if (!file || header.version != 2)
+	if (!file || header.version < 2 || header.version > SaveStateVersion)
 	{
-		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2)");
+		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 or 3)");
 	}
 	char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
 	if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
@@ -961,31 +1002,7 @@ void Emulator::LoadState(const std::string& filepath)
 		throw std::runtime_error("Unable to load savestate: Invalid checksum");
 	}
 
-
-	m_Cpu->LoadState(&file);
-	m_Timer->LoadState(&file);
-	m_Ram->LoadState(&file);
-	m_Cartridge->LoadState(&file);
-
-	m_Display->LoadState(&file);
-	m_Ppu->LoadState(&file);
-	m_Dma->LoadState(&file);
-	VideoState::Read(file, m_DoubleSpeedMode);
-	VideoState::Read(file, m_Halted);
-	VideoState::Read(file, m_HaltBug);
-	VideoState::Read(file, m_HaltNoJump);
-	VideoState::Read(file, m_MapBootRom);
-
-	// Appended after the original version 2 layout; states saved before have none
-	m_UndocumentedRegisters = {};
-	if (file.peek() != std::char_traits<char>::eof())
-	{
-		for (auto& value : m_UndocumentedRegisters)
-		{
-			VideoState::Read(file, value);
-		}
-	}
-	m_DmgColourisation = m_Display->GetDmgColourisation();
+	ReadState(file, header.version);
 
 	// Store current savestate start time
 	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <istream>
+#include <ostream>
 
 class Cpu;
 
@@ -40,6 +42,10 @@ public:
 	void Write(uint8_t value);
 	void SetJoypad(JoypadButton button, bool state);
 	uint8_t GamepadGetOutput();
+
+	// Only the select lines are stored, the buttons held are live input
+	void SaveState(std::ostream& file) const;
+	void LoadState(std::istream& file);
 
 private:
 	bool m_SelectButtons = false;

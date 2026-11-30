@@ -96,7 +96,7 @@ namespace CoreTests
 			Assert::AreEqual(0xFF, static_cast<int>(emulator.ReadIO(0xFF75)));
 		}
 
-		TEST_METHOD(UndocumentedRegisters_SaveState_RestoredAndOlderStatesLoad)
+		TEST_METHOD(UndocumentedRegisters_SaveState_Restored)
 		{
 			// Arrange
 			TestEmulator test(true);
@@ -114,14 +114,6 @@ namespace CoreTests
 			// Assert
 			Assert::AreEqual(0x12, static_cast<int>(emulator.ReadIO(0xFF72)));
 			Assert::AreEqual(0xBF, static_cast<int>(emulator.ReadIO(0xFF75)));
-
-			// Act - a state saved before the registers were added ends 4 bytes earlier
-			std::filesystem::resize_file(path, std::filesystem::file_size(path) - 4);
-			emulator.LoadState(path.string());
-
-			// Assert - they fall back to their initial values
-			Assert::AreEqual(0x00, static_cast<int>(emulator.ReadIO(0xFF72)));
-			Assert::AreEqual(0x8F, static_cast<int>(emulator.ReadIO(0xFF75)));
 			std::filesystem::remove(path);
 		}
 

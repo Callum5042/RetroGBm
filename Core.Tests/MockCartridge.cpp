@@ -9,10 +9,10 @@ void MockCartridge::Write(uint16_t address, uint8_t value)
 {
 }
 
-void MockCartridge::SaveState(std::fstream* file)
+void MockCartridge::SaveState(std::ostream& file)
 {
 }
 
-void MockCartridge::LoadState(std::fstream* file)
+void MockCartridge::LoadState(std::istream& file, int version)
 {
 }

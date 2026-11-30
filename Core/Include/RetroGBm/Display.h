@@ -35,8 +35,8 @@ public:
     void Blank();
     void* GetVideoBuffer() { return m_Front.data(); }
     int GetVideoBufferSize() const { return ScreenResolutionX * ScreenResolutionY; }
-    void SaveState(std::fstream* file);
-    void LoadState(std::fstream* file);
+    void SaveState(std::ostream& file);
+    void LoadState(std::istream& file);
 private:
     void InitCompatibilityPalettes();
     BaseCartridge* m_Cartridge = nullptr;

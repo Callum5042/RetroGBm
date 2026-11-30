@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/LengthCounter.h"
+#include "RetroGBm/VideoState.h"
 
 LengthCounter::LengthCounter(int full_length)
 {
@@ -84,4 +85,25 @@ void LengthCounter::Reset()
     m_Enabled = true;
     m_Length = 0;
     m_Tick = 0;
+}
+
+void LengthCounter::SaveState(std::ostream& file) const
+{
+	using VideoState::Write;
+	Write(file, int64_t(m_Tick));
+	Write(file, m_Enabled);
+	Write(file, int32_t(m_Length));
+}
+
+void LengthCounter::LoadState(std::istream& file)
+{
+	using VideoState::Read;
+	int64_t tick;
+	int32_t length;
+	Read(file, tick);
+	Read(file, m_Enabled);
+	Read(file, length);
+
+	m_Tick = static_cast<long>(tick);
+	m_Length = length;
 }

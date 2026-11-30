@@ -76,8 +76,8 @@ public:
     int GetFPS() const { return m_Fps; }
     uint16_t GetDot() const { return m_Dot; }
 
-    void SaveState(std::fstream* file);
-    void LoadState(std::fstream* file);
+    void SaveState(std::ostream& file);
+    void LoadState(std::istream& file);
 
 private:
     void BeginLine(); void BeginTransfer(); void Transfer(); void Fetch(); void MergeObject();

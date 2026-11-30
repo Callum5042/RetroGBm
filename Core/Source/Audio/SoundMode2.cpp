@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/SoundMode2.h"
+#include "RetroGBm/VideoState.h"
 
 #include "RetroGBm/Emulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
@@ -166,4 +167,27 @@ int SoundMode2::Read(uint16_t address)
         default:
             throw std::runtime_error("Illegal state");
     }
+}
+
+void SoundMode2::SaveState(std::ostream& file) const
+{
+	SoundModeBase::SaveState(file);
+	m_VolumeEnvelope.SaveState(file);
+	VideoState::Write(file, int32_t(m_Tick));
+	VideoState::Write(file, int32_t(m_FrequencyDivider));
+	VideoState::Write(file, int32_t(m_LastOutput));
+}
+
+void SoundMode2::LoadState(std::istream& file)
+{
+	SoundModeBase::LoadState(file);
+	m_VolumeEnvelope.LoadState(file);
+
+	int32_t tick, divider, last_output;
+	VideoState::Read(file, tick);
+	VideoState::Read(file, divider);
+	VideoState::Read(file, last_output);
+	m_Tick = tick;
+	m_FrequencyDivider = divider;
+	m_LastOutput = last_output;
 }

@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cpu.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Emulator.h"
 #include "RetroGBm/Instructions.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
@@ -441,46 +442,42 @@ uint8_t Cpu::GetInterruptFlags() const
 	return m_InterruptFlags | 0xE0;
 }
 
-void Cpu::SaveState(std::fstream* file)
+void Cpu::SaveState(std::ostream& file)
 {
-	file->write(reinterpret_cast<const char*>(&ProgramCounter), sizeof(uint16_t));
-	file->write(reinterpret_cast<const char*>(&StackPointer), sizeof(uint16_t));
+	using VideoState::Write;
+	Write(file, ProgramCounter);
+	Write(file, StackPointer);
 
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_A]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_F]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_B]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_C]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_D]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_E]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_H]), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_Registers[RegisterType8::REG_L]), sizeof(uint8_t));
+	for (RegisterType8 reg : { RegisterType8::REG_A, RegisterType8::REG_F, RegisterType8::REG_B, RegisterType8::REG_C,
+		RegisterType8::REG_D, RegisterType8::REG_E, RegisterType8::REG_H, RegisterType8::REG_L })
+	{
+		Write(file, m_Registers[reg]);
+	}
 
-	file->write(reinterpret_cast<const char*>(&m_InterruptFlags), sizeof(uint8_t));
-	file->write(reinterpret_cast<const char*>(&m_InterruptEnable), sizeof(uint8_t));
+	Write(file, m_InterruptFlags);
+	Write(file, m_InterruptEnable);
 
-	file->write(reinterpret_cast<const char*>(&m_EnablingInterrupts), sizeof(bool));
-	file->write(reinterpret_cast<const char*>(&m_InterruptMasterFlag), sizeof(bool));
+	Write(file, m_EnablingInterrupts);
+	Write(file, m_InterruptMasterFlag);
 }
 
-void Cpu::LoadState(std::fstream* file)
+void Cpu::LoadState(std::istream& file)
 {
-	file->read(reinterpret_cast<char*>(&ProgramCounter), sizeof(uint16_t));
-	file->read(reinterpret_cast<char*>(&StackPointer), sizeof(uint16_t));
+	using VideoState::Read;
+	Read(file, ProgramCounter);
+	Read(file, StackPointer);
 
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_A]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_F]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_B]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_C]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_D]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_E]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_H]), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_Registers[RegisterType8::REG_L]), sizeof(uint8_t));
+	for (RegisterType8 reg : { RegisterType8::REG_A, RegisterType8::REG_F, RegisterType8::REG_B, RegisterType8::REG_C,
+		RegisterType8::REG_D, RegisterType8::REG_E, RegisterType8::REG_H, RegisterType8::REG_L })
+	{
+		Read(file, m_Registers[reg]);
+	}
 
-	file->read(reinterpret_cast<char*>(&m_InterruptFlags), sizeof(uint8_t));
-	file->read(reinterpret_cast<char*>(&m_InterruptEnable), sizeof(uint8_t));
+	Read(file, m_InterruptFlags);
+	Read(file, m_InterruptEnable);
 
-	file->read(reinterpret_cast<char*>(&m_EnablingInterrupts), sizeof(bool));
-	file->read(reinterpret_cast<char*>(&m_InterruptMasterFlag), sizeof(bool));
+	Read(file, m_EnablingInterrupts);
+	Read(file, m_InterruptMasterFlag);
 }
 
 void Cpu::Execute(EmulatorContext* context, const uint8_t opcode)

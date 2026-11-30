@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Apu.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Audio/SoundMode1.h"
 #include "RetroGBm/Audio/SoundMode2.h"
 #include "RetroGBm/Audio/SoundMode3.h"
@@ -203,5 +204,60 @@ void Apu::Stop()
 	for (auto& channel : m_SoundChannels)
 	{
 		channel->Stop();
+	}
+}
+
+namespace
+{
+	template<class TContext, class TFunc> void ForEachRegister(TContext& context, TFunc func)
+	{
+		for (auto* value : { &context.audio_master, &context.sound_panning, &context.master_volume,
+			&context.channel1_nr10, &context.channel1_nr11, &context.channel1_nr12, &context.channel1_nr13, &context.channel1_nr14,
+			&context.channel2_nr21, &context.channel2_nr22, &context.channel2_nr23, &context.channel2_nr24,
+			&context.channel3_nr30, &context.channel3_nr31, &context.channel3_nr32, &context.channel3_nr33, &context.channel3_nr34,
+			&context.channel4_nr41, &context.channel4_nr42, &context.channel4_nr43, &context.channel4_nr44,
+			&context.pcm12, &context.pcm34 })
+		{
+			func(*value);
+		}
+	}
+}
+
+void Apu::SaveState(std::ostream& file) const
+{
+	ForEachRegister(Context, [&](uint8_t value) { VideoState::Write(file, value); });
+	VideoState::Write(file, m_Enabled);
+
+	for (auto& channel : m_SoundChannels)
+	{
+		channel->SaveState(file);
+	}
+}
+
+void Apu::LoadState(std::istream& file)
+{
+	const bool was_enabled = m_Enabled;
+
+	ForEachRegister(Context, [&](uint8_t& value) { VideoState::Read(file, value); });
+	VideoState::Read(file, m_Enabled);
+
+	for (auto& channel : m_SoundChannels)
+	{
+		channel->LoadState(file);
+	}
+
+	// Follow the power flag without Start or Stop, which would reset the channels just loaded
+	if (m_SoundOutput == nullptr)
+	{
+		return;
+	}
+
+	if (m_Enabled && !was_enabled)
+	{
+		m_SoundOutput->Start();
+	}
+	else if (!m_Enabled && was_enabled)
+	{
+		m_SoundOutput->Stop();
 	}
 }

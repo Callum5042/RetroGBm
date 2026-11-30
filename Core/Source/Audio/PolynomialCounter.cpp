@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/PolynomialCounter.h"
+#include "RetroGBm/VideoState.h"
 
 PolynomialCounter::PolynomialCounter()
 {
@@ -39,4 +40,19 @@ bool PolynomialCounter::Tick()
 	{
 		return false;
 	}
+}
+
+void PolynomialCounter::SaveState(std::ostream& file) const
+{
+	VideoState::Write(file, int32_t(m_Tick));
+	VideoState::Write(file, int32_t(m_ShiftedDivisor));
+}
+
+void PolynomialCounter::LoadState(std::istream& file)
+{
+	int32_t tick, divisor;
+	VideoState::Read(file, tick);
+	VideoState::Read(file, divisor);
+	m_Tick = tick;
+	m_ShiftedDivisor = divisor;
 }

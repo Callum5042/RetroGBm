@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <istream>
+#include <ostream>
 
 class Cpu;
 
@@ -31,8 +33,8 @@ public:
 	inline const TimerContext* GetContext() { return &m_Context; }
 
 	// Save state
-	void SaveState(std::fstream* file);
-	void LoadState(std::fstream* file);
+	void SaveState(std::ostream& file);
+	void LoadState(std::istream& file, int version);
 
 private:
 	TimerContext m_Context = {};

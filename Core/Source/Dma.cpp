@@ -197,47 +197,58 @@ uint8_t Dma::GetHDMA5() const
 	return m_Length ? uint8_t(0x80 | ((m_Length / 16) - 1)) : 0xFF;
 }
 
-void Dma::SaveState(std::fstream* file)
+void Dma::SaveState(std::ostream& file)
 {
-	VideoState::Write(*file, context.active);
-	VideoState::Write(*file, context.byte);
-	VideoState::Write(*file, context.value);
-	VideoState::Write(*file, context.start_delay);
-	VideoState::Write(*file, int32_t(m_StallCycles));
-	file->write(reinterpret_cast<const char*>(&m_Source), sizeof(m_Source));
-	file->write(reinterpret_cast<const char*>(&m_Destination), sizeof(m_Destination));
+	using VideoState::Write;
+	Write(file, context.active);
+	Write(file, context.byte);
+	Write(file, context.value);
+	Write(file, context.start_delay);
+	Write(file, int32_t(m_StallCycles));
+	Write(file, m_Source);
+	Write(file, m_Destination);
 
-	file->write(reinterpret_cast<const char*>(&m_Active), sizeof(m_Active));
-	file->write(reinterpret_cast<const char*>(&m_HBlankMode), sizeof(m_HBlankMode));
-	file->write(reinterpret_cast<const char*>(&m_Length), sizeof(m_Length));
-	file->write(reinterpret_cast<const char*>(&m_LengthStart), sizeof(m_LengthStart));
+	Write(file, m_Active);
+	Write(file, m_HBlankMode);
+	Write(file, m_Length);
+	Write(file, m_LengthStart);
 
-	file->write(reinterpret_cast<const char*>(&m_DmaSrc), sizeof(m_DmaSrc));
-	file->write(reinterpret_cast<const char*>(&m_DmaDest), sizeof(m_DmaDest));
+	Write(file, m_DmaSrc);
+	Write(file, m_DmaDest);
+
+	Write(file, context.oam_locked);
 }
 
-void Dma::LoadState(std::fstream* file)
+void Dma::LoadState(std::istream& file, int version)
 {
-	VideoState::Read(*file, context.active);
-	VideoState::Read(*file, context.byte);
-	VideoState::Read(*file, context.value);
-	VideoState::Read(*file, context.start_delay);
-
-	// Not saved so existing savestates still load. Only a restart saved mid start-up delay comes back unlocked
-	// context.oam_locked = context.active && context.start_delay == 0;
+	using VideoState::Read;
+	Read(file, context.active);
+	Read(file, context.byte);
+	Read(file, context.value);
+	Read(file, context.start_delay);
 
 	int32_t stalls;
-	VideoState::Read(*file, stalls);
+	Read(file, stalls);
 	if (stalls < 0 || stalls > 2048) throw std::runtime_error("Invalid DMA state");
 	m_StallCycles = stalls;
-	file->read(reinterpret_cast<char*>(&m_Source), sizeof(m_Source));
-	file->read(reinterpret_cast<char*>(&m_Destination), sizeof(m_Destination));
+	Read(file, m_Source);
+	Read(file, m_Destination);
 
-	file->read(reinterpret_cast<char*>(&m_Active), sizeof(m_Active));
-	file->read(reinterpret_cast<char*>(&m_HBlankMode), sizeof(m_HBlankMode));
-	file->read(reinterpret_cast<char*>(&m_Length), sizeof(m_Length));
-	file->read(reinterpret_cast<char*>(&m_LengthStart), sizeof(m_LengthStart));
+	Read(file, m_Active);
+	Read(file, m_HBlankMode);
+	Read(file, m_Length);
+	Read(file, m_LengthStart);
 
-	file->read(reinterpret_cast<char*>(&m_DmaSrc), sizeof(m_DmaSrc));
-	file->read(reinterpret_cast<char*>(&m_DmaDest), sizeof(m_DmaDest));
+	Read(file, m_DmaSrc);
+	Read(file, m_DmaDest);
+
+	if (version < 3)
+	{
+		// Not in version 2, so work it out. A DMA restarted during its start-up delay comes back unlocked
+		context.oam_locked = context.active && context.start_delay == 0;
+	}
+	else
+	{
+		Read(file, context.oam_locked);
+	}
 }

@@ -47,8 +47,8 @@ public:
 	void SetDestination(uint16_t address, uint8_t value);
 
 	// Save state
-	void SaveState(std::fstream* file);
-	void LoadState(std::fstream* file);
+	void SaveState(std::ostream& file);
+	void LoadState(std::istream& file, int version);
 
 private:
 	void TransferBlock();

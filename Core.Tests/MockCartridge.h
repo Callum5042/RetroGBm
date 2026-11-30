@@ -15,6 +15,6 @@ public:
 	void Write(uint16_t address, uint8_t value) override;
 
 	// Inherited via BaseCartridge
-	void SaveState(std::fstream* file) override;
-	void LoadState(std::fstream* file) override;
+	void SaveState(std::ostream& file) override;
+	void LoadState(std::istream& file, int version) override;
 };

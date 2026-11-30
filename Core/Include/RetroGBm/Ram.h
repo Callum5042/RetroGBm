@@ -23,8 +23,8 @@ public:
 	inline uint8_t GetWorkRamBank() const { return m_Bank; }
 
 	// Save state
-	void SaveState(std::fstream* file);
-	void LoadState(std::fstream* file);
+	void SaveState(std::ostream& file);
+	void LoadState(std::istream& file, int version);
 
 	// All 8 work RAM banks, 4 KiB each, and the 127 bytes of high RAM, for the memory view and tests
 	inline const std::vector<uint8_t>& GetWorkRam() const { return m_WorkRam; }

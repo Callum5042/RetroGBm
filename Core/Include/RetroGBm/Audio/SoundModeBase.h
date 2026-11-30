@@ -3,6 +3,8 @@
 #include "LengthCounter.h"
 #include <cstdint>
 #include <memory>
+#include <istream>
+#include <ostream>
 
 class SoundModeBase
 {
@@ -20,6 +22,10 @@ public:
 	void Stop();
 
 	bool IsEnabled() const { return ChannelEnabled && DacEnabled; }
+
+	// Save state, register values are stored by the APU
+	virtual void SaveState(std::ostream& file) const;
+	virtual void LoadState(std::istream& file);
 
 protected:
 	std::unique_ptr<LengthCounter> Length = nullptr;

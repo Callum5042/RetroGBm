@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Ram.h"
+#include "RetroGBm/VideoState.h"
 #include "RetroGBm/Logger.h"
 
 Ram::Ram()
@@ -84,32 +85,26 @@ void Ram::SetWorkRamBank(uint8_t value)
 	}
 }
 
-void Ram::SaveState(std::fstream* file)
+void Ram::SaveState(std::ostream& file)
 {
-	size_t workram_size = m_WorkRam.size();
-	file->write(reinterpret_cast<const char*>(&workram_size), sizeof(size_t));
-	file->write(reinterpret_cast<const char*>(m_WorkRam.data()), workram_size * sizeof(uint8_t));
-
-	size_t highram_size = m_HighRam.size();
-	file->write(reinterpret_cast<const char*>(&highram_size), sizeof(size_t));
-	file->write(reinterpret_cast<const char*>(m_HighRam.data()), highram_size * sizeof(uint8_t));
-
-	file->write(reinterpret_cast<const char*>(&m_Bank), sizeof(m_Bank));
+	VideoState::WriteBlock(file, m_WorkRam);
+	VideoState::WriteBlock(file, m_HighRam);
+	VideoState::Write(file, m_Bank);
 }
 
-void Ram::LoadState(std::fstream* file)
+void Ram::LoadState(std::istream& file, int version)
 {
-	size_t workram_size = 0;
-	file->read(reinterpret_cast<char*>(&workram_size), sizeof(size_t));
+	// Version 2 wrote the lengths as size_t, so its width depends on the build that saved it
+	if (version < 3)
+	{
+		VideoState::ReadBlock<size_t>(file, m_WorkRam);
+		VideoState::ReadBlock<size_t>(file, m_HighRam);
+	}
+	else
+	{
+		VideoState::ReadBlock(file, m_WorkRam);
+		VideoState::ReadBlock(file, m_HighRam);
+	}
 
-	m_WorkRam.resize(workram_size);
-	file->read(reinterpret_cast<char*>(m_WorkRam.data()), m_WorkRam.size() * sizeof(uint8_t));
-
-	size_t highram_size = 0;
-	file->read(reinterpret_cast<char*>(&highram_size), sizeof(size_t));
-
-	m_HighRam.resize(highram_size);
-	file->read(reinterpret_cast<char*>(m_HighRam.data()), m_HighRam.size() * sizeof(uint8_t));
-
-	file->read(reinterpret_cast<char*>(&m_Bank), sizeof(m_Bank));
+	VideoState::Read(file, m_Bank);
 }

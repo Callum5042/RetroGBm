@@ -1,5 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Audio/SoundModeBase.h"
+#include "RetroGBm/VideoState.h"
 
 SoundModeBase::SoundModeBase(int offset, int length)
 {
@@ -31,4 +32,18 @@ void SoundModeBase::UpdateLength()
 	{
 		ChannelEnabled = false;
 	}
+}
+
+void SoundModeBase::SaveState(std::ostream& file) const
+{
+	Length->SaveState(file);
+	VideoState::Write(file, DacEnabled);
+	VideoState::Write(file, ChannelEnabled);
+}
+
+void SoundModeBase::LoadState(std::istream& file)
+{
+	Length->LoadState(file);
+	VideoState::Read(file, DacEnabled);
+	VideoState::Read(file, ChannelEnabled);
 }
