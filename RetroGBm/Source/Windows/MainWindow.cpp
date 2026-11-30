@@ -1359,10 +1359,12 @@ void MainWindow::ComputeStatusBarSections()
 	RECT status_rect;
 	GetClientRect(m_HwndStatusbar, &status_rect);
 
-	int section_width = status_rect.right / 3;
+	// The link section is a fixed width at the end; the rest share what's left
+	const int link_width = 230;
+	int section_width = (status_rect.right - link_width) / 3;
 
 	// Create sections
-	std::vector<int> edges = { section_width * 1, section_width * 2, section_width * 3 };
+	std::vector<int> edges = { section_width * 1, section_width * 2, section_width * 3, status_rect.right };
 	SendMessage(m_HwndStatusbar, SB_SETPARTS, (WPARAM)edges.size(), (LPARAM)edges.data());
 }
 
@@ -1566,8 +1568,37 @@ void MainWindow::SetStatusBarState(const std::string& text)
 	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
 }
 
+void MainWindow::SetStatusBarLink(const std::string& text)
+{
+	int section = 3;
+	std::wstring str = Utilities::ConvertToWString(text);
+	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
+}
+
 void MainWindow::OnLinkChanged()
 {
+	// Shown whether or not the Link Play window is open, so a drop mid-game isn't missed.
+	// Link lost stays until the next link action.
+	LinkStatus status = m_Application->m_NetworkOutput->GetStatus();
+	switch (status.state)
+	{
+		case LinkState::Hosting:
+			SetStatusBarLink("Hosting, waiting for a player");
+			break;
+		case LinkState::Joining:
+			SetStatusBarLink("Joining " + status.peer_address);
+			break;
+		case LinkState::Linked:
+			SetStatusBarLink("Linked with " + status.peer_address);
+			break;
+		case LinkState::Lost:
+			SetStatusBarLink("Link lost, other player left");
+			break;
+		default:
+			SetStatusBarLink("");
+			break;
+	}
+
 	if (LinkPlayWindow* window = m_Application->GetLinkPlayWindow())
 	{
 		window->OnLinkChanged();

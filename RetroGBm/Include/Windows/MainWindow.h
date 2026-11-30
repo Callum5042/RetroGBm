@@ -39,6 +39,7 @@ public:
 	void SetStatusBarTitle(const std::string& text);
 	void SetStatusBarStats(const std::string& text);
 	void SetStatusBarState(const std::string& text);
+	void SetStatusBarLink(const std::string& text);
 
 	// Called when the link state changes
 	void OnLinkChanged();
