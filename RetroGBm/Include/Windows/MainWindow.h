@@ -126,6 +126,7 @@ private:
 	static const UINT m_MenuOptionsNetworkDisconnect = 406;
 	static const UINT m_MenuOptionsSkipBootRom = 407;
 	static const UINT m_MenuOptionsDmgColours = 408;
+	static const UINT m_MenuOptionsControls = 409;
 
 	HMENU m_SaveSlotMenuItem = NULL;
 	static const UINT m_MenuSaveSlot1 = 2100;

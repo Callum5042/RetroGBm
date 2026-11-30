@@ -14,6 +14,7 @@
 #include "Windows/PropertiesWindow.h"
 #include "Windows/CpuRegistersWindow.h"
 #include "Windows/CheatsWindow.h"
+#include "Windows/ControlsWindow.h"
 
 #include "Render/RenderDevice.h"
 #include "Render/RenderShader.h"
@@ -72,6 +73,10 @@ public:
 
 	// Presses or releases the Game Boy buttons bound to a virtual key
 	void OnKeyboardKey(UINT virtual_key_code, bool state);
+	void ReleaseKeyboardButtons();
+
+	// Opens Options > Controls
+	void ShowControlsWindow();
 
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
@@ -124,6 +129,9 @@ private:
 
 	// Properties window
 	std::unique_ptr<PropertiesWindow> m_PropertiesWindow = nullptr;
+
+	// Controls window
+	std::unique_ptr<ControlsWindow> m_ControlsWindow = nullptr;
 
 	// Emulator
 	std::unique_ptr<Emulator> m_Emulator;

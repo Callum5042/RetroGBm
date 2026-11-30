@@ -313,6 +313,12 @@ void Application::Run()
 				m_Running = false;
 			}
 
+			// Let the controls window capture keys and handle Tab, Enter and Esc
+			if (m_ControlsWindow != nullptr && m_ControlsWindow->HandleDialogMessage(&msg))
+			{
+				continue;
+			}
+
 			// Let the cheats window handle Tab, Enter and Esc
 			if (CheatsWindow != nullptr && CheatsWindow->HandleDialogMessage(&msg))
 			{
@@ -430,6 +436,22 @@ void Application::OnKeyboardKey(UINT virtual_key_code, bool state)
 			SetKeyboardButton(static_cast<JoypadButton>(i), state);
 		}
 	}
+}
+
+void Application::ReleaseKeyboardButtons()
+{
+	m_KeyboardButtons = {};
+	UpdateJoypad();
+}
+
+void Application::ShowControlsWindow()
+{
+	if (m_ControlsWindow == nullptr)
+	{
+		m_ControlsWindow = std::make_unique<ControlsWindow>(this);
+	}
+
+	m_ControlsWindow->Show(m_MainWindow->GetHwnd());
 }
 
 void Application::PollController()
