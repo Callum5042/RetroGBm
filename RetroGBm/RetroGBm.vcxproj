@@ -161,7 +161,7 @@
     <ClCompile Include="Source\Render\RenderShader.cpp" />
     <ClCompile Include="Source\Render\RenderTarget.cpp" />
     <ClCompile Include="Source\Render\RenderTexture.cpp" />
-    <ClCompile Include="Source\Windows\NetworkConnectWindow.cpp" />
+    <ClCompile Include="Source\Windows\LinkPlayWindow.cpp" />
     <ClCompile Include="Source\Windows\TileExportDialog.cpp" />
     <ClCompile Include="Source\Windows\ControlsWindow.cpp" />
     <ClCompile Include="Source\Windows\TileSheetView.cpp" />
@@ -194,7 +194,7 @@
     <ClInclude Include="Include\Render\RenderShader.h" />
     <ClInclude Include="Include\Render\RenderTarget.h" />
     <ClInclude Include="Include\Render\RenderTexture.h" />
-    <ClInclude Include="Include\Windows\NetworkConnectWindow.h" />
+    <ClInclude Include="Include\Windows\LinkPlayWindow.h" />
     <ClInclude Include="Include\Windows\TileExportDialog.h" />
     <ClInclude Include="Include\Windows\ControlsWindow.h" />
     <ClInclude Include="Include\Windows\TileSheetView.h" />

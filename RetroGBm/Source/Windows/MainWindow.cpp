@@ -312,6 +312,11 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 					break;
 			}
 		}
+		break;
+
+		case WM_APP_LINK_CHANGED:
+			this->OnLinkChanged();
+			return 0;
 	}
 
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -480,72 +485,9 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			m_Application->ShowControlsWindow();
 			break;
 
-		case m_MenuOptionsNetworkHost:
+		case m_MenuOptionsLinkPlay:
 		{
-			UINT menu_state = GetMenuState(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND);
-			if ((menu_state & MF_UNCHECKED) == MF_UNCHECKED)
-			{
-				const char* ip = "127.0.0.1";
-				if (Application::Instance->m_NetworkOutput->CreateHost(ip))
-				{
-					// Check the menu item
-					CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | MF_CHECKED);
-
-					// Disable the host and connect menu items
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
-
-					// Enable the disconnect menu item
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
-				}
-			}
-
-			break;
-		}
-
-		case m_MenuOptionsNetworkConnect:
-		{
-			UINT menu_state = GetMenuState(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND);
-			if ((menu_state & MF_UNCHECKED) == MF_UNCHECKED)
-			{
-				// m_Application->CpuRegistersWindow = std::make_unique<CpuRegisterWindow>();
-
-				m_NetworkWindow = std::make_unique<NetworkConnectWindow>();
-				m_NetworkWindow->Create();
-
-				//const char* ip = "127.0.0.1";
-				//if (Application::Instance->m_NetworkOutput->CreateClient(ip))
-				//{
-				//	// Check the menu item
-				//	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_CHECKED);
-
-				//	// Disable the host and connect menu items
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
-
-				//	// Enable the disconnect menu item
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
-				//}
-			}
-
-			break;
-		}
-
-		case m_MenuOptionsNetworkDisconnect:
-		{
-			Application::Instance->m_NetworkOutput->Disconnect();
-
-			// Disable the disconnect menu item
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_DISABLED);
-
-			// Enable the host and connect menu items
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_ENABLED);
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_ENABLED);
-
-			// Uncheck the menu items
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | MF_UNCHECKED);
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_UNCHECKED);
-
+			m_Application->ShowLinkPlayWindow();
 			break;
 		}
 
@@ -1375,9 +1317,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkHost, L"Network Host");
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkConnect, L"Network Connect");
-	AppendMenuW(m_OptionsMenuItem, MF_STRING | MF_DISABLED, m_MenuOptionsNetworkDisconnect, L"Network Disconnect");
+	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsLinkPlay, L"Link Play");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_OptionsMenuItem), L"Options");
 
 	// Tools menu
@@ -1419,10 +1359,12 @@ void MainWindow::ComputeStatusBarSections()
 	RECT status_rect;
 	GetClientRect(m_HwndStatusbar, &status_rect);
 
-	int section_width = status_rect.right / 3;
+	// The link section is a fixed width at the end; the rest share what's left
+	const int link_width = 230;
+	int section_width = (status_rect.right - link_width) / 3;
 
 	// Create sections
-	std::vector<int> edges = { section_width * 1, section_width * 2, section_width * 3 };
+	std::vector<int> edges = { section_width * 1, section_width * 2, section_width * 3, status_rect.right };
 	SendMessage(m_HwndStatusbar, SB_SETPARTS, (WPARAM)edges.size(), (LPARAM)edges.data());
 }
 
@@ -1626,17 +1568,48 @@ void MainWindow::SetStatusBarState(const std::string& text)
 	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
 }
 
-void MainWindow::DisableNetworkConnectMenu()
+void MainWindow::SetStatusBarLink(const std::string& text)
 {
-	// Check the menu item
-	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_CHECKED);
+	int section = 3;
+	std::wstring str = Utilities::ConvertToWString(text);
+	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
+}
 
-	// Disable the host and connect menu items
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
+void MainWindow::OnLinkChanged()
+{
+	// Shown whether or not the Link Play window is open, so a drop mid-game isn't missed.
+	// Link lost stays until the next link action.
+	LinkStatus status = m_Application->m_NetworkOutput->GetStatus();
+	switch (status.state)
+	{
+		case LinkState::Hosting:
+			SetStatusBarLink("Hosting, waiting for a player");
+			break;
+		case LinkState::Joining:
+			SetStatusBarLink("Joining " + status.peer_address);
+			break;
+		case LinkState::Linked:
+			SetStatusBarLink("Linked with " + status.peer_address);
 
-	// Enable the disconnect menu item
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
+			// Remember hosts this PC joined, for the Join tab's recent list
+			if (!status.is_host)
+			{
+				AddRecentLinkAddress(&m_Application->AppSettings, status.peer_address);
+				SaveSettings("settings.json", m_Application->AppSettings);
+			}
+			break;
+		case LinkState::Lost:
+			SetStatusBarLink("Link lost, other player left");
+			break;
+		default:
+			SetStatusBarLink("");
+			break;
+	}
+
+	if (LinkPlayWindow* window = m_Application->GetLinkPlayWindow())
+	{
+		window->OnLinkChanged();
+	}
 }
 
 void MainWindow::ExportAssembly()

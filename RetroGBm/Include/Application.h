@@ -12,6 +12,7 @@
 #include "Windows/OamWindow.h"
 #include "Windows/MemoryWindow.h"
 #include "Windows/PropertiesWindow.h"
+#include "Windows/LinkPlayWindow.h"
 #include "Windows/CpuRegistersWindow.h"
 #include "Windows/CheatsWindow.h"
 #include "Windows/ControlsWindow.h"
@@ -65,6 +66,10 @@ public:
 
 	// Opens the Properties window for a ROM file, or switches the open one to it
 	void ShowPropertiesWindow(const std::filesystem::path& rom_path);
+
+	// Opens or focuses Options > Link Play
+	void ShowLinkPlayWindow();
+	inline LinkPlayWindow* GetLinkPlayWindow() const { return m_LinkPlayWindow.get(); }
 
 	inline MainWindow* GetMainWindow() const { return m_MainWindow.get(); }
 
@@ -132,6 +137,9 @@ private:
 
 	// Controls window
 	std::unique_ptr<ControlsWindow> m_ControlsWindow = nullptr;
+
+	// Link Play window
+	std::unique_ptr<LinkPlayWindow> m_LinkPlayWindow = nullptr;
 
 	// Emulator
 	std::unique_ptr<Emulator> m_Emulator;

@@ -23,9 +23,19 @@ class EmulatorWrapper {
     val soundOutput: SoundOutput = SoundOutput()
     val networkOutput: NetworkOutput = NetworkOutput()
 
-    val socketClient: SocketClient = SocketClient()
+    val linkSession: LinkSession = LinkSession()
 
     private var emulatorPtr: Long = 0
+
+    init {
+        networkOutput.onSendData { data ->
+            linkSession.sendData(data)
+        }
+
+        linkSession.onJoined = { address ->
+            RetroGBmApp.getInstance().recentHosts.add(address)
+        }
+    }
 
     fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true) {
         emulatorPtr = createEmulator(
@@ -38,14 +48,6 @@ class EmulatorWrapper {
         setBootRom(emulatorPtr, !skipBootRom)
         setDmgColourisation(emulatorPtr, dmgColourisation)
         loadRomFromByteArray(emulatorPtr, data)
-
-        // Connect
-        // TODO: Make this a setting and globally stored or something
-        socketClient.connect("10.0.2.2")
-
-        networkOutput.onSendData { data ->
-            socketClient.sendData(data)
-        }
     }
 
     fun tick() {
@@ -109,7 +111,8 @@ class EmulatorWrapper {
     }
 
     fun linkCableData(data: Byte) {
-        linkCableData(emulatorPtr, data)
+        // A link session can be started from Options before a game is loaded
+        if (emulatorPtr != 0L) linkCableData(emulatorPtr, data)
     }
 
     private external fun createEmulator(displayOutputPtr: Long, soundOutputPtr: Long, networkOutputPtr: Long): Long
