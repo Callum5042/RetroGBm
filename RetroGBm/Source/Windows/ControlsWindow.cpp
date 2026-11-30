@@ -2,6 +2,7 @@
 #include "Application.h"
 
 #include <CommCtrl.h>
+#include <windowsx.h>
 
 #include <algorithm>
 
@@ -96,6 +97,16 @@ namespace
 	}
 }
 
+namespace
+{
+	const COLORREF ConnectedTextColour = RGB(14, 107, 47);
+
+	std::wstring Widen(const std::string& text)
+	{
+		return std::wstring(text.begin(), text.end());
+	}
+}
+
 ControlsWindow::ControlsWindow(Application* application) : m_Application(application)
 {
 	// Same order as the window: directions first
@@ -111,14 +122,6 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{ JoypadButton::Select, L"Select" },
 	};
 
-	for (const auto& [button, name] : buttons)
-	{
-		Row row;
-		row.index = static_cast<size_t>(button);
-		row.name = name;
-		m_Rows.push_back(row);
-	}
-
 	const std::pair<Hotkey, const wchar_t*> hotkeys[] =
 	{
 		{ Hotkey::Pause, L"Pause" },
@@ -128,13 +131,26 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{ Hotkey::Screenshot, L"Screenshot" },
 	};
 
-	for (const auto& [hotkey, name] : hotkeys)
+	for (Device device : { Device::Keyboard, Device::Controller })
 	{
-		Row row;
-		row.hotkey = true;
-		row.index = static_cast<size_t>(hotkey);
-		row.name = name;
-		m_Rows.push_back(row);
+		for (const auto& [button, name] : buttons)
+		{
+			Row row;
+			row.device = device;
+			row.index = static_cast<size_t>(button);
+			row.name = name;
+			m_Rows.push_back(row);
+		}
+
+		for (const auto& [hotkey, name] : hotkeys)
+		{
+			Row row;
+			row.device = device;
+			row.hotkey = true;
+			row.index = static_cast<size_t>(hotkey);
+			row.name = name;
+			m_Rows.push_back(row);
+		}
 	}
 }
 
@@ -158,6 +174,12 @@ void ControlsWindow::Show(HWND owner)
 	m_Edit = m_Application->AppSettings;
 	m_Listening = -1;
 	m_SwallowKeyUp = 0;
+	m_HeldAtStart = 0;
+	m_Connected = false;
+	for (auto& controls : m_PageControls)
+	{
+		controls.clear();
+	}
 
 	ReleaseFonts();
 	{
@@ -170,7 +192,7 @@ void ControlsWindow::Show(HWND owner)
 		m_BoldFont = CreateFontIndirect(&bold);
 	}
 
-	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_TAB_CLASSES };
+	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_TAB_CLASSES | ICC_BAR_CLASSES };
 	InitCommonControlsEx(&icex);
 
 	HINSTANCE hInstance = GetModuleHandle(NULL);
@@ -193,6 +215,9 @@ void ControlsWindow::Show(HWND owner)
 	// The height comes from the layout
 	CreateControls();
 	RefreshRows();
+	RefreshStick();
+	PollController();
+	ShowDevice(Device::Keyboard);
 
 	RECT window_rect = { 0, 0, m_ClientWidth, m_ClientHeight };
 	AdjustWindowRectEx(&window_rect, dwStyle, FALSE, exStyle);
@@ -214,6 +239,9 @@ void ControlsWindow::Show(HWND owner)
 	}
 
 	SetWindowPos(m_Hwnd, NULL, x, y, window_width, window_height, SWP_NOZORDER | SWP_NOACTIVATE);
+
+	// Reads the controller for the connection status and for setting buttons
+	SetTimer(m_Hwnd, m_PollTimerId, 16, NULL);
 
 	// Modal to the main window, which also keeps key presses away from the game
 	EnableWindow(m_Owner, FALSE);
@@ -265,6 +293,8 @@ void ControlsWindow::CreateControls()
 	tab.mask = TCIF_TEXT;
 	tab.pszText = const_cast<wchar_t*>(L"Keyboard");
 	TabCtrl_InsertItem(m_Tabs, 0, &tab);
+	tab.pszText = const_cast<wchar_t*>(L"Controller");
+	TabCtrl_InsertItem(m_Tabs, 1, &tab);
 
 	// Cut the control down to its tabs, overlapping the page's top border
 	RECT item;
@@ -278,42 +308,84 @@ void ControlsWindow::CreateControls()
 	const int warning_x = clear_x + 56 + 8;
 	const int warning_width = (m_ClientWidth - m_Margin * 2) - warning_x;
 
-	int y = page_top + 14;
-	auto create_row = [&](Row& row, int id)
+	int page_bottom = page_top;
+	for (Device device : { Device::Keyboard, Device::Controller })
 	{
-		row.label = create(L"STATIC", row.name, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 0, m_Font, left, y, 96, 26);
-		row.binding = create(L"BUTTON", L"", WS_TABSTOP | BS_PUSHBUTTON | BS_LEFT, m_ControlBindingId + id, m_Font, binding_x, y + 1, 150, 24);
-		row.clear = create(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, m_ControlClearId + id, m_Font, clear_x, y + 1, 56, 24);
-		row.warning = create(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, 0, m_Font, warning_x, y, warning_width, 26);
-		y += m_RowPitch;
-	};
+		std::vector<HWND>& page = m_PageControls[static_cast<int>(device)];
+		const bool controller = device == Device::Controller;
+		int y = page_top + 14;
 
-	m_LabelButtons = create(L"STATIC", L"Game Boy buttons", SS_LEFT, 0, m_BoldFont, left, y, 200, 18);
-	y += 24;
-	for (int i = 0; i < static_cast<int>(m_Rows.size()); ++i)
-	{
-		if (!m_Rows[i].hotkey)
+		auto add = [&](HWND control) { page.push_back(control); return control; };
+
+		auto create_row = [&](Row& row, int id)
 		{
-			create_row(m_Rows[i], i);
+			row.label = add(create(L"STATIC", row.name, SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 0, m_Font, left, y, 96, 26));
+			row.binding = add(create(L"BUTTON", L"", WS_TABSTOP | BS_PUSHBUTTON | BS_LEFT, m_ControlBindingId + id, m_Font, binding_x, y + 1, 150, 24));
+			row.clear = add(create(L"BUTTON", L"Clear", WS_TABSTOP | BS_PUSHBUTTON, m_ControlClearId + id, m_Font, clear_x, y + 1, 56, 24));
+			row.warning = add(create(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_ENDELLIPSIS | SS_NOPREFIX, 0, m_Font, warning_x, y, warning_width, 26));
+			y += m_RowPitch;
+		};
+
+		// Which controller to read, with whether it is plugged in
+		if (controller)
+		{
+			add(create(L"STATIC", L"Controller", SS_LEFT | SS_CENTERIMAGE, 0, m_Font, left, y, 96, 26));
+			m_ComboController = add(create(WC_COMBOBOX, L"", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST, m_ControlControllerId, m_Font, binding_x, y + 1, 150, 160));
+			for (int i = 1; i <= XUSER_MAX_COUNT; ++i)
+			{
+				ComboBox_AddString(m_ComboController, (L"Controller " + std::to_wstring(i)).c_str());
+			}
+			ComboBox_SetCurSel(m_ComboController, m_Edit.controller_index);
+
+			m_LabelStatus = add(create(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 0, m_Font, clear_x, y, 200, 26));
+			y += 26 + 14;
 		}
+
+		add(create(L"STATIC", L"Game Boy buttons", SS_LEFT, 0, m_BoldFont, left, y, 200, 18));
+		y += 24;
+		for (int i = 0; i < static_cast<int>(m_Rows.size()); ++i)
+		{
+			if (m_Rows[i].device == device && !m_Rows[i].hotkey)
+			{
+				create_row(m_Rows[i], i);
+			}
+		}
+
+		y += 8;
+		add(create(L"STATIC", L"Hotkeys", SS_LEFT, 0, m_BoldFont, left, y, 200, 18));
+		y += 24;
+		for (int i = 0; i < static_cast<int>(m_Rows.size()); ++i)
+		{
+			if (m_Rows[i].device == device && m_Rows[i].hotkey)
+			{
+				create_row(m_Rows[i], i);
+			}
+		}
+
+		if (controller)
+		{
+			y += 8;
+			add(create(L"STATIC", L"Analog stick", SS_LEFT, 0, m_BoldFont, left, y, 200, 18));
+			y += 24;
+			m_CheckStick = add(create(L"BUTTON", L"Use left stick as D-pad", WS_TABSTOP | BS_AUTOCHECKBOX, m_ControlStickId, m_Font, left, y, 300, 22));
+			y += 28;
+			add(create(L"STATIC", L"Deadzone", SS_LEFT | SS_CENTERIMAGE, 0, m_Font, left, y, 96, 26));
+			m_SliderDeadzone = add(create(TRACKBAR_CLASS, L"", WS_TABSTOP | TBS_HORZ | TBS_NOTICKS, m_ControlDeadzoneId, m_Font, binding_x - 4, y, 158, 26));
+			SendMessageW(m_SliderDeadzone, TBM_SETRANGE, TRUE, MAKELPARAM(5, 90));
+			SendMessageW(m_SliderDeadzone, TBM_SETPAGESIZE, 0, 5);
+			m_LabelDeadzone = add(create(L"STATIC", L"", SS_LEFT | SS_CENTERIMAGE | SS_NOPREFIX, 0, m_Font, clear_x, y, 56, 26));
+			y += m_RowPitch;
+		}
+
+		y += 6;
+		const wchar_t* hint = controller ? L"Click a box, then press a button on the controller. Esc cancels." : L"Click a box, then press a key. Esc cancels.";
+		m_LabelHint[static_cast<int>(device)] = add(create(L"STATIC", hint, SS_LEFT | SS_NOPREFIX, 0, m_Font, left, y, m_ClientWidth - left * 2, 18));
+		y += 18 + 14;
+
+		page_bottom = (std::max)(page_bottom, y);
 	}
 
-	y += 8;
-	m_LabelHotkeys = create(L"STATIC", L"Hotkeys", SS_LEFT, 0, m_BoldFont, left, y, 200, 18);
-	y += 24;
-	for (int i = 0; i < static_cast<int>(m_Rows.size()); ++i)
-	{
-		if (m_Rows[i].hotkey)
-		{
-			create_row(m_Rows[i], i);
-		}
-	}
-
-	y += 6;
-	m_LabelHint = create(L"STATIC", L"Click a box, then press a key. Esc cancels.", SS_LEFT | SS_NOPREFIX, 0, m_Font, left, y, m_ClientWidth - left * 2, 18);
-	y += 18 + 14;
-
-	m_Page = { m_Margin, page_top, m_ClientWidth - m_Margin, y };
+	m_Page = { m_Margin, page_top, m_ClientWidth - m_Margin, page_bottom };
 
 	// Buttons on the grey, under the page. Cancel uses IDCANCEL so Esc shares its path.
 	const int buttons_y = m_Page.bottom + m_Margin;
@@ -324,9 +396,41 @@ void ControlsWindow::CreateControls()
 	m_ClientHeight = buttons_y + m_ButtonHeight + m_Margin;
 }
 
+void ControlsWindow::ShowDevice(Device device)
+{
+	StopListening();
+	m_Device = device;
+	TabCtrl_SetCurSel(m_Tabs, static_cast<int>(device));
+
+	for (Device page : { Device::Keyboard, Device::Controller })
+	{
+		const int show = (page == device) ? SW_SHOW : SW_HIDE;
+		for (HWND control : m_PageControls[static_cast<int>(page)])
+		{
+			ShowWindow(control, show);
+		}
+	}
+}
+
 int& ControlsWindow::GetBinding(const Row& row)
 {
+	if (row.device == Device::Controller)
+	{
+		return row.hotkey ? m_Edit.controller_hotkeys[row.index] : m_Edit.controller_buttons[row.index];
+	}
+
 	return row.hotkey ? m_Edit.keyboard_hotkeys[row.index] : m_Edit.keyboard_buttons[row.index];
+}
+
+std::wstring ControlsWindow::GetBindingName(const Row& row)
+{
+	const int binding = GetBinding(row);
+	if (binding == 0)
+	{
+		return L"Not set";
+	}
+
+	return row.device == Device::Controller ? Widen(GetControllerButtonName(binding)) : GetKeyName(binding);
 }
 
 void ControlsWindow::RefreshRows()
@@ -336,17 +440,22 @@ void ControlsWindow::RefreshRows()
 		Row& row = m_Rows[i];
 		const int binding = GetBinding(row);
 
-		const std::wstring text = (i == m_Listening) ? L"Press a key\x2026" : GetKeyName(binding);
+		std::wstring text = GetBindingName(row);
+		if (i == m_Listening)
+		{
+			text = (row.device == Device::Controller) ? L"Press a button\x2026" : L"Press a key\x2026";
+		}
+
 		SetWindowTextW(row.binding, text.c_str());
 		EnableWindow(row.clear, binding != 0);
 
-		// Name every other row using the same key
+		// Name every other row on the same tab using the same key or button
 		std::wstring others;
 		if (binding != 0 && i != m_Listening)
 		{
 			for (int j = 0; j < static_cast<int>(m_Rows.size()); ++j)
 			{
-				if (j != i && GetBinding(m_Rows[j]) == binding)
+				if (j != i && m_Rows[j].device == row.device && GetBinding(m_Rows[j]) == binding)
 				{
 					others += (others.empty() ? L"" : L", ") + std::wstring(m_Rows[j].name);
 				}
@@ -357,9 +466,25 @@ void ControlsWindow::RefreshRows()
 	}
 }
 
+void ControlsWindow::RefreshStick()
+{
+	Button_SetCheck(m_CheckStick, m_Edit.stick_as_dpad ? BST_CHECKED : BST_UNCHECKED);
+	SendMessageW(m_SliderDeadzone, TBM_SETPOS, TRUE, m_Edit.stick_deadzone);
+	SetWindowTextW(m_LabelDeadzone, (std::to_wstring(m_Edit.stick_deadzone) + L"%").c_str());
+
+	// The deadzone only matters while the stick moves the D-pad
+	EnableWindow(m_SliderDeadzone, m_Edit.stick_as_dpad);
+	EnableWindow(m_LabelDeadzone, m_Edit.stick_as_dpad);
+}
+
 void ControlsWindow::StartListening(int row)
 {
 	m_Listening = row;
+
+	// A button already held, such as the one that clicked this box, has to be released first
+	XINPUT_STATE state = {};
+	m_HeldAtStart = (XInputGetState(m_Edit.controller_index, &state) == ERROR_SUCCESS) ? GetHeldControllerButtons(state.Gamepad) : 0;
+
 	RefreshRows();
 }
 
@@ -381,13 +506,57 @@ void ControlsWindow::SetBinding(int row, int value)
 	RefreshRows();
 }
 
+void ControlsWindow::PollController()
+{
+	XINPUT_STATE state = {};
+	const bool connected = XInputGetState(m_Edit.controller_index, &state) == ERROR_SUCCESS;
+
+	if (connected != m_Connected || GetWindowTextLengthW(m_LabelStatus) == 0)
+	{
+		m_Connected = connected;
+		SetWindowTextW(m_LabelStatus, connected ? L"Connected" : L"Not connected");
+	}
+
+	if (m_Listening < 0 || m_Rows[m_Listening].device != Device::Controller)
+	{
+		return;
+	}
+
+	// The first button pressed since listening started, once anything held then is let go
+	const int held = connected ? GetHeldControllerButtons(state.Gamepad) : 0;
+	m_HeldAtStart &= held;
+	const int pressed = held & ~m_HeldAtStart;
+
+	for (int bit = 0; bit < 32; ++bit)
+	{
+		const int button = 1 << bit;
+		if ((pressed & button) != 0 && !GetControllerButtonName(button).empty())
+		{
+			SetBinding(m_Listening, button);
+			return;
+		}
+	}
+}
+
 void ControlsWindow::ResetToDefaults()
 {
 	const Settings defaults;
-	m_Edit.keyboard_buttons = defaults.keyboard_buttons;
-	m_Edit.keyboard_hotkeys = defaults.keyboard_hotkeys;
+	if (m_Device == Device::Keyboard)
+	{
+		m_Edit.keyboard_buttons = defaults.keyboard_buttons;
+		m_Edit.keyboard_hotkeys = defaults.keyboard_hotkeys;
+	}
+	else
+	{
+		m_Edit.controller_buttons = defaults.controller_buttons;
+		m_Edit.controller_hotkeys = defaults.controller_hotkeys;
+		m_Edit.stick_as_dpad = defaults.stick_as_dpad;
+		m_Edit.stick_deadzone = defaults.stick_deadzone;
+	}
+
 	m_Listening = -1;
 	RefreshRows();
+	RefreshStick();
 }
 
 void ControlsWindow::Save()
@@ -395,6 +564,11 @@ void ControlsWindow::Save()
 	Settings& settings = m_Application->AppSettings;
 	settings.keyboard_buttons = m_Edit.keyboard_buttons;
 	settings.keyboard_hotkeys = m_Edit.keyboard_hotkeys;
+	settings.controller_index = m_Edit.controller_index;
+	settings.controller_buttons = m_Edit.controller_buttons;
+	settings.controller_hotkeys = m_Edit.controller_hotkeys;
+	settings.stick_as_dpad = m_Edit.stick_as_dpad;
+	settings.stick_deadzone = m_Edit.stick_deadzone;
 	SaveSettings("settings.json", settings);
 
 	// A key held through the change may no longer be bound, so start from nothing pressed
@@ -422,6 +596,7 @@ bool ControlsWindow::HandleDialogMessage(MSG* msg)
 
 		if (m_Listening >= 0)
 		{
+			const bool controller = m_Rows[m_Listening].device == Device::Controller;
 			switch (msg->message)
 			{
 				case WM_KEYDOWN:
@@ -431,7 +606,7 @@ bool ControlsWindow::HandleDialogMessage(MSG* msg)
 					{
 						StopListening();
 					}
-					else
+					else if (!controller)
 					{
 						SetBinding(m_Listening, GetVirtualKey(msg->lParam));
 					}
@@ -475,6 +650,7 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			return 0;
 
 		case WM_DESTROY:
+			KillTimer(hwnd, m_PollTimerId);
 			if (m_Owner != NULL)
 			{
 				EnableWindow(m_Owner, TRUE);
@@ -484,6 +660,15 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			m_Listening = -1;
 			return 0;
 
+		case WM_TIMER:
+			if (wParam == m_PollTimerId)
+			{
+				PollController();
+				return 0;
+			}
+
+			break;
+
 		case WM_CTLCOLORSTATIC:
 		{
 			HDC hdc = reinterpret_cast<HDC>(wParam);
@@ -491,9 +676,13 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			SetBkMode(hdc, TRANSPARENT);
 
 			COLORREF colour = GetSysColor(COLOR_WINDOWTEXT);
-			if (control == m_LabelHint)
+			if (control == m_LabelHint[0] || control == m_LabelHint[1])
 			{
 				colour = SecondaryTextColour;
+			}
+			else if (control == m_LabelStatus)
+			{
+				colour = m_Connected ? ConnectedTextColour : SecondaryTextColour;
 			}
 			else
 			{
@@ -520,6 +709,29 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			PaintBackground(reinterpret_cast<HDC>(wParam));
 			return 0;
 
+		case WM_NOTIFY:
+		{
+			const NMHDR* nmhdr = reinterpret_cast<const NMHDR*>(lParam);
+			if (nmhdr->idFrom == m_ControlTabsId && nmhdr->code == TCN_SELCHANGE)
+			{
+				ShowDevice(static_cast<Device>(TabCtrl_GetCurSel(m_Tabs)));
+				return 0;
+			}
+
+			break;
+		}
+
+		case WM_HSCROLL:
+			if (reinterpret_cast<HWND>(lParam) == m_SliderDeadzone)
+			{
+				StopListening();
+				m_Edit.stick_deadzone = static_cast<int>(SendMessageW(m_SliderDeadzone, TBM_GETPOS, 0, 0));
+				RefreshStick();
+				return 0;
+			}
+
+			break;
+
 		case WM_COMMAND:
 		{
 			const int id = LOWORD(wParam);
@@ -537,6 +749,14 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			{
 				// Enter is captured while setting a binding, so this is the Save button
 				Save();
+				return 0;
+			}
+
+			if (id == m_ControlControllerId && code == CBN_SELCHANGE)
+			{
+				StopListening();
+				m_Edit.controller_index = (std::max)(0, ComboBox_GetCurSel(m_ComboController));
+				PollController();
 				return 0;
 			}
 
@@ -567,6 +787,13 @@ LRESULT ControlsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			{
 				SetBinding(id - m_ControlClearId, 0);
 				SetFocus(m_Rows[id - m_ControlClearId].binding);
+				return 0;
+			}
+
+			if (id == m_ControlStickId)
+			{
+				m_Edit.stick_as_dpad = Button_GetCheck(m_CheckStick) == BST_CHECKED;
+				RefreshStick();
 				return 0;
 			}
 

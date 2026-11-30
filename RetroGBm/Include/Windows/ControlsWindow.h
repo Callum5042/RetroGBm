@@ -11,7 +11,7 @@
 
 class Application;
 
-// Options > Controls: edits the keyboard bindings and hotkeys. Changes are applied and saved on Save.
+// Options > Controls: edits the keyboard and controller bindings and hotkeys. Changes are applied and saved on Save.
 // Disables the main window while open.
 class ControlsWindow
 {
@@ -30,6 +30,8 @@ public:
 	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 private:
+	enum class Device { Keyboard = 0, Controller = 1 };
+
 	Application* m_Application = nullptr;
 	HWND m_Hwnd = NULL;
 	HWND m_Owner = NULL;
@@ -37,9 +39,10 @@ private:
 	// The bindings being edited, copied from the app's settings when the window opens
 	Settings m_Edit;
 
-	// One row per Game Boy button and hotkey
+	// One row per Game Boy button and hotkey, on each tab
 	struct Row
 	{
+		Device device = Device::Keyboard;
 		bool hotkey = false;
 		size_t index = 0;
 		const wchar_t* name = L"";
@@ -52,8 +55,13 @@ private:
 
 	std::vector<Row> m_Rows;
 	int& GetBinding(const Row& row);
+	std::wstring GetBindingName(const Row& row);
 
-	// The row waiting for a key press, or -1
+	// The tab on show
+	Device m_Device = Device::Keyboard;
+	void ShowDevice(Device device);
+
+	// The row waiting for a key or button press, or -1
 	int m_Listening = -1;
 	void StartListening(int row);
 	void StopListening();
@@ -62,7 +70,12 @@ private:
 	// The key that finished listening. Its key up is swallowed so it doesn't press a button.
 	WPARAM m_SwallowKeyUp = 0;
 
+	// Controller buttons held when listening started, which don't count until released
+	int m_HeldAtStart = 0;
+	void PollController();
+
 	void RefreshRows();
+	void RefreshStick();
 	void ResetToDefaults();
 	void Save();
 
@@ -81,17 +94,29 @@ private:
 	void CreateControls();
 	void PaintBackground(HDC hdc);
 
-	// Controls
+	// Controls on both tabs, shown with their tab
+	std::array<std::vector<HWND>, 2> m_PageControls;
+
 	HWND m_Tabs = NULL;
-	HWND m_LabelButtons = NULL;
-	HWND m_LabelHotkeys = NULL;
-	HWND m_LabelHint = NULL;
+	std::array<HWND, 2> m_LabelHint = {};
 	HWND m_ButtonReset = NULL;
 	HWND m_ButtonCancel = NULL;
 	HWND m_ButtonSave = NULL;
 
+	// Controller tab
+	HWND m_ComboController = NULL;
+	HWND m_LabelStatus = NULL;
+	bool m_Connected = false;
+	HWND m_CheckStick = NULL;
+	HWND m_SliderDeadzone = NULL;
+	HWND m_LabelDeadzone = NULL;
+
 	static const int m_ControlTabsId = 100;
 	static const int m_ControlResetId = 101;
+	static const int m_ControlControllerId = 102;
+	static const int m_ControlStickId = 103;
+	static const int m_ControlDeadzoneId = 104;
 	static const int m_ControlBindingId = 200;
 	static const int m_ControlClearId = 300;
+	static const int m_PollTimerId = 1;
 };

@@ -146,6 +146,21 @@ namespace
 	}
 }
 
+int GetHeldControllerButtons(const XINPUT_GAMEPAD& pad)
+{
+	int held = pad.wButtons;
+	if (pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+	{
+		held |= ControllerLeftTrigger;
+	}
+	if (pad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
+	{
+		held |= ControllerRightTrigger;
+	}
+
+	return held;
+}
+
 std::string GetControllerButtonName(int button)
 {
 	for (const auto& [value, name] : ControllerButtonNames)

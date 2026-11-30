@@ -54,6 +54,9 @@ struct Settings
 	int stick_deadzone = 24; // Percent of the stick's travel
 };
 
+// The held buttons as binding bits, with the analog triggers folded in
+int GetHeldControllerButtons(const XINPUT_GAMEPAD& pad);
+
 // Display name of a controller binding, such as "A" or "D-pad Up". Empty when nothing is bound
 std::string GetControllerButtonName(int button);
 

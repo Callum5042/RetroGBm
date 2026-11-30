@@ -456,8 +456,11 @@ void Application::ShowControlsWindow()
 
 void Application::PollController()
 {
+	// The controls window reads the controller itself while it is open, so presses there don't reach the game
+	const bool controls_open = m_ControlsWindow != nullptr && m_ControlsWindow->IsOpen();
+
 	XINPUT_STATE state = {};
-	if (XInputGetState(AppSettings.controller_index, &state) != ERROR_SUCCESS)
+	if (controls_open || XInputGetState(AppSettings.controller_index, &state) != ERROR_SUCCESS)
 	{
 		// Release anything the controller was holding when it was unplugged
 		if (m_ControllerButtons != std::array<bool, JoypadButtonCount>{})
@@ -472,16 +475,7 @@ void Application::PollController()
 
 	const XINPUT_GAMEPAD& pad = state.Gamepad;
 
-	// Fold the analog triggers into the button bits so they can be bound like any other button
-	int held = pad.wButtons;
-	if (pad.bLeftTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
-	{
-		held |= ControllerLeftTrigger;
-	}
-	if (pad.bRightTrigger > XINPUT_GAMEPAD_TRIGGER_THRESHOLD)
-	{
-		held |= ControllerRightTrigger;
-	}
+	const int held = GetHeldControllerButtons(pad);
 
 	auto is_held = [held](int binding) { return binding != 0 && (held & binding) == binding; };
 
