@@ -355,6 +355,12 @@ void Application::Run()
 				continue;
 			}
 
+			// Let the link play window handle Tab, Enter and Esc
+			if (m_LinkPlayWindow != nullptr && m_LinkPlayWindow->HandleDialogMessage(&msg))
+			{
+				continue;
+			}
+
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg);
 		}
@@ -677,6 +683,16 @@ void Application::ShowPropertiesWindow(const std::filesystem::path& rom_path)
 	}
 
 	m_PropertiesWindow->Show(rom_path);
+}
+
+void Application::ShowLinkPlayWindow()
+{
+	if (m_LinkPlayWindow == nullptr)
+	{
+		m_LinkPlayWindow = std::make_unique<LinkPlayWindow>(this);
+	}
+
+	m_LinkPlayWindow->Show();
 }
 
 void Application::SaveState(const std::string& path)

@@ -11,7 +11,6 @@
 #include "Render/RenderTarget.h"
 #include "Render/RenderTexture.h"
 
-#include <Windows/NetworkConnectWindow.h>
 #include "SettingsParser.h"
 
 class Application;
@@ -123,9 +122,7 @@ private:
 	static const UINT m_MenuOptionsEnableAudio = 401;
 	static const UINT m_MenuOptionsStretchDisplay = 402;
 	static const UINT m_MenuOptionsLinearFilter = 403;
-	static const UINT m_MenuOptionsNetworkHost = 404;
-	static const UINT m_MenuOptionsNetworkConnect = 405;
-	static const UINT m_MenuOptionsNetworkDisconnect = 406;
+	static const UINT m_MenuOptionsLinkPlay = 404;
 	static const UINT m_MenuOptionsSkipBootRom = 407;
 	static const UINT m_MenuOptionsDmgColours = 408;
 	static const UINT m_MenuOptionsControls = 409;
@@ -168,7 +165,4 @@ private:
 	// ROM Directories
 	std::filesystem::path m_RomPath = "ROMS";
 	void RefreshRomList();
-
-	// Window
-	std::unique_ptr<NetworkConnectWindow> m_NetworkWindow = nullptr;
 };

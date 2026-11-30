@@ -1,5 +1,9 @@
 #include "Networking/WinNetworkOutput.h"
 #include <WS2tcpip.h>
+#include <iphlpapi.h>
+#pragma comment(lib, "iphlpapi.lib")
+
+#include <algorithm>
 
 #include <RetroGBm/Logger.h>
 #include <RetroGBm/Emulator.h>
@@ -49,6 +53,12 @@ bool WinNetworkOutput::Host()
 {
 	this->Disconnect();
 
+	{
+		std::lock_guard lock(m_Mutex);
+		m_Status = LinkStatus();
+		m_Status.is_host = true;
+	}
+
 	SOCKET listen_socket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 	if (listen_socket == INVALID_SOCKET)
 	{
@@ -87,8 +97,6 @@ bool WinNetworkOutput::Host()
 	{
 		std::lock_guard lock(m_Mutex);
 		m_ListenSocket = listen_socket;
-		m_Status = LinkStatus();
-		m_Status.is_host = true;
 	}
 
 	Logger::Info("Listening on port " + std::to_string(Port));
@@ -148,6 +156,71 @@ LinkStatus WinNetworkOutput::GetStatus()
 	LinkStatus status = m_Status;
 	status.bytes_exchanged = m_BytesExchanged;
 	return status;
+}
+
+std::vector<LocalAddress> WinNetworkOutput::GetLocalAddresses()
+{
+	const ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+
+	ULONG size = 16 * 1024;
+	std::vector<uint8_t> buffer(size);
+	ULONG result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+	if (result == ERROR_BUFFER_OVERFLOW)
+	{
+		buffer.resize(size);
+		result = GetAdaptersAddresses(AF_INET, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()), &size);
+	}
+
+	if (result != NO_ERROR)
+	{
+		return {};
+	}
+
+	struct Ranked
+	{
+		int rank;
+		LocalAddress address;
+	};
+
+	std::vector<Ranked> ranked;
+	for (auto adapter = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()); adapter != nullptr; adapter = adapter->Next)
+	{
+		if (adapter->OperStatus != IfOperStatusUp || adapter->IfType == IF_TYPE_SOFTWARE_LOOPBACK)
+		{
+			continue;
+		}
+
+		// Virtual adapters (WSL, Hyper-V, VPNs) usually have no gateway, so rank them last
+		int rank = 0;
+		if (adapter->FirstGatewayAddress == nullptr) rank += 10;
+		if (adapter->IfType == IF_TYPE_ETHERNET_CSMACD) rank += 1;
+		else if (adapter->IfType != IF_TYPE_IEEE80211) rank += 2;
+
+		for (auto unicast = adapter->FirstUnicastAddress; unicast != nullptr; unicast = unicast->Next)
+		{
+			auto addr = reinterpret_cast<sockaddr_in*>(unicast->Address.lpSockaddr);
+			char text[INET_ADDRSTRLEN] = {};
+			inet_ntop(AF_INET, &addr->sin_addr, text, sizeof(text));
+
+			// Skip link-local addresses Windows assigns when there is no DHCP
+			if (std::string(text).starts_with("169.254."))
+			{
+				continue;
+			}
+
+			ranked.push_back({ rank, { text, adapter->FriendlyName } });
+		}
+	}
+
+	std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) { return a.rank < b.rank; });
+
+	std::vector<LocalAddress> addresses;
+	for (const auto& item : ranked)
+	{
+		addresses.push_back(item.address);
+	}
+
+	return addresses;
 }
 
 void WinNetworkOutput::Run(bool host, std::string address)

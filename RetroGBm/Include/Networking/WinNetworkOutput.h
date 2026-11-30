@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #define WIN32_LEAN_AND_MEAN
 #include <WinSock2.h>
@@ -34,6 +35,12 @@ struct LinkStatus
 	uint64_t bytes_exchanged = 0;
 };
 
+struct LocalAddress
+{
+	std::string address;
+	std::wstring network; // Adapter name, such as Wi-Fi or Ethernet
+};
+
 // Link cable over TCP. Each serial byte is sent as two bytes, 0xFF then the data byte,
 // the same framing as the Android build, so either side can host.
 class WinNetworkOutput : public INetworkOutput
@@ -59,6 +66,9 @@ public:
 	void Disconnect();
 
 	LinkStatus GetStatus();
+
+	// IPv4 addresses another device can join on, best first: adapters with a gateway, then Wi-Fi, then Ethernet
+	static std::vector<LocalAddress> GetLocalAddresses();
 
 private:
 	void Run(bool host, std::string address);

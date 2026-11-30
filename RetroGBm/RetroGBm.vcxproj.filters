@@ -99,7 +99,7 @@
     <ClCompile Include="Source\Windows\CheatsWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Source\Windows\NetworkConnectWindow.cpp">
+    <ClCompile Include="Source\Windows\LinkPlayWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
   </ItemGroup>
@@ -203,7 +203,7 @@
     <ClInclude Include="Include\Windows\CheatsWindow.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\Windows\NetworkConnectWindow.h">
+    <ClInclude Include="Include\Windows\LinkPlayWindow.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>

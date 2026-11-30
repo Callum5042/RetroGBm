@@ -485,22 +485,9 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			m_Application->ShowControlsWindow();
 			break;
 
-		case m_MenuOptionsNetworkHost:
+		case m_MenuOptionsLinkPlay:
 		{
-			Application::Instance->m_NetworkOutput->Host();
-			break;
-		}
-
-		case m_MenuOptionsNetworkConnect:
-		{
-			m_NetworkWindow = std::make_unique<NetworkConnectWindow>();
-			m_NetworkWindow->Create();
-			break;
-		}
-
-		case m_MenuOptionsNetworkDisconnect:
-		{
-			Application::Instance->m_NetworkOutput->Disconnect();
+			m_Application->ShowLinkPlayWindow();
 			break;
 		}
 
@@ -1330,9 +1317,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkHost, L"Network Host");
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsNetworkConnect, L"Network Connect");
-	AppendMenuW(m_OptionsMenuItem, MF_STRING | MF_DISABLED, m_MenuOptionsNetworkDisconnect, L"Network Disconnect");
+	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsLinkPlay, L"Link Play");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_OptionsMenuItem), L"Options");
 
 	// Tools menu
@@ -1583,22 +1568,9 @@ void MainWindow::SetStatusBarState(const std::string& text)
 
 void MainWindow::OnLinkChanged()
 {
-	LinkStatus status = m_Application->m_NetworkOutput->GetStatus();
-
-	bool active = status.state == LinkState::Hosting || status.state == LinkState::Joining || status.state == LinkState::Linked;
-	bool hosting = active && status.is_host;
-	bool joining = active && !status.is_host;
-
-	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | (hosting ? MF_CHECKED : MF_UNCHECKED));
-	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | (joining ? MF_CHECKED : MF_UNCHECKED));
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | (active ? MF_DISABLED : MF_ENABLED));
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | (active ? MF_DISABLED : MF_ENABLED));
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_BYCOMMAND | (active ? MF_ENABLED : MF_DISABLED));
-
-	if (status.state == LinkState::Failed)
+	if (LinkPlayWindow* window = m_Application->GetLinkPlayWindow())
 	{
-		std::wstring text = Utilities::ConvertToWString(status.message);
-		MessageBox(m_Hwnd, text.c_str(), L"Link Play", MB_OK | MB_ICONERROR);
+		window->OnLinkChanged();
 	}
 }
 
