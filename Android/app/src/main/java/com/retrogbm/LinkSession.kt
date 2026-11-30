@@ -1,5 +1,6 @@
 package com.retrogbm
 
+import android.os.SystemClock
 import android.util.Log
 import com.retrogbm.models.Emulator
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -7,17 +8,44 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.BindException
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
-enum class LinkMode { None, Host, Client }
+// The same states as the Windows build
+enum class LinkState {
+    None,     // Not hosting or joining
+    Hosting,  // Waiting for a player to join
+    Joining,  // Connecting to a host
+    Linked,   // Exchanging data with the other player
+    Lost,     // Was linked, then the other player left
+    Failed,   // Hosting or joining could not start
+}
+
+data class LinkStatus(
+    val state: LinkState = LinkState.None,
+    val isHost: Boolean = false,
+    val peerAddress: String = "",
+    val message: String = "",
+    // SystemClock.elapsedRealtime() when the link started
+    val linkedSince: Long = 0L,
+) {
+    // Hosting, joining or linked
+    val isActive get() = state == LinkState.Hosting || state == LinkState.Joining || state == LinkState.Linked
+}
+
+data class LocalAddress(val address: String, val network: String)
 
 // Link cable over TCP. Each serial byte is sent as two bytes, 0xFF then the data byte,
 // the same framing the Windows build uses, so Android and Windows can link either way round.
@@ -29,12 +57,12 @@ class LinkSession {
         private const val TAG = "LinkSession"
     }
 
-    private val _status = MutableStateFlow("Not connected")
+    private val _status = MutableStateFlow(LinkStatus())
     val status = _status.asStateFlow()
 
-    // Whether this device is hosting or connecting, from the moment it starts until the session ends
-    private val _mode = MutableStateFlow(LinkMode.None)
-    val mode = _mode.asStateFlow()
+    // Serial bytes sent and received in the current session
+    private val bytes = AtomicLong(0)
+    val bytesExchanged get() = bytes.get()
 
     private val lock = Any()
 
@@ -46,11 +74,9 @@ class LinkSession {
     private var serverSocket: ServerSocket? = null
     private var writer: ExecutorService? = null
 
-    // Listen for one player to connect, as the Windows host does
+    // Listen for one player to join, as the Windows host does
     fun host() {
-        val gen = begin(LinkMode.Host)
-        val address = localIpAddress()
-        _status.value = "Starting host"
+        val gen = begin(LinkStatus(LinkState.Hosting, isHost = true))
 
         thread(name = "LinkHost") {
             val server = try {
@@ -60,7 +86,12 @@ class LinkSession {
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "Failed to listen on port $PORT", e)
-                end(gen, "Could not host on port $PORT")
+                val reason = if (e is BindException) {
+                    "Port $PORT is already in use. Another app may be hosting."
+                } else {
+                    "Could not open port $PORT."
+                }
+                end(gen, LinkState.Failed, reason)
                 return@thread
             }
 
@@ -71,14 +102,13 @@ class LinkSession {
                 }
 
                 serverSocket = server
-                _status.value = "Hosting on ${address ?: "this device"}, waiting for a player"
             }
 
             val peer = try {
                 server.accept()
             } catch (e: IOException) {
-                // Usually hosting was stopped, which makes this a no-op. Otherwise end the session.
-                end(gen, "Hosting stopped")
+                // Usually hosting was stopped, which makes this a no-op
+                end(gen, LinkState.Failed, "Hosting stopped unexpectedly.")
                 return@thread
             }
 
@@ -88,33 +118,37 @@ class LinkSession {
             }
             server.close()
 
-            attach(peer, gen, "Hosting, connected to ${peer.inetAddress.hostAddress}")
+            attach(peer, gen, peer.inetAddress.hostAddress ?: "")
         }
     }
 
-    fun connect(ip: String) {
-        val gen = begin(LinkMode.Client)
-        _status.value = "Connecting to $ip"
+    fun join(address: String) {
+        val gen = begin(LinkStatus(LinkState.Joining, isHost = false, peerAddress = address))
 
         val s = Socket()
         synchronized(lock) { socket = s }
 
-        thread(name = "LinkConnect") {
+        thread(name = "LinkJoin") {
             try {
-                s.connect(InetSocketAddress(ip, PORT), CONNECT_TIMEOUT_MS)
+                s.connect(InetSocketAddress(address, PORT), CONNECT_TIMEOUT_MS)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to connect to $ip", e)
-                end(gen, "Failed to connect to $ip")
+                Log.w(TAG, "Failed to connect to $address", e)
+                val reason = when (e) {
+                    is SocketTimeoutException -> "No answer after ${CONNECT_TIMEOUT_MS / 1000} seconds."
+                    is ConnectException -> "The address answered, but nothing is hosting there."
+                    is UnknownHostException, is IllegalArgumentException -> "That isn't a valid IP address."
+                    else -> "Could not connect."
+                }
+                end(gen, LinkState.Failed, reason)
                 return@thread
             }
 
-            attach(s, gen, "Connected to $ip")
+            attach(s, gen, address)
         }
     }
 
     fun disconnect() {
-        begin(LinkMode.None)
-        _status.value = "Not connected"
+        begin(LinkStatus())
     }
 
     fun sendData(data: Byte) {
@@ -125,6 +159,7 @@ class LinkSession {
             exec.execute {
                 try {
                     s.getOutputStream().write(byteArrayOf(0xFF.toByte(), data))
+                    bytes.incrementAndGet()
                 } catch (e: IOException) {
                     Log.w(TAG, "Failed to send link data", e)
                 }
@@ -135,22 +170,22 @@ class LinkSession {
     }
 
     // Close whatever session is open and start a new generation
-    private fun begin(mode: LinkMode): Int {
+    private fun begin(status: LinkStatus): Int {
         synchronized(lock) {
             closeLocked()
-            _mode.value = mode
+            bytes.set(0)
+            _status.value = status
             generation++
             return generation
         }
     }
 
-    // Close the session if it is still the current one and show why
-    private fun end(gen: Int, message: String) {
+    // Close the session if it is still the current one, keeping its role and address
+    private fun end(gen: Int, state: LinkState, message: String) {
         synchronized(lock) {
             if (gen != generation) return
             closeLocked()
-            _mode.value = LinkMode.None
-            _status.value = message
+            _status.value = _status.value.copy(state = state, message = message)
         }
     }
 
@@ -173,7 +208,7 @@ class LinkSession {
         socket = null
     }
 
-    private fun attach(s: Socket, gen: Int, message: String) {
+    private fun attach(s: Socket, gen: Int, peerAddress: String) {
         s.tcpNoDelay = true
 
         synchronized(lock) {
@@ -184,7 +219,11 @@ class LinkSession {
 
             socket = s
             writer = Executors.newSingleThreadExecutor()
-            _status.value = message
+            _status.value = _status.value.copy(
+                state = LinkState.Linked,
+                peerAddress = peerAddress,
+                linkedSince = SystemClock.elapsedRealtime(),
+            )
         }
 
         thread(name = "LinkReceive") { receive(s, gen) }
@@ -198,17 +237,18 @@ class LinkSession {
             // readFully waits for a whole message, however TCP splits or merges the bytes
             while (true) {
                 input.readFully(message)
+                bytes.incrementAndGet()
                 Emulator.emulator.linkCableData(message[1])
             }
         } catch (e: IOException) {
             // Peer closed the connection, or we closed the socket
         }
 
-        end(gen, "Disconnected")
+        end(gen, LinkState.Lost, "The other player left.")
     }
 
-    // The address the other player enters to connect. Prefers Wi-Fi, then the phone's own hotspot.
-    fun localIpAddress(): String? {
+    // The address the other player enters to join. Prefers Wi-Fi, then the phone's own hotspot.
+    fun localAddress(): LocalAddress? {
         val candidates = try {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
                 .filter { it.isUp && !it.isLoopback }
@@ -216,15 +256,31 @@ class LinkSession {
                     nic.inetAddresses.toList()
                         .filterIsInstance<Inet4Address>()
                         .filter { it.isSiteLocalAddress }
-                        .map { nic.name to it.hostAddress }
+                        .map { nic.name to (it.hostAddress ?: "") }
                 }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to read network interfaces", e)
             emptyList()
         }
 
-        return candidates.firstOrNull { it.first.startsWith("wlan") }?.second
-            ?: candidates.firstOrNull { it.first.startsWith("ap") || it.first.startsWith("swlan") }?.second
-            ?: candidates.firstOrNull()?.second
+        candidates.firstOrNull { it.first.startsWith("wlan") }?.let {
+            return LocalAddress(it.second, "Wi-Fi")
+        }
+
+        candidates.firstOrNull { it.first.startsWith("ap") || it.first.startsWith("swlan") }?.let {
+            return LocalAddress(it.second, "Hotspot")
+        }
+
+        return candidates.firstOrNull()?.let { LocalAddress(it.second, it.first) }
     }
+}
+
+// One line for the status row in Options
+fun LinkStatus.describe(): String = when (state) {
+    LinkState.None -> "Not linked"
+    LinkState.Hosting -> "Hosting, waiting for a player"
+    LinkState.Joining -> "Joining $peerAddress"
+    LinkState.Linked -> "Linked with $peerAddress"
+    LinkState.Lost -> "Link lost. $message"
+    LinkState.Failed -> message
 }

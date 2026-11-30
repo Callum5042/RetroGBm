@@ -35,7 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import com.retrogbm.LinkMode
+import com.retrogbm.describe
 import com.retrogbm.composables.CustomPopup
 import com.retrogbm.composables.OptionsCard
 import com.retrogbm.composables.OptionsDivider
@@ -212,22 +212,21 @@ fun ListContent() {
 
         // Network
         val linkSession = Emulator.emulator.linkSession
-        val connectionStatus by linkSession.status.collectAsState()
-        val linkMode by linkSession.mode.collectAsState()
+        val linkStatus by linkSession.status.collectAsState()
 
         var hostingPopup by remember { mutableStateOf(false) }
         var connectPopup by remember { mutableStateOf(false) }
 
         // The switches follow the session, so they turn off by themselves when the other player leaves
-        val hosting = linkMode == LinkMode.Host || hostingPopup
-        val connect = linkMode == LinkMode.Client || connectPopup
+        val hosting = (linkStatus.isActive && linkStatus.isHost) || hostingPopup
+        val connect = (linkStatus.isActive && !linkStatus.isHost) || connectPopup
 
         OptionsCard(
             title = "Networking"
         ) {
             OptionsInfo(
                 title = "Status",
-                text = connectionStatus
+                text = linkStatus.describe()
             )
             OptionsDivider()
             OptionsSwitch(
@@ -258,7 +257,7 @@ fun ListContent() {
 
             // Hosting pop up
             if (hostingPopup) {
-                val address = remember { linkSession.localIpAddress() }
+                val address = remember { linkSession.localAddress()?.address }
 
                 CustomPopup(
                     title = "Host",
@@ -295,7 +294,7 @@ fun ListContent() {
                     title = "Connect",
                     onConfirm = {
                         connectPopup = false
-                        linkSession.connect(ipAddress.trim())
+                        linkSession.join(ipAddress.trim())
                     },
                     onCancel = {
                         connectPopup = false
