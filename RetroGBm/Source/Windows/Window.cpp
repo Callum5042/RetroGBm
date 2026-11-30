@@ -210,28 +210,28 @@ void Window::HandleKey(bool state, WORD scancode)
 	switch (key)
 	{
 		case ZKey:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::B, state);
+			m_Application->SetKeyboardButton(JoypadButton::B, state);
 			break;
 		case XKey:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::A, state);
+			m_Application->SetKeyboardButton(JoypadButton::A, state);
 			break;
 		case VK_RETURN:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Start, state);
+			m_Application->SetKeyboardButton(JoypadButton::Start, state);
 			break;
 		case VK_TAB:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Select, state);
+			m_Application->SetKeyboardButton(JoypadButton::Select, state);
 			break;
 		case VK_UP:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Up, state);
+			m_Application->SetKeyboardButton(JoypadButton::Up, state);
 			break;
 		case VK_DOWN:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Down, state);
+			m_Application->SetKeyboardButton(JoypadButton::Down, state);
 			break;
 		case VK_LEFT:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Left, state);
+			m_Application->SetKeyboardButton(JoypadButton::Left, state);
 			break;
 		case VK_RIGHT:
-			m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Right, state);
+			m_Application->SetKeyboardButton(JoypadButton::Right, state);
 			break;
 	}
 }

@@ -4,6 +4,7 @@
 #include <thread>
 #include <vector>
 #include <chrono>
+#include <array>
 
 #include "Windows/MainWindow.h"
 #include "Windows/TileWindow.h"
@@ -25,6 +26,8 @@
 
 #include "ProfileParser.h"
 #include "SettingsParser.h"
+
+#include <RetroGBm/Joypad.h>
 
 class Emulator;
 
@@ -63,6 +66,9 @@ public:
 	void ShowPropertiesWindow(const std::filesystem::path& rom_path);
 
 	inline MainWindow* GetMainWindow() const { return m_MainWindow.get(); }
+
+	// Keyboard and controller input are tracked separately and combined, so one can't cancel the other
+	void SetKeyboardButton(JoypadButton button, bool state);
 
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
@@ -119,6 +125,14 @@ private:
 	// Emulator
 	std::unique_ptr<Emulator> m_Emulator;
 	std::thread m_EmulatorThread;
+
+	// Input
+	static constexpr size_t JoypadButtonCount = 8;
+	std::array<bool, JoypadButtonCount> m_KeyboardButtons = {};
+	std::array<bool, JoypadButtonCount> m_ControllerButtons = {};
+	std::array<bool, JoypadButtonCount> m_JoypadButtons = {};
+	void PollController();
+	void UpdateJoypad();
 
 	// Default codes
 	void SetDefaultCheatCodes();

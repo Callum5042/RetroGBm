@@ -1239,35 +1239,35 @@ void MainWindow::HandleKey(bool state, WORD scancode)
 
 	if (key == key_a)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::A, state);
+		m_Application->SetKeyboardButton(JoypadButton::A, state);
 	}
 	else if (key == key_b)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::B, state);
+		m_Application->SetKeyboardButton(JoypadButton::B, state);
 	}
 	else if (key == key_start)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Start, state);
+		m_Application->SetKeyboardButton(JoypadButton::Start, state);
 	}
 	else if (key == key_select)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Select, state);
+		m_Application->SetKeyboardButton(JoypadButton::Select, state);
 	}
 	else if (key == key_up)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Up, state);
+		m_Application->SetKeyboardButton(JoypadButton::Up, state);
 	}
 	else if (key == key_down)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Down, state);
+		m_Application->SetKeyboardButton(JoypadButton::Down, state);
 	}
 	else if (key == key_left)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Left, state);
+		m_Application->SetKeyboardButton(JoypadButton::Left, state);
 	}
 	else if (key == key_right)
 	{
-		m_Application->GetEmulator()->GetJoypad()->SetJoypad(JoypadButton::Right, state);
+		m_Application->SetKeyboardButton(JoypadButton::Right, state);
 	}
 }
 
