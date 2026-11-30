@@ -24,6 +24,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.retrogbm.LinkState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -117,8 +127,31 @@ class EmulatorActivity : ComponentActivity() {
                 }
             }
 
+            // Tell the player straight away if the other player leaves mid-game
+            val snackbarHostState = remember { SnackbarHostState() }
+            val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
+            var previousLinkState by remember { mutableStateOf(linkStatus.state) }
+            LaunchedEffect(linkStatus.state) {
+                val wasLinked = previousLinkState == LinkState.Linked
+                previousLinkState = linkStatus.state
+
+                if (wasLinked && linkStatus.state == LinkState.Lost) {
+                    val result = snackbarHostState.showSnackbar(
+                        message = "Link lost. ${linkStatus.message}",
+                        actionLabel = "Link Play",
+                        duration = SnackbarDuration.Long
+                    )
+
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.emulator.pause()
+                        startActivity(Intent(this@EmulatorActivity, LinkPlayActivity::class.java))
+                    }
+                }
+            }
+
             RetroGBmTheme {
                 Scaffold(
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
                         val context = LocalContext.current
 

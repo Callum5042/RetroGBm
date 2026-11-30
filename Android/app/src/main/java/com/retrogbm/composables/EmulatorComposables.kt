@@ -83,6 +83,16 @@ import com.retrogbm.models.EmulatorViewModel
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material.icons.filled.Link
 import com.retrogbm.shortLabel
+import com.retrogbm.LinkState
+import com.retrogbm.LinkStatus
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.unit.sp
 import com.retrogbm.ui.theme.RetroGBmTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -110,6 +120,7 @@ fun EmulatorMenuBar(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     val activity = LocalContext.current as EmulatorActivity
+    val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
 
     val sharedPreferences = remember {
         activity.getSharedPreferences("retrogbm_settings_prefs", Context.MODE_PRIVATE)
@@ -130,7 +141,15 @@ fun EmulatorMenuBar(
             navigationIconContentColor = Color.White,
             actionIconContentColor = Color.White,
         ),
-        title = { Text("RetroGBm") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("RetroGBm")
+                LinkChip(linkStatus, onClick = onLinkPlay)
+            }
+        },
         actions = {
             // Quick Save
             IconButton(onClick = {
@@ -184,7 +203,6 @@ fun EmulatorMenuBar(
                 }
 
                 var isPaused by remember { mutableStateOf(false) }
-                val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
 
                 // Dropdown menu
                 DropdownMenu(
@@ -307,6 +325,42 @@ fun EmulatorMenuBar(
             }
         }
     )
+}
+
+// Shows the link state next to the title while hosting, joining, linked or after the link is lost.
+// Tapping it opens Link Play.
+@Composable
+fun LinkChip(status: LinkStatus, onClick: () -> Unit) {
+    val colour = when (status.state) {
+        LinkState.Linked -> Color(0xFF8BD88B)
+        LinkState.Hosting, LinkState.Joining -> Color(0xFFF2D27A)
+        LinkState.Lost -> Color(0xFFF2B8B5)
+        else -> return
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        color = Color.Transparent,
+        contentColor = colour,
+        border = BorderStroke(1.dp, colour),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .then(
+                        if (status.state == LinkState.Lost) Modifier.border(1.dp, colour, CircleShape)
+                        else Modifier.background(colour, CircleShape)
+                    )
+            )
+            Text(status.shortLabel(), fontSize = 13.sp)
+        }
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
