@@ -1,0 +1,150 @@
+package com.retrogbm
+
+import android.util.Log
+import com.retrogbm.models.Emulator
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import kotlin.concurrent.thread
+
+// Link cable over TCP. Each serial byte is sent as two bytes, 0xFF then the data byte,
+// the same framing the Windows build uses, so Android and Windows can link either way round.
+class LinkSession {
+
+    companion object {
+        const val PORT = 54000
+        private const val CONNECT_TIMEOUT_MS = 5000
+        private const val TAG = "LinkSession"
+    }
+
+    private val _status = MutableStateFlow("Not connected")
+    val status = _status.asStateFlow()
+
+    private val lock = Any()
+
+    // Bumped whenever a session starts or stops, so threads from an older session can tell
+    // they are stale and leave the current state alone
+    private var generation = 0
+
+    private var socket: Socket? = null
+    private var writer: ExecutorService? = null
+
+    fun connect(ip: String) {
+        val gen = begin()
+        _status.value = "Connecting to $ip"
+
+        val s = Socket()
+        synchronized(lock) { socket = s }
+
+        thread(name = "LinkConnect") {
+            try {
+                s.connect(InetSocketAddress(ip, PORT), CONNECT_TIMEOUT_MS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to connect to $ip", e)
+                end(gen, "Failed to connect to $ip")
+                return@thread
+            }
+
+            attach(s, gen, "Connected to $ip")
+        }
+    }
+
+    fun disconnect() {
+        begin()
+        _status.value = "Not connected"
+    }
+
+    fun isConnected(): Boolean {
+        synchronized(lock) {
+            return writer != null && socket?.isClosed == false
+        }
+    }
+
+    fun sendData(data: Byte) {
+        val (s, exec) = synchronized(lock) { socket to writer }
+        if (s == null || exec == null) return
+
+        try {
+            exec.execute {
+                try {
+                    s.getOutputStream().write(byteArrayOf(0xFF.toByte(), data))
+                } catch (e: IOException) {
+                    Log.w(TAG, "Failed to send link data", e)
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            // Session closed while the emulator was sending
+        }
+    }
+
+    // Close whatever session is open and start a new generation
+    private fun begin(): Int {
+        synchronized(lock) {
+            closeLocked()
+            generation++
+            return generation
+        }
+    }
+
+    // Close the session if it is still the current one and show why
+    private fun end(gen: Int, message: String) {
+        synchronized(lock) {
+            if (gen != generation) return
+            closeLocked()
+            _status.value = message
+        }
+    }
+
+    private fun closeLocked() {
+        writer?.shutdownNow()
+        writer = null
+
+        try {
+            socket?.close()
+        } catch (e: IOException) {
+            Log.w(TAG, "Failed to close socket", e)
+        }
+        socket = null
+    }
+
+    private fun attach(s: Socket, gen: Int, message: String) {
+        s.tcpNoDelay = true
+
+        synchronized(lock) {
+            if (gen != generation) {
+                s.close()
+                return
+            }
+
+            socket = s
+            writer = Executors.newSingleThreadExecutor()
+            _status.value = message
+        }
+
+        thread(name = "LinkReceive") { receive(s, gen) }
+    }
+
+    private fun receive(s: Socket, gen: Int) {
+        try {
+            val input = DataInputStream(BufferedInputStream(s.getInputStream()))
+            val message = ByteArray(2)
+
+            // readFully waits for a whole message, however TCP splits or merges the bytes
+            while (true) {
+                input.readFully(message)
+                Emulator.emulator.linkCableData(message[1])
+            }
+        } catch (e: IOException) {
+            // Peer closed the connection, or we closed the socket
+        }
+
+        end(gen, "Disconnected")
+    }
+}

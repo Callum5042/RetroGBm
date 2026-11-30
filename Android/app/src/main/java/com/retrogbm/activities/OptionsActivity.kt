@@ -218,7 +218,7 @@ fun ListContent() {
         var connectPopup by remember { mutableStateOf(false) }
 
         // Keep track of connection status
-        val connectionStatus by Emulator.emulator.socketClient.status.collectAsState()
+        val connectionStatus by Emulator.emulator.linkSession.status.collectAsState()
 
         // LaunchedEffect that runs once on composition and updates status periodically
         LaunchedEffect(Unit) {
@@ -228,7 +228,7 @@ fun ListContent() {
 
                 if (connect
                     && !connectPopup
-                    && !Emulator.emulator.socketClient.isConnected()) {
+                    && !Emulator.emulator.linkSession.isConnected()) {
                     connect = false
                 }
             }
@@ -261,7 +261,7 @@ fun ListContent() {
                 onChange = { it ->
                     if (connect) {
                         connect = false
-                        Emulator.emulator.socketClient.disconnect()
+                        Emulator.emulator.linkSession.disconnect()
                     } else {
                         connect = true
                         connectPopup = it
@@ -298,7 +298,7 @@ fun ListContent() {
                         connect = true
                         connectPopup = false
 
-                        Emulator.emulator.socketClient.connect(ipAddress)
+                        Emulator.emulator.linkSession.connect(ipAddress)
                     },
                     onCancel = {
                         connect = false

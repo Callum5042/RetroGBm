@@ -23,13 +23,13 @@ class EmulatorWrapper {
     val soundOutput: SoundOutput = SoundOutput()
     val networkOutput: NetworkOutput = NetworkOutput()
 
-    val socketClient: SocketClient = SocketClient()
+    val linkSession: LinkSession = LinkSession()
 
     private var emulatorPtr: Long = 0
 
     init {
         networkOutput.onSendData { data ->
-            socketClient.sendData(data)
+            linkSession.sendData(data)
         }
     }
 
