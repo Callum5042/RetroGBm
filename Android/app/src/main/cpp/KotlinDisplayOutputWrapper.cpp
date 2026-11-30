@@ -13,12 +13,12 @@ KotlinDisplayOutputWrapper::~KotlinDisplayOutputWrapper() {
     env->DeleteGlobalRef(javaDisplayOutput);
 }
 
-void KotlinDisplayOutputWrapper::Draw(void* pixel_buffer, int pixel_pitch) {
+void KotlinDisplayOutputWrapper::Draw(void* pixel_buffer, int width, int height) {
     JNIEnv* env = GetJNIEnv();
 
-    jintArray jbuffer = env->NewIntArray(160 * 144);
+    jintArray jbuffer = env->NewIntArray(width * height);
 
-    env->SetIntArrayRegion(jbuffer, 0, 160 * 144, reinterpret_cast<jint*>(pixel_buffer));
+    env->SetIntArrayRegion(jbuffer, 0, width * height, reinterpret_cast<jint*>(pixel_buffer));
     env->CallVoidMethod(javaDisplayOutput, methodDraw, jbuffer);
     env->DeleteLocalRef(jbuffer);
 }

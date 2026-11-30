@@ -90,9 +90,9 @@ namespace CoreTests
 		}
 
 		// A transfer copies the frame after the one the command arrived in
-		void Transfer(Sgb& sgb, SgbCommand command, const std::array<uint8_t, Sgb::TransferSize>& data)
+		void Transfer(Sgb& sgb, SgbCommand command, const std::array<uint8_t, Sgb::TransferSize>& data, const std::vector<uint8_t>& parameters = {})
 		{
-			SendCommand(sgb, command, {});
+			SendCommand(sgb, command, parameters);
 			Sgb::Shades shades = ShowTransferData(data);
 			sgb.EndFrame(shades);
 			sgb.EndFrame(shades);
@@ -438,6 +438,179 @@ namespace CoreTests
 			// Assert
 			const uint32_t* pixels = static_cast<const uint32_t*>(display.GetVideoBuffer());
 			Assert::AreEqual(0xFFFF0000u, pixels[0]);
+		}
+
+		// Border tiles where tile n (of each half) has every pixel colour (n % 15) + 1, and the left column
+		// of tile 1 colour 0 so it is transparent
+		static std::array<uint8_t, Sgb::TransferSize> BorderTiles()
+		{
+			std::array<uint8_t, Sgb::TransferSize> data{};
+			for (int tile = 0; tile < 128; ++tile)
+			{
+				int colour = (tile % 15) + 1;
+				for (int row = 0; row < 8; ++row)
+				{
+					for (int plane = 0; plane < 4; ++plane)
+					{
+						uint8_t bits = (colour >> plane) & 1 ? 0xFF : 0x00;
+						if (tile == 1) bits &= 0x7F;
+						data[tile * 32 + (plane / 2) * 16 + row * 2 + (plane % 2)] = bits;
+					}
+				}
+			}
+
+			return data;
+		}
+
+		// A border map using the given tile everywhere with palette 4 (the first border palette), and
+		// border palette colours 0x100 + palette * 16 + colour
+		static std::array<uint8_t, Sgb::TransferSize> BorderMap(uint16_t entry)
+		{
+			std::array<uint8_t, Sgb::TransferSize> data{};
+			for (int i = 0; i < 32 * 32; ++i)
+			{
+				data[i * 2] = uint8_t(entry);
+				data[i * 2 + 1] = uint8_t(entry >> 8);
+			}
+
+			for (int i = 0; i < 64; ++i)
+			{
+				uint16_t colour = uint16_t(0x100 + i);
+				data[0x800 + i * 2] = uint8_t(colour);
+				data[0x800 + i * 2 + 1] = uint8_t(colour >> 8);
+			}
+
+			return data;
+		}
+
+		static uint32_t ToColour(uint16_t bgr555)
+		{
+			auto expand = [](uint32_t channel) { return (channel << 3) | (channel >> 2); };
+			return 0xFF000000 | expand(bgr555 & 31) | (expand((bgr555 >> 5) & 31) << 8) | (expand((bgr555 >> 10) & 31) << 16);
+		}
+
+		TEST_METHOD(ChrTrnAndPctTrn_DrawBorderFromTilesMapAndPalettes)
+		{
+			// Arrange
+			Sgb sgb;
+
+			// Act: tile 2 everywhere with palette 5
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 0 });
+			Transfer(sgb, SgbCommand::PCT_TRN, BorderMap(uint16_t((5 << 10) | 2)));
+
+			// Assert: tile 2 is colour 3 of the second border palette
+			Assert::AreEqual(ToColour(0x100 + 16 + 3), sgb.GetBorder()[0]);
+			Assert::AreEqual(ToColour(0x100 + 16 + 3), sgb.GetBorder()[Sgb::BorderWidth * Sgb::BorderHeight - 1]);
+		}
+
+		TEST_METHOD(ChrTrn_SecondHalf_LoadsTiles128To255)
+		{
+			// Arrange
+			Sgb sgb;
+
+			// Act: tile 130 is the second half's tile 2
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 1 });
+			Transfer(sgb, SgbCommand::PCT_TRN, BorderMap(uint16_t((4 << 10) | 130)));
+
+			// Assert
+			Assert::AreEqual(ToColour(0x100 + 3), sgb.GetBorder()[0]);
+		}
+
+		TEST_METHOD(Border_Colour0_IsTransparent)
+		{
+			// Arrange
+			Sgb sgb;
+
+			// Act: tile 1 has a transparent left column
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 0 });
+			Transfer(sgb, SgbCommand::PCT_TRN, BorderMap(uint16_t((4 << 10) | 1)));
+
+			// Assert
+			Assert::AreEqual(0u, sgb.GetBorder()[0]);
+			Assert::AreEqual(ToColour(0x100 + 2), sgb.GetBorder()[1]);
+		}
+
+		TEST_METHOD(Border_FlipX_MirrorsTile)
+		{
+			// Arrange
+			Sgb sgb;
+
+			// Act: tile 1 flipped horizontally has its transparent column on the right
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 0 });
+			Transfer(sgb, SgbCommand::PCT_TRN, BorderMap(uint16_t(0x4000 | (4 << 10) | 1)));
+
+			// Assert
+			Assert::AreEqual(ToColour(0x100 + 2), sgb.GetBorder()[0]);
+			Assert::AreEqual(0u, sgb.GetBorder()[7]);
+		}
+
+		TEST_METHOD(SaveState_RoundTrip_KeepsBorder)
+		{
+			// Arrange
+			Sgb sgb;
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 0 });
+			Transfer(sgb, SgbCommand::PCT_TRN, BorderMap(uint16_t((5 << 10) | 2)));
+
+			// Act
+			std::stringstream stream;
+			sgb.SaveState(stream);
+			Sgb loaded;
+			loaded.LoadState(stream);
+
+			// Assert
+			Assert::AreEqual(ToColour(0x100 + 16 + 3), loaded.GetBorder()[0]);
+		}
+
+		TEST_METHOD(Display_WithBorder_DrawsGameInsideBorder)
+		{
+			// Arrange: tile 1 (transparent left column) everywhere except a clear 8x8 gap
+			Sgb sgb;
+			SendCommand(sgb, SgbCommand::PAL01, { 0x1F, 0x00, 0, 0, 0, 0, 0x00, 0x7C, 0, 0, 0, 0, 0, 0 });
+			auto map = BorderMap(uint16_t((4 << 10) | 1));
+
+			// The tile at the game's top left (6, 5) and the one beside it use tile 0 of the second half,
+			// which is empty because only the first half was sent
+			for (int tile_x : { 6, 7 })
+			{
+				map[(5 * 32 + tile_x) * 2] = 0x80;
+				map[(5 * 32 + tile_x) * 2 + 1] = 4 << 2;
+			}
+
+			Transfer(sgb, SgbCommand::CHR_TRN, BorderTiles(), { 0 });
+			Transfer(sgb, SgbCommand::PCT_TRN, map);
+
+			Display display(nullptr);
+			display.AttachSgb(&sgb);
+			display.SetSgbBorderEnabled(true);
+
+			// Act
+			display.SetVideoBufferPixel(0, 0, 0, 3);
+			display.UpdateDisplay();
+
+			// Assert
+			Assert::AreEqual(256, display.GetScreenWidth());
+			Assert::AreEqual(224, display.GetScreenHeight());
+			const uint32_t* screen = static_cast<const uint32_t*>(display.GetScreenBuffer());
+
+			// The game, colour 3 of palette 0
+			Assert::AreEqual(0xFFFF0000u, screen[Sgb::BorderGameY * 256 + Sgb::BorderGameX]);
+
+			// Opaque border
+			Assert::AreEqual(ToColour(0x100 + 2), screen[1]);
+
+			// Transparent border outside the game shows the backdrop, colour 0
+			Assert::AreEqual(0xFF0000FFu, screen[0]);
+		}
+
+		TEST_METHOD(Display_BorderDisabled_ShowsGameOnly)
+		{
+			Sgb sgb;
+			Display display(nullptr);
+			display.AttachSgb(&sgb);
+
+			Assert::AreEqual(160, display.GetScreenWidth());
+			Assert::AreEqual(144, display.GetScreenHeight());
+			Assert::IsTrue(display.GetScreenBuffer() == display.GetVideoBuffer());
 		}
 
 		TEST_METHOD(SupportsSgb_DmgGameWithFlagAndLicensee_ReturnsTrue)

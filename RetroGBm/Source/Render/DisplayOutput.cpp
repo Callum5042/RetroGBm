@@ -4,7 +4,9 @@ DisplayOutput::DisplayOutput(Render::RenderTexture* render_texture) : m_RenderTe
 {
 }
 
-void DisplayOutput::Draw(void* pixel_buffer, int video_pitch)
+void DisplayOutput::Draw(void* pixel_buffer, int width, int height)
 {
 	PixelBuffer = pixel_buffer;
+	Width = width;
+	Height = height;
 }

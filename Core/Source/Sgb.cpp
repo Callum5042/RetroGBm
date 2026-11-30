@@ -145,6 +145,7 @@ void Sgb::RunCommand()
 		case SgbCommand::CHR_TRN:
 		case SgbCommand::PCT_TRN:
 			m_PendingTransfer = m_LastCommand;
+			m_PendingTransferParameter = Byte(1);
 			m_TransferPending = true;
 			m_TransferFrameStarted = false;
 			break;
@@ -408,10 +409,67 @@ void Sgb::Transfer(const std::array<uint8_t, TransferSize>& data)
 		case SgbCommand::ATTR_TRN:
 			std::copy(data.begin(), data.begin() + m_AttributeFiles.size(), m_AttributeFiles.begin());
 			break;
+		case SgbCommand::CHR_TRN:
+		{
+			// 128 tiles at a time, bit 0 picks the first or second half
+			size_t offset = (m_PendingTransferParameter & 1) ? TransferSize : 0;
+			std::copy(data.begin(), data.end(), m_BorderTiles.begin() + offset);
+			RenderBorder();
+			break;
+		}
+		case SgbCommand::PCT_TRN:
+			for (size_t i = 0; i < m_BorderMap.size(); ++i)
+			{
+				m_BorderMap[i] = uint16_t(data[i * 2] | (data[i * 2 + 1] << 8));
+			}
+
+			for (size_t i = 0; i < m_BorderPalettes.size(); ++i)
+			{
+				m_BorderPalettes[i] = uint16_t(data[0x800 + i * 2] | (data[0x800 + i * 2 + 1] << 8));
+			}
+
+			RenderBorder();
+			break;
 		default:
-			// Borders (CHR_TRN, PCT_TRN) are not drawn yet
 			break;
 	}
+}
+
+void Sgb::RenderBorder()
+{
+	// Each map entry: bits 0-7 tile, bits 10-12 palette (4-7), bit 14 flips horizontally, bit 15 vertically
+	for (int tile_y = 0; tile_y < BorderHeight / 8; ++tile_y)
+	{
+		for (int tile_x = 0; tile_x < BorderWidth / 8; ++tile_x)
+		{
+			uint16_t entry = m_BorderMap[tile_y * 32 + tile_x];
+			const uint8_t* tile = &m_BorderTiles[(entry & 0xFF) * 32];
+			int palette = (entry >> 10) & 3;
+			bool flip_x = entry & 0x4000;
+			bool flip_y = entry & 0x8000;
+
+			for (int y = 0; y < 8; ++y)
+			{
+				int row = flip_y ? 7 - y : y;
+				for (int x = 0; x < 8; ++x)
+				{
+					// Four bit planes: 0 and 1 in the first 16 bytes, 2 and 3 in the second
+					int bit = flip_x ? x : 7 - x;
+					int colour = ((tile[row * 2] >> bit) & 1)
+						| (((tile[row * 2 + 1] >> bit) & 1) << 1)
+						| (((tile[16 + row * 2] >> bit) & 1) << 2)
+						| (((tile[16 + row * 2 + 1] >> bit) & 1) << 3);
+
+					m_Border[(tile_y * 8 + y) * BorderWidth + tile_x * 8 + x] = colour ? ToColour(m_BorderPalettes[palette * 16 + colour]) : 0;
+				}
+			}
+		}
+	}
+}
+
+uint32_t Sgb::GetBackdropColour() const
+{
+	return ToColour(m_Palettes[0]);
 }
 
 uint32_t Sgb::GetColour(int x, int y, uint8_t shade) const
@@ -434,6 +492,7 @@ void Sgb::SaveState(std::ostream& file) const
 	VideoState::Write(file, m_CurrentPlayer);
 
 	VideoState::Write(file, static_cast<uint8_t>(m_PendingTransfer));
+	VideoState::Write(file, m_PendingTransferParameter);
 	VideoState::Write(file, m_TransferPending);
 	VideoState::Write(file, m_TransferFrameStarted);
 
@@ -442,6 +501,10 @@ void Sgb::SaveState(std::ostream& file) const
 	for (auto value : m_SystemPalettes) VideoState::Write(file, value);
 	for (auto value : m_AttributeFiles) VideoState::Write(file, value);
 	VideoState::Write(file, static_cast<uint8_t>(m_Mask));
+
+	VideoState::WriteBlock(file, m_BorderTiles);
+	for (auto value : m_BorderMap) VideoState::Write(file, value);
+	for (auto value : m_BorderPalettes) VideoState::Write(file, value);
 }
 
 void Sgb::LoadState(std::istream& file)
@@ -467,6 +530,7 @@ void Sgb::LoadState(std::istream& file)
 	uint8_t value = 0;
 	VideoState::Read(file, value);
 	m_PendingTransfer = static_cast<SgbCommand>(value);
+	VideoState::Read(file, m_PendingTransferParameter);
 	VideoState::Read(file, m_TransferPending);
 	VideoState::Read(file, m_TransferFrameStarted);
 
@@ -476,6 +540,11 @@ void Sgb::LoadState(std::istream& file)
 	for (auto& data : m_AttributeFiles) VideoState::Read(file, data);
 	VideoState::Read(file, value);
 	m_Mask = static_cast<SgbMask>(value & 3);
+
+	VideoState::ReadBlock(file, m_BorderTiles);
+	for (auto& entry : m_BorderMap) VideoState::Read(file, entry);
+	for (auto& colour : m_BorderPalettes) VideoState::Read(file, colour);
+	RenderBorder();
 
 	// Keep a bad state from indexing past the packet or the controllers
 	m_BitIndex = std::clamp(m_BitIndex, 0, PacketSize * 8);

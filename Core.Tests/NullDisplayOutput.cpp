@@ -1,6 +1,6 @@
 #include "NullDisplayOutput.h"
 
-void NullDisplayOutput::Draw(void* pixel_buffer, int pixel_pitch)
+void NullDisplayOutput::Draw(void* pixel_buffer, int width, int height)
 {
 
 }

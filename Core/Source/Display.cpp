@@ -244,9 +244,48 @@ void Display::Present()
 		std::copy(m_Back.begin(), m_Back.end(), m_Front.begin());
 	}
 
+	Output();
+}
+
+void Display::Redraw()
+{
+	Output();
+}
+
+void Display::Output()
+{
+	if (ShowsSgbBorder())
+	{
+		// The border is drawn over the game, which shows through where the border is transparent.
+		// Outside the game, the backdrop shows through.
+		const std::vector<uint32_t>& border = m_Sgb->GetBorder();
+		uint32_t backdrop = m_Sgb->GetBackdropColour();
+		for (int y = 0; y < BorderResolutionY; ++y)
+		{
+			int game_y = y - Sgb::BorderGameY;
+			for (int x = 0; x < BorderResolutionX; ++x)
+			{
+				int i = y * BorderResolutionX + x;
+				int game_x = x - Sgb::BorderGameX;
+				if (border[i] != 0)
+				{
+					m_Screen[i] = border[i];
+				}
+				else if (game_x >= 0 && game_x < ScreenResolutionX && game_y >= 0 && game_y < ScreenResolutionY)
+				{
+					m_Screen[i] = m_Front[game_y * ScreenResolutionX + game_x];
+				}
+				else
+				{
+					m_Screen[i] = backdrop;
+				}
+			}
+		}
+	}
+
 	if (m_Output)
 	{
-		m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+		m_Output->Draw(const_cast<void*>(GetScreenBuffer()), GetScreenWidth(), GetScreenHeight());
 	}
 }
 
@@ -270,7 +309,7 @@ void Display::LoadState(std::istream& file)
 	VideoState::Read(file, m_BgIndex); VideoState::Read(file, m_ObjIndex); VideoState::Read(file, m_Priority);
 	for (auto& value : m_Front) VideoState::Read(file, value);
 	for (auto& value : m_Back) VideoState::Read(file, value);
-	if (m_Output) m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+	Output();
 }
 
 void Display::InitCompatibilityPalettes()

@@ -86,6 +86,7 @@ Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* sound
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -135,6 +136,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -328,6 +330,7 @@ void Emulator::Restart()
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 	ResetRewind();
 
 	this->Pause(false);
@@ -1052,6 +1055,7 @@ void Emulator::ReadState(std::istream& file, int version)
 		// A state from a game with SGB features always has them, but read past it either way
 		Sgb discarded;
 		(m_Sgb ? *m_Sgb : discarded).LoadState(file);
+		m_Display->Redraw();
 	}
 }
 
@@ -1262,4 +1266,30 @@ void Emulator::LinkCableData(uint8_t data)
 	m_SerialData[1] &= ~0x80;
 
 	this->GetCpu()->RequestInterrupt(InterruptFlag::Serial);
+}
+
+const void* Emulator::GetScreenBuffer()
+{
+	return m_Display->GetScreenBuffer();
+}
+
+int Emulator::GetScreenWidth()
+{
+	return m_Display->GetScreenWidth();
+}
+
+int Emulator::GetScreenHeight()
+{
+	return m_Display->GetScreenHeight();
+}
+
+void Emulator::SetSgbBorderEnabled(bool enabled)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	m_SgbBorderEnabled = enabled;
+	if (m_Display)
+	{
+		m_Display->SetSgbBorderEnabled(enabled);
+		m_Display->Redraw();
+	}
 }

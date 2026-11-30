@@ -126,6 +126,15 @@ public:
 	void* GetVideoBuffer();
 	int GetVideoPitch();
 
+	// What is shown on screen: the 160x144 game, or 256x224 with a Super Game Boy border
+	const void* GetScreenBuffer();
+	int GetScreenWidth();
+	int GetScreenHeight();
+
+	// Draws the Super Game Boy border around games that have one. Off by default.
+	void SetSgbBorderEnabled(bool enabled);
+	inline bool GetSgbBorderEnabled() const { return m_SgbBorderEnabled; }
+
 	inline bool IsDoubleSpeedMode() const { return (m_DoubleSpeedMode & 0x80) != 0; }
 	void SetFramePacingEnabled(bool enabled) { m_FramePacingEnabled = enabled; }
 	void SetDmgColourisation(bool enabled);
@@ -230,6 +239,8 @@ private:
 	// Boot ROM
 	bool m_EnableBootRom = false;
 	bool m_MapBootRom = true;
+
+	bool m_SgbBorderEnabled = false;
 
 	// Rewind - must be used with m_EmulatorMutex held
 	std::atomic<bool> m_RewindEnabled = true;

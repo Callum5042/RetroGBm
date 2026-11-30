@@ -41,7 +41,9 @@ enum class SgbMask : uint8_t
 // 128 bits make a 16 byte packet, and a command can span up to 7 packets.
 //
 // For colour, the screen is split into 20x18 tiles of 8x8 pixels and each tile uses one of four palettes.
-// Larger data (palettes and attribute files) is sent by drawing it on screen and sending a command that copies it.
+// The border is a 256x224 SNES picture drawn around the game, which sits in the middle at (48, 40).
+// Larger data (palettes, attribute files and the border) is sent by drawing it on screen and sending a command
+// that copies it.
 class Sgb
 {
 public:
@@ -53,6 +55,10 @@ public:
 	static constexpr int TransferSize = 4096;
 	static constexpr int AttributeFileSize = 90;
 	static constexpr int AttributeFileCount = 45;
+	static constexpr int BorderWidth = 256;
+	static constexpr int BorderHeight = 224;
+	static constexpr int BorderGameX = 48;
+	static constexpr int BorderGameY = 40;
 
 	using Shades = std::array<uint8_t, ScreenWidth * ScreenHeight>;
 
@@ -68,6 +74,12 @@ public:
 	// The colour of a pixel with the given shade, as 0xAABBGGRR like the rest of the display
 	uint32_t GetColour(int x, int y, uint8_t shade) const;
 	inline SgbMask GetMask() const { return m_Mask; }
+
+	// The colour shown where neither the border nor the game is drawn: colour 0 of the palettes
+	uint32_t GetBackdropColour() const;
+
+	// The border, 0 where it is transparent (the game or the backdrop shows through)
+	inline const std::vector<uint32_t>& GetBorder() const { return m_Border; }
 
 	// The controller number to report when neither select line is low, 0 for the first controller.
 	// Games ask for multiplayer and check this changes to detect a Super Game Boy.
@@ -100,6 +112,7 @@ private:
 	void PaletteSet();
 	void ApplyAttributeFile(uint8_t value);
 	void Transfer(const std::array<uint8_t, TransferSize>& data);
+	void RenderBorder();
 
 	// Packet transfer
 	bool m_Receiving = false;
@@ -116,6 +129,7 @@ private:
 
 	// Screen transfer waiting for a full frame: the command, and whether a frame has started since
 	SgbCommand m_PendingTransfer = SgbCommand::PAL01;
+	uint8_t m_PendingTransferParameter = 0;
 	bool m_TransferPending = false;
 	bool m_TransferFrameStarted = false;
 
@@ -126,6 +140,13 @@ private:
 	std::array<uint16_t, 512 * 4> m_SystemPalettes{};
 	std::array<uint8_t, AttributeFileSize * AttributeFileCount> m_AttributeFiles{};
 	SgbMask m_Mask = SgbMask::None;
+
+	// Border: 256 SNES tiles (4 bits per pixel, 32 bytes each) from CHR_TRN, and a 32x32 tile map and
+	// palettes 4-7 from PCT_TRN. Colour 0 of each palette is transparent.
+	std::vector<uint8_t> m_BorderTiles = std::vector<uint8_t>(256 * 32);
+	std::array<uint16_t, 32 * 32> m_BorderMap{};
+	std::array<uint16_t, 4 * 16> m_BorderPalettes{};
+	std::vector<uint32_t> m_Border = std::vector<uint32_t>(BorderWidth * BorderHeight);
 
 	SgbCommand m_LastCommand = SgbCommand::PAL01;
 	std::vector<uint8_t> m_LastCommandData;
