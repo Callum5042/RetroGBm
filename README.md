@@ -48,12 +48,12 @@ See the [compatibility list](/Compatibility.md) for the games tested so far.
 
 ### Link play
 
-One Windows PC hosts and the other device connects to it using the host's IP address.
+One device hosts and the other connects to it using the host's IP address. Either device can be a Windows PC or an Android phone, and both need to be on the same network.
 
-- **Host**: on Windows, choose **Options > Network Host**.
-- **Connect**: on Windows, choose **Options > Network Connect**. On Android, open the options and choose **Connect**.
+- **Host**: on Windows, choose **Options > Network Host**. On Android, open the options and turn on **Host**; the phone's IP address is shown.
+- **Connect**: on Windows, choose **Options > Network Connect**. On Android, open the options and turn on **Connect**.
 
-Hosting from Android is not available yet.
+On Android, keep the app open while playing; the link ends if you stop the game.
 
 ## Tools
 

@@ -64,9 +64,10 @@ fun OptionsCard(
 fun OptionsSwitch(
     text: String,
     value: Boolean,
+    enabled: Boolean = true,
     onChange: (Boolean) -> Unit = {}
 ) {
-    val titleColor = MaterialTheme.colorScheme.onSurface
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
 
     Column(
         modifier = Modifier.fillMaxWidth()
@@ -86,6 +87,7 @@ fun OptionsSwitch(
 
             Switch(
                 checked = value,
+                enabled = enabled,
                 onCheckedChange = {
                     onChange(it)
                 }

@@ -24,7 +24,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import com.retrogbm.LinkMode
 import com.retrogbm.composables.CustomPopup
 import com.retrogbm.composables.OptionsCard
 import com.retrogbm.composables.OptionsDivider
@@ -44,7 +44,6 @@ import com.retrogbm.composables.OptionsSlider
 import com.retrogbm.composables.OptionsSwitch
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
-import kotlinx.coroutines.delay
 
 class OptionsActivity : ComponentActivity() {
 
@@ -212,28 +211,16 @@ fun ListContent() {
         }
 
         // Network
-        var hosting by remember { mutableStateOf(false) }
-        var hostingPopup by remember { mutableStateOf(false) }
+        val linkSession = Emulator.emulator.linkSession
+        val connectionStatus by linkSession.status.collectAsState()
+        val linkMode by linkSession.mode.collectAsState()
 
-        var connect by remember { mutableStateOf(false) }
+        var hostingPopup by remember { mutableStateOf(false) }
         var connectPopup by remember { mutableStateOf(false) }
 
-        // Keep track of connection status
-        val connectionStatus by Emulator.emulator.linkSession.status.collectAsState()
-
-        // LaunchedEffect that runs once on composition and updates status periodically
-        LaunchedEffect(Unit) {
-            // Periodically check connection status every 1 second
-            while (true) {
-                delay(1000)
-
-                if (connect
-                    && !connectPopup
-                    && !Emulator.emulator.linkSession.isConnected()) {
-                    connect = false
-                }
-            }
-        }
+        // The switches follow the session, so they turn off by themselves when the other player leaves
+        val hosting = linkMode == LinkMode.Host || hostingPopup
+        val connect = linkMode == LinkMode.Client || connectPopup
 
         OptionsCard(
             title = "Networking"
@@ -246,13 +233,12 @@ fun ListContent() {
             OptionsSwitch(
                 text = "Host",
                 value = hosting,
-                onChange = { it ->
-                    if (hosting) {
-                        hosting = false
-                        Emulator.emulator.linkSession.disconnect()
+                enabled = !connect,
+                onChange = { on ->
+                    if (on) {
+                        hostingPopup = true
                     } else {
-                        hosting = true
-                        hostingPopup = it
+                        linkSession.disconnect()
                     }
                 }
             )
@@ -260,32 +246,28 @@ fun ListContent() {
             OptionsSwitch(
                 text = "Connect",
                 value = connect,
-                onChange = { it ->
-                    if (connect) {
-                        connect = false
-                        Emulator.emulator.linkSession.disconnect()
+                enabled = !hosting,
+                onChange = { on ->
+                    if (on) {
+                        connectPopup = true
                     } else {
-                        connect = true
-                        connectPopup = it
+                        linkSession.disconnect()
                     }
                 }
             )
 
             // Hosting pop up
             if (hostingPopup) {
-                val address = remember { Emulator.emulator.linkSession.localIpAddress() }
+                val address = remember { linkSession.localIpAddress() }
 
                 CustomPopup(
                     title = "Host",
                     confirmText = "Host",
                     onConfirm = {
-                        hosting = true
                         hostingPopup = false
-
-                        Emulator.emulator.linkSession.host()
+                        linkSession.host()
                     },
                     onCancel = {
-                        hosting = false
                         hostingPopup = false
                     }
                 ) {
@@ -312,13 +294,10 @@ fun ListContent() {
                 CustomPopup(
                     title = "Connect",
                     onConfirm = {
-                        connect = true
                         connectPopup = false
-
-                        Emulator.emulator.linkSession.connect(ipAddress)
+                        linkSession.connect(ipAddress.trim())
                     },
                     onCancel = {
-                        connect = false
                         connectPopup = false
                     }
                 ) {

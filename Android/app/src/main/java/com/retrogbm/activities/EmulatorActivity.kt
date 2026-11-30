@@ -233,6 +233,9 @@ class EmulatorActivity : ComponentActivity() {
                                     viewModel.emulator.stop()
                                 }
 
+                                // Leaving the game ends any link session
+                                viewModel.emulator.linkSession.disconnect()
+
                                 val intent = Intent(context, HomeActivity::class.java)
                                 context.startActivity(intent)
                             },

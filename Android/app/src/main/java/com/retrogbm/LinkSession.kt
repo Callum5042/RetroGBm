@@ -17,6 +17,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.concurrent.thread
 
+enum class LinkMode { None, Host, Client }
+
 // Link cable over TCP. Each serial byte is sent as two bytes, 0xFF then the data byte,
 // the same framing the Windows build uses, so Android and Windows can link either way round.
 class LinkSession {
@@ -30,6 +32,10 @@ class LinkSession {
     private val _status = MutableStateFlow("Not connected")
     val status = _status.asStateFlow()
 
+    // Whether this device is hosting or connecting, from the moment it starts until the session ends
+    private val _mode = MutableStateFlow(LinkMode.None)
+    val mode = _mode.asStateFlow()
+
     private val lock = Any()
 
     // Bumped whenever a session starts or stops, so threads from an older session can tell
@@ -42,7 +48,7 @@ class LinkSession {
 
     // Listen for one player to connect, as the Windows host does
     fun host() {
-        val gen = begin()
+        val gen = begin(LinkMode.Host)
         val address = localIpAddress()
         _status.value = "Starting host"
 
@@ -71,7 +77,8 @@ class LinkSession {
             val peer = try {
                 server.accept()
             } catch (e: IOException) {
-                // Hosting was stopped
+                // Usually hosting was stopped, which makes this a no-op. Otherwise end the session.
+                end(gen, "Hosting stopped")
                 return@thread
             }
 
@@ -86,7 +93,7 @@ class LinkSession {
     }
 
     fun connect(ip: String) {
-        val gen = begin()
+        val gen = begin(LinkMode.Client)
         _status.value = "Connecting to $ip"
 
         val s = Socket()
@@ -106,14 +113,8 @@ class LinkSession {
     }
 
     fun disconnect() {
-        begin()
+        begin(LinkMode.None)
         _status.value = "Not connected"
-    }
-
-    fun isConnected(): Boolean {
-        synchronized(lock) {
-            return writer != null && socket?.isClosed == false
-        }
     }
 
     fun sendData(data: Byte) {
@@ -134,9 +135,10 @@ class LinkSession {
     }
 
     // Close whatever session is open and start a new generation
-    private fun begin(): Int {
+    private fun begin(mode: LinkMode): Int {
         synchronized(lock) {
             closeLocked()
+            _mode.value = mode
             generation++
             return generation
         }
@@ -147,6 +149,7 @@ class LinkSession {
         synchronized(lock) {
             if (gen != generation) return
             closeLocked()
+            _mode.value = LinkMode.None
             _status.value = message
         }
     }
