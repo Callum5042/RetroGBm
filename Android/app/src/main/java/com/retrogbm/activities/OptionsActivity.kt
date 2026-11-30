@@ -124,6 +124,9 @@ fun ListContent() {
     var dmgColourisation by remember {
         mutableStateOf(sharedPreferences.getBoolean("dmg_colourisation", true))
     }
+    var sgbBorder by remember {
+        mutableStateOf(sharedPreferences.getBoolean("sgb_border", false))
+    }
 
     val absolutePath = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
     val romDirectory = absolutePath.let { "$it/ROMS" }
@@ -195,6 +198,16 @@ fun ListContent() {
                     dmgColourisation = enabled
                     sharedPreferences.edit { putBoolean("dmg_colourisation", enabled) }
                     Emulator.emulator.setDmgColourisation(enabled)
+                }
+            )
+            OptionsDivider()
+            OptionsSwitch(
+                text = "Super Game Boy Borders",
+                value = sgbBorder,
+                onChange = { enabled ->
+                    sgbBorder = enabled
+                    sharedPreferences.edit { putBoolean("sgb_border", enabled) }
+                    Emulator.emulator.setSgbBorderEnabled(enabled)
                 }
             )
             OptionsDivider()

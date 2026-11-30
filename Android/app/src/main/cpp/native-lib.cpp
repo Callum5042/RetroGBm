@@ -346,6 +346,11 @@ extern "C"
     Java_com_retrogbm_EmulatorWrapper_setDmgColourisation(JNIEnv*, jobject, jlong emulator_ptr, jboolean enabled) {
         if (auto emulator = reinterpret_cast<Emulator*>(emulator_ptr)) emulator->SetDmgColourisation(enabled);
     }
+
+    JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_setSgbBorderEnabled(JNIEnv*, jobject, jlong emulator_ptr, jboolean enabled) {
+        if (auto emulator = reinterpret_cast<Emulator*>(emulator_ptr)) emulator->SetSgbBorderEnabled(enabled);
+    }
 }
 
 extern "C"

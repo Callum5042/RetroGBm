@@ -5,7 +5,7 @@ KotlinDisplayOutputWrapper::KotlinDisplayOutputWrapper(JNIEnv* env, jobject java
     this->javaDisplayOutput = env->NewGlobalRef(javaDisplayOutput);
     jclass cls = env->GetObjectClass(javaDisplayOutput);
 
-    methodDraw = env->GetMethodID(cls, "draw", "([I)V");
+    methodDraw = env->GetMethodID(cls, "draw", "([III)V");
 }
 
 KotlinDisplayOutputWrapper::~KotlinDisplayOutputWrapper() {
@@ -19,6 +19,6 @@ void KotlinDisplayOutputWrapper::Draw(void* pixel_buffer, int width, int height)
     jintArray jbuffer = env->NewIntArray(width * height);
 
     env->SetIntArrayRegion(jbuffer, 0, width * height, reinterpret_cast<jint*>(pixel_buffer));
-    env->CallVoidMethod(javaDisplayOutput, methodDraw, jbuffer);
+    env->CallVoidMethod(javaDisplayOutput, methodDraw, jbuffer, width, height);
     env->DeleteLocalRef(jbuffer);
 }

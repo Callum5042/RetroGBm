@@ -37,7 +37,7 @@ class EmulatorWrapper {
         }
     }
 
-    fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true) {
+    fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true, sgbBorder: Boolean = false) {
         emulatorPtr = createEmulator(
             displayOutput.nativePtr,
             soundOutput.nativePtr,
@@ -47,6 +47,7 @@ class EmulatorWrapper {
         setBatteryPath(emulatorPtr, path)
         setBootRom(emulatorPtr, !skipBootRom)
         setDmgColourisation(emulatorPtr, dmgColourisation)
+        setSgbBorderEnabled(emulatorPtr, sgbBorder)
         loadRomFromByteArray(emulatorPtr, data)
     }
 
@@ -56,6 +57,10 @@ class EmulatorWrapper {
 
     fun setDmgColourisation(enabled: Boolean) {
         if (emulatorPtr != 0L) setDmgColourisation(emulatorPtr, enabled)
+    }
+
+    fun setSgbBorderEnabled(enabled: Boolean) {
+        if (emulatorPtr != 0L) setSgbBorderEnabled(emulatorPtr, enabled)
     }
 
     fun getVideoBuffer(): IntArray {
@@ -148,6 +153,7 @@ class EmulatorWrapper {
 
     private external fun setBootRom(emulatorPtr: Long, enabled: Boolean)
     private external fun setDmgColourisation(emulatorPtr: Long, enabled: Boolean)
+    private external fun setSgbBorderEnabled(emulatorPtr: Long, enabled: Boolean)
 
     private external fun linkCableData(emulatorPtr: Long, data: Byte)
 }
