@@ -84,6 +84,12 @@ ProfileData ParseProfile(const std::filesystem::path& path)
 			if (game.contains("lastPlayed")) profileData.lastPlayed = game["lastPlayed"].get<std::string>();
 			if (game.contains("totalPlayTimeMinutes")) profileData.totalPlayTimeMinutes = game["totalPlayTimeMinutes"].get<int>();
 
+			// Older profiles can hold blank entries, which match no game. Drop them so they are not saved again
+			if (profileData.checksum.empty() && profileData.filename.empty())
+			{
+				continue;
+			}
+
 			profile.gameData.push_back(profileData);
 		}
 	}
