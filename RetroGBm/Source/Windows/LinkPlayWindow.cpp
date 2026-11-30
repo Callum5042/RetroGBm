@@ -260,7 +260,7 @@ void LinkPlayWindow::Create()
 	m_HostNetwork = CreateLabel(m_Hwnd, m_Font, SS_LEFT);
 	MoveWindow(m_HostNetwork, x, y + 114, width, 18, FALSE);
 
-	m_HostHint = CreateLabel(m_Hwnd, m_Font, SS_LEFT, L"Both devices need to be on the same network. On Android, the other player opens Options and turns on Connect.");
+	m_HostHint = CreateLabel(m_Hwnd, m_Font, SS_LEFT, L"Both devices need to be on the same network. On Android, the other player opens Link Play from the game menu and uses Join.");
 	MoveWindow(m_HostHint, x, y + 144, width, 34, FALSE);
 
 	m_HostFirewall = CreateLabel(m_Hwnd, m_Font, SS_LEFT, L"If they can't connect, check that Windows Firewall allows RetroGBm on private networks.");
