@@ -275,6 +275,15 @@ class LinkSession {
     }
 }
 
+// A word or two for the game menu
+fun LinkStatus.shortLabel(): String = when (state) {
+    LinkState.Hosting -> "Hosting"
+    LinkState.Joining -> "Joining"
+    LinkState.Linked -> "Linked"
+    LinkState.Lost -> "Link lost"
+    else -> "Not linked"
+}
+
 // One line for the status row in Options
 fun LinkStatus.describe(): String = when (state) {
     LinkState.None -> "Not linked"

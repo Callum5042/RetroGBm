@@ -80,6 +80,9 @@ import com.retrogbm.JoyPadButton
 import com.retrogbm.R
 import com.retrogbm.activities.EmulatorActivity
 import com.retrogbm.models.EmulatorViewModel
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material.icons.filled.Link
+import com.retrogbm.shortLabel
 import com.retrogbm.ui.theme.RetroGBmTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -100,6 +103,7 @@ fun EmulatorMenuBar(
     onRestart: () -> Unit = {},
     onStop: () -> Unit = {},
     onCheats: () -> Unit = {},
+    onLinkPlay: () -> Unit = {},
     onOptions: () -> Unit = {},
     onScreenshot: () -> Unit = {}
 
@@ -180,6 +184,7 @@ fun EmulatorMenuBar(
                 }
 
                 var isPaused by remember { mutableStateOf(false) }
+                val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
 
                 // Dropdown menu
                 DropdownMenu(
@@ -265,6 +270,21 @@ fun EmulatorMenuBar(
                         onClick = {
                             showMenu = false
                             onCheats()
+                        }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Filled.Link, null) },
+                        text = { Text("Link Play") },
+                        trailingIcon = {
+                            Text(
+                                text = linkStatus.shortLabel(),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onLinkPlay()
                         }
                     )
                     DropdownMenuItem(

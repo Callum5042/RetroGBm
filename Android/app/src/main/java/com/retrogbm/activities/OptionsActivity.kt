@@ -2,10 +2,12 @@ package com.retrogbm.activities
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -210,107 +212,22 @@ fun ListContent() {
             )
         }
 
-        // Network
-        val linkSession = Emulator.emulator.linkSession
-        val linkStatus by linkSession.status.collectAsState()
-
-        var hostingPopup by remember { mutableStateOf(false) }
-        var connectPopup by remember { mutableStateOf(false) }
-
-        // The switches follow the session, so they turn off by themselves when the other player leaves
-        val hosting = (linkStatus.isActive && linkStatus.isHost) || hostingPopup
-        val connect = (linkStatus.isActive && !linkStatus.isHost) || connectPopup
+        // Link play is set up on its own screen; this row shows where it stands
+        val linkStatus by Emulator.emulator.linkSession.status.collectAsState()
 
         OptionsCard(
             title = "Networking"
         ) {
-            OptionsInfo(
-                title = "Status",
-                text = linkStatus.describe()
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "Host",
-                value = hosting,
-                enabled = !connect,
-                onChange = { on ->
-                    if (on) {
-                        hostingPopup = true
-                    } else {
-                        linkSession.disconnect()
-                    }
-                }
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "Connect",
-                value = connect,
-                enabled = !hosting,
-                onChange = { on ->
-                    if (on) {
-                        connectPopup = true
-                    } else {
-                        linkSession.disconnect()
-                    }
-                }
-            )
-
-            // Hosting pop up
-            if (hostingPopup) {
-                val address = remember { linkSession.localAddress()?.address }
-
-                CustomPopup(
-                    title = "Host",
-                    confirmText = "Host",
-                    onConfirm = {
-                        hostingPopup = false
-                        linkSession.host()
-                    },
-                    onCancel = {
-                        hostingPopup = false
-                    }
-                ) {
-                    if (address != null) {
-                        Text(
-                            text = "The other player connects to this IP address. Both devices need to be on the same network."
-                        )
-                        Text(
-                            text = address,
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                    } else {
-                        Text(
-                            text = "No network found. Connect to Wi-Fi, or turn on this device's hotspot, then try again."
-                        )
-                    }
-                }
-            }
-
-            // Connect pop up
-            if (connectPopup) {
-                var ipAddress by remember { mutableStateOf("") }
-
-                CustomPopup(
-                    title = "Connect",
-                    onConfirm = {
-                        connectPopup = false
-                        linkSession.join(ipAddress.trim())
-                    },
-                    onCancel = {
-                        connectPopup = false
-                    }
-                ) {
-                    Column {
-                        OutlinedTextField(
-                            label = { Text("IP Address") },
-                            singleLine = true,
-                            value = ipAddress,
-                            onValueChange = {
-                                ipAddress = it
-                            }
-                        )
-                    }
-                }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { context.startActivity(Intent(context, LinkPlayActivity::class.java)) }
+                    .padding(bottom = 12.dp)
+            ) {
+                OptionsInfo(
+                    title = "Link Play",
+                    text = linkStatus.describe()
+                )
             }
         }
     }

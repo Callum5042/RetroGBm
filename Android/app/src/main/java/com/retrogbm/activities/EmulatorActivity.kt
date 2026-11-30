@@ -251,6 +251,12 @@ class EmulatorActivity : ComponentActivity() {
                                 val intent = Intent(context, CheatsActivity::class.java)
                                 context.startActivity(intent)
                             },
+                            onLinkPlay = {
+                                viewModel.emulator.pause()
+
+                                val intent = Intent(context, LinkPlayActivity::class.java)
+                                context.startActivity(intent)
+                            },
                             onScreenshot = {
                                 viewModel.emulator.pause()
 
