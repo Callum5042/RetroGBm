@@ -118,6 +118,7 @@ namespace
 
 		ReadValue(doc, "romDirectories", &settings.rom_directories);
 		ReadValue(doc, "dmgColourisation", &settings.dmg_colourisation);
+		ReadValue(doc, "sgbBorder", &settings.sgb_border);
 
 		for (size_t i = 0; i < JoypadButtonCount; ++i)
 		{
@@ -249,6 +250,7 @@ void SaveSettings(const std::filesystem::path& path, const Settings& settings)
 	nlohmann::ordered_json j;
 	j["romDirectories"] = settings.rom_directories;
 	j["dmgColourisation"] = settings.dmg_colourisation;
+	j["sgbBorder"] = settings.sgb_border;
 
 	for (size_t i = 0; i < JoypadButtonCount; ++i)
 	{

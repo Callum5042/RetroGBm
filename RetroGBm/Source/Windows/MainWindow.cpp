@@ -117,11 +117,18 @@ void MainWindow::Update()
 	m_MainRenderTarget->Clear();
 	if (m_Application->GetEmulator()->IsRunning())
 	{
-		void* pixels = m_Application->m_DisplayOutput->PixelBuffer;
+		DisplayOutput::Frame frame = m_Application->m_DisplayOutput->GetFrame();
 
-		if (pixels != nullptr)
+		if (frame.pixels != nullptr)
 		{
-			m_MainRenderTexture->Update(pixels, m_Application->GetEmulator()->GetVideoPitch());
+			// The screen grows to 256x224 when a Super Game Boy border is shown
+			if (frame.width != m_MainRenderTexture->GetWidth() || frame.height != m_MainRenderTexture->GetHeight())
+			{
+				m_MainRenderTexture->Create(frame.width, frame.height);
+				m_Application->m_RenderShader->SetScreenSize(frame.width, frame.height);
+			}
+
+			m_MainRenderTexture->Update(frame.pixels, frame.width * sizeof(uint32_t));
 			m_MainRenderTexture->Render();
 		}
 	}
@@ -485,6 +492,16 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			enabled = !enabled;
 			if (auto emulator = m_Application->GetEmulator()) emulator->SetDmgColourisation(enabled);
 			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsDmgColours, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
+			break;
+		}
+
+		case m_MenuOptionsSgbBorder:
+		{
+			auto& enabled = m_Application->AppSettings.sgb_border;
+			enabled = !enabled;
+			if (auto emulator = m_Application->GetEmulator()) emulator->SetSgbBorderEnabled(enabled);
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsSgbBorder, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
 			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
@@ -1327,6 +1344,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.sgb_border ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSgbBorder, L"Super Game Boy Borders");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsLinkPlay, L"Link Play");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_OptionsMenuItem), L"Options");

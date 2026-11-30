@@ -127,11 +127,11 @@ void Render::RenderTexture::CreateTexture()
 	desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
 	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
-	DX::Check(m_RenderDevice->GetDevice()->CreateTexture2D(&desc, nullptr, m_Texture.GetAddressOf()));
+	DX::Check(m_RenderDevice->GetDevice()->CreateTexture2D(&desc, nullptr, m_Texture.ReleaseAndGetAddressOf()));
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC SRVDesc = {};
 	SRVDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	SRVDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 	SRVDesc.Texture2D.MipLevels = 1;
-	DX::Check(m_RenderDevice->GetDevice()->CreateShaderResourceView(m_Texture.Get(), &SRVDesc, m_TexturShadereResourceView.GetAddressOf()));
+	DX::Check(m_RenderDevice->GetDevice()->CreateShaderResourceView(m_Texture.Get(), &SRVDesc, m_TexturShadereResourceView.ReleaseAndGetAddressOf()));
 }
