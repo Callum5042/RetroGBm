@@ -14,6 +14,7 @@
 #include <map>
 
 #include "RetroGBm/Audio/ISoundOutput.h"
+#include "RetroGBm/RewindBuffer.h"
 
 class Cpu;
 class Ppu;
@@ -129,6 +130,18 @@ public:
 	void SaveState(const std::string& filepath);
 	void LoadState(const std::string& filepath);
 
+	// Rewind: a state is kept every few frames. While rewinding, emulation stops and each tick goes back one state,
+	// at the speed the states were taken. Turning it off clears the history
+	void SetRewindEnabled(bool enabled);
+	inline bool IsRewindEnabled() const { return m_RewindEnabled; }
+	inline void SetRewinding(bool rewinding) { m_Rewinding = rewinding; }
+	inline bool IsRewinding() const { return m_Rewinding; }
+	size_t GetRewindStateCount() const;
+
+	static constexpr int RewindFrameInterval = 2;
+	static constexpr int RewindSeconds = 10;
+	static constexpr size_t RewindMaxBytes = 64 * 1024 * 1024;
+
 	// Halt bug
 	bool m_HaltBug = false;
 	bool m_HaltNoJump = false;
@@ -212,6 +225,17 @@ private:
 	// Boot ROM
 	bool m_EnableBootRom = false;
 	bool m_MapBootRom = true;
+
+	// Rewind - must be used with m_EmulatorMutex held
+	std::atomic<bool> m_RewindEnabled = true;
+	std::atomic<bool> m_Rewinding = false;
+	RewindBuffer m_Rewind{ RewindSeconds * 60 / RewindFrameInterval, RewindMaxBytes };
+	bool m_FrameEnded = false;
+	int m_FramesSinceRewindState = 0;
+	int m_CyclesSinceRewindState = 0;
+	void ResetRewind();
+	void CaptureRewindState();
+	void RewindStep();
 
 	// Undocumented CGB registers $FF72-$FF75 (only bits 4-6 of $FF75 are stored)
 	std::array<uint8_t, 4> m_UndocumentedRegisters{};

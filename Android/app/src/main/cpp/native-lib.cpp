@@ -201,6 +201,16 @@ extern "C"
     }
 
     JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_setRewinding(JNIEnv *env, jobject thiz, jlong emulator_ptr, jboolean rewinding)
+    {
+        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        if (emulator != nullptr)
+        {
+            emulator->SetRewinding(rewinding);
+        }
+    }
+
+    JNIEXPORT void JNICALL
     Java_com_retrogbm_LoggerWrapper_initializeLogger(JNIEnv *env, jobject thiz) {
         Logger::Initialise(LogLevel::LOG_INFO);
     }

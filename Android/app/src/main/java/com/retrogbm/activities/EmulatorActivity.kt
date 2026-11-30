@@ -409,6 +409,7 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, true)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, true)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, true)
+            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(true)
 
             else -> return super.onKeyDown(keyCode, event)
         }
@@ -423,6 +424,7 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, false)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, false)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, false)
+            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(false)
 
             else -> return super.onKeyUp(keyCode, event)
         }

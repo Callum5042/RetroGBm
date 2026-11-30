@@ -19,10 +19,13 @@ enum class Hotkey
 	DoubleSpeed,
 	FrameAdvance,
 	Screenshot,
+
+	// Works while held, rather than once per press
+	Rewind,
 };
 
 constexpr size_t JoypadButtonCount = 8;
-constexpr size_t HotkeyCount = 5;
+constexpr size_t HotkeyCount = 6;
 
 // Controller bindings are XInput button bits. The triggers are analog, so they get bits above the 16-bit button range
 constexpr int ControllerLeftTrigger = 0x10000;
@@ -47,7 +50,7 @@ struct Settings
 
 	// Keyboard, as virtual key codes. Indexed by JoypadButton and Hotkey
 	ButtonBindings keyboard_buttons = { 'X', 'Z', VK_RETURN, VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT };
-	HotkeyBindings keyboard_hotkeys = { 'P', 'R', VK_SPACE, 'F', VK_F9 };
+	HotkeyBindings keyboard_hotkeys = { 'P', 'R', VK_SPACE, 'F', VK_F9, VK_BACK };
 
 	// Controller, as XInput button bits. Indexed by JoypadButton and Hotkey
 	int controller_index = 0;
@@ -56,7 +59,7 @@ struct Settings
 		XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_BACK,
 		XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT
 	};
-	HotkeyBindings controller_hotkeys = { XINPUT_GAMEPAD_LEFT_SHOULDER, 0, ControllerRightTrigger, XINPUT_GAMEPAD_RIGHT_SHOULDER, 0 };
+	HotkeyBindings controller_hotkeys = { XINPUT_GAMEPAD_LEFT_SHOULDER, 0, ControllerRightTrigger, XINPUT_GAMEPAD_RIGHT_SHOULDER, 0, ControllerLeftTrigger };
 
 	bool stick_as_dpad = true;
 	int stick_deadzone = 24; // Percent of the stick's travel

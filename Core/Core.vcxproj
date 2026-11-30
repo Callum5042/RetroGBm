@@ -175,6 +175,7 @@
     <ClInclude Include="Include\RetroGBm\HighTimer.h" />
     <ClInclude Include="Include\RetroGBm\Instructions.h" />
     <ClInclude Include="Include\RetroGBm\Joypad.h" />
+    <ClInclude Include="Include\RetroGBm\RewindBuffer.h" />
     <ClInclude Include="Include\RetroGBm\Oam.h" />
     <ClInclude Include="Include\RetroGBm\Pch.h" />
     <ClInclude Include="Include\RetroGBm\Ram.h" />
@@ -205,6 +206,7 @@
     <ClCompile Include="Source\Cartridge\CartridgeROM.cpp" />
     <ClCompile Include="Source\Cheats.cpp" />
     <ClCompile Include="Source\Joypad.cpp" />
+    <ClCompile Include="Source\RewindBuffer.cpp" />
     <ClCompile Include="Source\Display.cpp" />
     <ClCompile Include="Source\Dma.cpp" />
     <ClCompile Include="Source\ExtendedInstructions.cpp" />

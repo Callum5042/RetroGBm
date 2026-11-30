@@ -218,6 +218,14 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			HandleKeyboardEvent(msg, wParam, lParam);
 			return 0;
 
+		case WM_KILLFOCUS:
+			// The key ups go elsewhere, so let go of everything rather than leave a button or rewind held
+			if (m_Application != nullptr)
+			{
+				m_Application->ReleaseKeyboardButtons();
+			}
+			break;
+
 		case WM_COMMAND:
 			HandleMenu(msg, wParam, lParam);
 			break;
@@ -1138,6 +1146,9 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 			{
 				TakeScreenshot();
 			}
+			break;
+		case Hotkey::Rewind:
+			// Handled by Application while held
 			break;
 	}
 }

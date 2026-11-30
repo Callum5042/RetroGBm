@@ -7,6 +7,7 @@
 #include <mutex>
 #include <fstream>
 #include <chrono>
+#include <sstream>
 
 #include "RetroGBm/Cpu.h"
 #include "RetroGBm/Ram.h"
@@ -116,6 +117,7 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_HaltNoJump = false;
 	m_MapBootRom = true;
 	m_UndocumentedRegisters = {};
+	ResetRewind();
 
 	// Allocate memory
 	m_Cartridge = LoadCartridgeFromMemory(filedata);
@@ -319,6 +321,7 @@ void Emulator::Restart()
 
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	ResetRewind();
 
 	this->Pause(false);
 }
@@ -341,6 +344,12 @@ void Emulator::Tick()
 	}
 
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	if (m_Rewinding)
+	{
+		RewindStep();
+		return;
+	}
 
 	if (advance == AdvanceMode::Frame)
 	{
@@ -390,6 +399,27 @@ void Emulator::Tick()
 
 	// Check flag
 	m_Cpu->HandleInterrupts();
+
+	// Rewind states are taken between instructions, every few frames or a frame's worth of cycles when the LCD is off
+	if (m_RewindEnabled)
+	{
+		if (m_FrameEnded)
+		{
+			m_FrameEnded = false;
+			++m_FramesSinceRewindState;
+		}
+
+		const int interval_cycles = (70224 / 4) * (IsDoubleSpeedMode() ? 2 : 1) * RewindFrameInterval;
+		if (m_FramesSinceRewindState >= RewindFrameInterval || m_CyclesSinceRewindState >= interval_cycles)
+		{
+			CaptureRewindState();
+		}
+	}
+	else
+	{
+		// Also stops the cycle count growing without bound
+		ResetRewind();
+	}
 
 	// Finish the advance: a step is one pass of this loop. A frame ends at the start of VBlank, or
 	// after a frame's worth of cycles when the LCD is off and no frame is drawn.
@@ -442,6 +472,7 @@ void Emulator::Cycle(int machine_cycles)
 				if (m_Ppu->ConsumeFrame())
 				{
 					m_FrameAdvanceDone = m_FrameAdvancing;
+					m_FrameEnded = true;
 
 					// Gameshark codes are applied once per frame at the start of VBlank
 					ApplyCheats();
@@ -461,6 +492,8 @@ void Emulator::Cycle(int machine_cycles)
 		{
 			++m_FrameAdvanceCycles;
 		}
+
+		++m_CyclesSinceRewindState;
 
 		// DMA owns pending bus time. Advance devices iteratively, never from inside Ppu::Tick.
 		machine_cycles += m_Dma->TakeStallCycles();
@@ -971,6 +1004,67 @@ void Emulator::ReadState(std::istream& file, int version)
 	m_Joypad->LoadState(file);
 	VideoState::Read(file, m_SerialData[0]);
 	VideoState::Read(file, m_SerialData[1]);
+}
+
+void Emulator::SetRewindEnabled(bool enabled)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	m_RewindEnabled = enabled;
+	if (!enabled)
+	{
+		ResetRewind();
+	}
+}
+
+size_t Emulator::GetRewindStateCount() const
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	return m_Rewind.Count();
+}
+
+void Emulator::ResetRewind()
+{
+	m_Rewind.Clear();
+	m_FrameEnded = false;
+	m_FramesSinceRewindState = 0;
+	m_CyclesSinceRewindState = 0;
+}
+
+void Emulator::CaptureRewindState()
+{
+	std::ostringstream state(std::ios::binary);
+	WriteState(state);
+
+	const std::string& data = state.str();
+	m_Rewind.Push(std::vector<uint8_t>(data.begin(), data.end()));
+
+	m_FrameEnded = false;
+	m_FramesSinceRewindState = 0;
+	m_CyclesSinceRewindState = 0;
+}
+
+void Emulator::RewindStep()
+{
+	std::vector<uint8_t> data;
+	if (m_Rewind.Pop(data))
+	{
+		std::istringstream state(std::string(data.begin(), data.end()), std::ios::binary);
+		ReadState(state, SaveStateVersion);
+
+		m_FrameEnded = false;
+		m_FramesSinceRewindState = 0;
+		m_CyclesSinceRewindState = 0;
+	}
+
+	// Go back at the speed the states were taken. With none left, wait a frame rather than spin
+	if (m_FramePacingEnabled)
+	{
+		const int frames = data.empty() ? 1 : RewindFrameInterval;
+		for (int i = 0; i < frames; ++i)
+		{
+			m_Ppu->PaceFrame();
+		}
+	}
 }
 
 void Emulator::LoadState(const std::string& filepath)
