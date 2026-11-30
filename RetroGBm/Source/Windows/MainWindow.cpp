@@ -312,6 +312,11 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 					break;
 			}
 		}
+		break;
+
+		case WM_APP_LINK_CHANGED:
+			this->OnLinkChanged();
+			return 0;
 	}
 
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -482,70 +487,20 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 		case m_MenuOptionsNetworkHost:
 		{
-			UINT menu_state = GetMenuState(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND);
-			if ((menu_state & MF_UNCHECKED) == MF_UNCHECKED)
-			{
-				const char* ip = "127.0.0.1";
-				if (Application::Instance->m_NetworkOutput->CreateHost(ip))
-				{
-					// Check the menu item
-					CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | MF_CHECKED);
-
-					// Disable the host and connect menu items
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
-
-					// Enable the disconnect menu item
-					EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
-				}
-			}
-
+			Application::Instance->m_NetworkOutput->Host();
 			break;
 		}
 
 		case m_MenuOptionsNetworkConnect:
 		{
-			UINT menu_state = GetMenuState(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND);
-			if ((menu_state & MF_UNCHECKED) == MF_UNCHECKED)
-			{
-				// m_Application->CpuRegistersWindow = std::make_unique<CpuRegisterWindow>();
-
-				m_NetworkWindow = std::make_unique<NetworkConnectWindow>();
-				m_NetworkWindow->Create();
-
-				//const char* ip = "127.0.0.1";
-				//if (Application::Instance->m_NetworkOutput->CreateClient(ip))
-				//{
-				//	// Check the menu item
-				//	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_CHECKED);
-
-				//	// Disable the host and connect menu items
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
-
-				//	// Enable the disconnect menu item
-				//	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
-				//}
-			}
-
+			m_NetworkWindow = std::make_unique<NetworkConnectWindow>();
+			m_NetworkWindow->Create();
 			break;
 		}
 
 		case m_MenuOptionsNetworkDisconnect:
 		{
 			Application::Instance->m_NetworkOutput->Disconnect();
-
-			// Disable the disconnect menu item
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_DISABLED);
-
-			// Enable the host and connect menu items
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_ENABLED);
-			EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_ENABLED);
-
-			// Uncheck the menu items
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | MF_UNCHECKED);
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_UNCHECKED);
-
 			break;
 		}
 
@@ -1626,17 +1581,25 @@ void MainWindow::SetStatusBarState(const std::string& text)
 	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
 }
 
-void MainWindow::DisableNetworkConnectMenu()
+void MainWindow::OnLinkChanged()
 {
-	// Check the menu item
-	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | MF_CHECKED);
+	LinkStatus status = m_Application->m_NetworkOutput->GetStatus();
 
-	// Disable the host and connect menu items
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_DISABLED);
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_DISABLED);
+	bool active = status.state == LinkState::Hosting || status.state == LinkState::Joining || status.state == LinkState::Linked;
+	bool hosting = active && status.is_host;
+	bool joining = active && !status.is_host;
 
-	// Enable the disconnect menu item
-	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_ENABLED);
+	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | (hosting ? MF_CHECKED : MF_UNCHECKED));
+	CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | (joining ? MF_CHECKED : MF_UNCHECKED));
+	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkHost, MF_BYCOMMAND | (active ? MF_DISABLED : MF_ENABLED));
+	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkConnect, MF_BYCOMMAND | (active ? MF_DISABLED : MF_ENABLED));
+	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsNetworkDisconnect, MF_BYCOMMAND | (active ? MF_ENABLED : MF_DISABLED));
+
+	if (status.state == LinkState::Failed)
+	{
+		std::wstring text = Utilities::ConvertToWString(status.message);
+		MessageBox(m_Hwnd, text.c_str(), L"Link Play", MB_OK | MB_ICONERROR);
+	}
 }
 
 void MainWindow::ExportAssembly()

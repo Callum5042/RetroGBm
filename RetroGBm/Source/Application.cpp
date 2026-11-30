@@ -550,6 +550,7 @@ void Application::Init()
 
 	// Initialize network
 	m_NetworkOutput = std::make_unique<WinNetworkOutput>();
+	m_NetworkOutput->SetNotifyWindow(m_MainWindow->GetFrameHwnd());
 
 	// Initialize controller
 	XINPUT_STATE state;

@@ -29,6 +29,7 @@ public:
 
 	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 	inline HWND GetHwnd() { return m_RenderHwnd; }
+	inline HWND GetFrameHwnd() { return m_Hwnd; }
 
 	void ToggleTileWindowMenuItem(bool checked);
 	void ToggleTileMapWindowMenuItem(bool checked);
@@ -40,7 +41,8 @@ public:
 	void SetStatusBarStats(const std::string& text);
 	void SetStatusBarState(const std::string& text);
 
-	void DisableNetworkConnectMenu();
+	// Called when the link state changes
+	void OnLinkChanged();
 
 	// Runs the emulator action for a keyboard or controller hotkey
 	void RunHotkey(Hotkey hotkey);

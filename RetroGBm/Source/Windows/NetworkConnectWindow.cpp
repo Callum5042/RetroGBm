@@ -194,16 +194,10 @@ LRESULT NetworkConnectWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, 
 
 				// Connect
 				std::string ip(name.begin(), name.end());
-				if (Application::Instance->m_NetworkOutput->CreateClient(ip))
-				{
-					Application::Instance->GetMainWindow()->DisableNetworkConnectMenu();
-					this->Destroy();
-				}
-				else
-				{
-					MessageBox(hwnd, L"Failed to connect to the specified IP Address.", L"Error", MB_OK | MB_ICONERROR);
-					return 0;
-				}
+				// Connects in the background; the main window reports the result
+				Application::Instance->m_NetworkOutput->Join(ip);
+				this->Destroy();
+				return 0;
 			}
 		}
 	}
