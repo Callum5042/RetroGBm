@@ -499,10 +499,14 @@ void Ppu::Transfer()
 				backgroundWins = false;
 			}
 
-			uint32_t colour = (lcdc & 2) && obj.colour && !backgroundWins
+			bool object = (lcdc & 2) && obj.colour && !backgroundWins;
+			uint32_t colour = object
 				? m_Display->GetColourFromObjectPalette(obj.palette, obj.colour)
 				: m_Display->GetColourFromBackgroundPalette(bg.palette, bg.colour);
-			m_Display->SetVideoBufferPixel(m_X++, m_Line, colour);
+			uint8_t shade = object
+				? m_Display->GetShadeFromObjectPalette(obj.palette, obj.colour)
+				: m_Display->GetShadeFromBackgroundPalette(bg.colour);
+			m_Display->SetVideoBufferPixel(m_X++, m_Line, colour, shade);
 			for (int i = 0; i < 7; ++i)
 			{
 				m_ObjectFifo[i] = m_ObjectFifo[i + 1];

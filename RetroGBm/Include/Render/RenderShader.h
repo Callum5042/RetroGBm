@@ -34,6 +34,9 @@ namespace Render
 		// Update the window size
 		void UpdateSize(int width, int height, bool stretch);
 
+		// The size of the picture being shown, 160x144 or 256x224 with a Super Game Boy border
+		void SetScreenSize(int width, int height);
+
 		bool UseLinearFiltering = false;
 
 	private:
@@ -56,5 +59,12 @@ namespace Render
 		// Camera
 		void CreateCameraConstantBuffer();
 		ComPtr<ID3D11Buffer> m_ConstantBuffer = nullptr;
+
+		// Last window size, to fit the picture again when the screen size changes
+		int m_WindowWidth = 0;
+		int m_WindowHeight = 0;
+		bool m_Stretch = false;
+		int m_ScreenWidth = 160;
+		int m_ScreenHeight = 144;
 	};
 }

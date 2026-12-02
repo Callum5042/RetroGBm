@@ -57,6 +57,7 @@ struct CartridgeDataV2
 
 	uint8_t old_licensee_code = 0;
 	uint8_t new_licensee_code = 0;
+	uint8_t sgb_flag = 0;
 
 	int rom_size = 0;
 	int rom_banks = 0;
@@ -108,7 +109,14 @@ public:
 
 	inline bool IsColourModeDMG() const 
 	{ 
-		return m_CartridgeData.colour_mode == ColourModeV2::DMG; 
+		return m_CartridgeData.colour_mode == ColourModeV2::DMG;
+	}
+
+	// Super Game Boy features are only used by Game Boy (DMG) games, Game Boy Color games run in colour.
+	// The SGB only enables them when the old licensee code is $33.
+	inline bool SupportsSgb() const
+	{
+		return IsColourModeDMG() && m_CartridgeData.sgb_flag == 0x03 && m_CartridgeData.old_licensee_code == 0x33;
 	}
 
 protected:

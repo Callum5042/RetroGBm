@@ -40,6 +40,8 @@ namespace Render
 		void Update(void* video_buffer, int video_pitch);
 
 		ID3D11Texture2D* GetTexture() { return m_Texture.Get(); }
+		int GetWidth() const { return m_Width; }
+		int GetHeight() const { return m_Height; }
 
 	private:
 		// Number of vertices to draw

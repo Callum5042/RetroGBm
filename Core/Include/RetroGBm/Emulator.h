@@ -27,6 +27,7 @@ class Display;
 class IBus;
 class BaseCartridge;
 class Apu;
+class Sgb;
 
 class IDisplayOutput;
 class ISoundOutput;
@@ -119,8 +120,20 @@ public:
 	inline Joypad* GetJoypad() { return m_Joypad.get(); }
 	inline BaseCartridge* GetCartridge() { return m_Cartridge.get(); }
 
+	// Only set while running a game with Super Game Boy features
+	inline Sgb* GetSgb() { return m_Sgb.get(); }
+
 	void* GetVideoBuffer();
 	int GetVideoPitch();
+
+	// What is shown on screen: the 160x144 game, or 256x224 with a Super Game Boy border
+	const void* GetScreenBuffer();
+	int GetScreenWidth();
+	int GetScreenHeight();
+
+	// Draws the Super Game Boy border around games that have one. Off by default.
+	void SetSgbBorderEnabled(bool enabled);
+	inline bool GetSgbBorderEnabled() const { return m_SgbBorderEnabled; }
 
 	inline bool IsDoubleSpeedMode() const { return (m_DoubleSpeedMode & 0x80) != 0; }
 	void SetFramePacingEnabled(bool enabled) { m_FramePacingEnabled = enabled; }
@@ -202,6 +215,7 @@ private:
 	std::unique_ptr<Dma> m_Dma;
 	std::unique_ptr<Joypad> m_Joypad;
 	std::unique_ptr<Apu> m_Apu;
+	std::unique_ptr<Sgb> m_Sgb;
 
 	bool m_Running = false;
 	bool m_Halted = false;
@@ -225,6 +239,8 @@ private:
 	// Boot ROM
 	bool m_EnableBootRom = false;
 	bool m_MapBootRom = true;
+
+	bool m_SgbBorderEnabled = false;
 
 	// Rewind - must be used with m_EmulatorMutex held
 	std::atomic<bool> m_RewindEnabled = true;

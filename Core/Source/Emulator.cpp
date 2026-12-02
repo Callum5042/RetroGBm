@@ -14,6 +14,7 @@
 #include "RetroGBm/Dma.h"
 #include "RetroGBm/Timer.h"
 #include "RetroGBm/Joypad.h"
+#include "RetroGBm/Sgb.h"
 #include "RetroGBm/Display.h"
 #include "RetroGBm/Ppu.h"
 #include "RetroGBm/Apu.h"
@@ -83,6 +84,9 @@ Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* sound
 	m_Dma = std::make_unique<Dma>();
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -130,6 +134,9 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Ppu = std::make_unique<Ppu>(this, m_Cpu.get(), m_Display.get(), m_Cartridge.get());
 	m_Dma = std::make_unique<Dma>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
@@ -321,6 +328,9 @@ void Emulator::Restart()
 
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
+	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
+	m_Display->AttachSgb(m_Sgb.get());
+	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 	ResetRewind();
 
 	this->Pause(false);
@@ -516,7 +526,23 @@ uint8_t Emulator::ReadIO(uint16_t address)
 {
 	if (address == 0xFF00)
 	{
-		return m_Joypad->GamepadGetOutput();
+		uint8_t output = m_Joypad->GamepadGetOutput();
+
+		// In Super Game Boy multiplayer, with neither select line low the low bits give the controller number
+		// (F for the first). Only the first controller has buttons.
+		if (m_Sgb && m_Sgb->IsMultiplayer())
+		{
+			if ((output & 0x30) == 0x30)
+			{
+				output = uint8_t(0xF0 | (0x0F - m_Sgb->GetCurrentPlayer()));
+			}
+			else if (m_Sgb->GetCurrentPlayer() != 0)
+			{
+				output |= 0x0F;
+			}
+		}
+
+		return output;
 	}
 	else if (address == 0xFF01)
 	{
@@ -597,6 +623,10 @@ void Emulator::WriteIO(uint16_t address, uint8_t value)
 	if (address == 0xFF00)
 	{
 		m_Joypad->Write(value);
+		if (m_Sgb)
+		{
+			m_Sgb->WriteJoypad(value);
+		}
 		return;
 	}
 	else if (address == 0xFF01)
@@ -965,6 +995,13 @@ void Emulator::WriteState(std::ostream& file)
 	m_Joypad->SaveState(file);
 	VideoState::Write(file, m_SerialData[0]);
 	VideoState::Write(file, m_SerialData[1]);
+
+	// Added in version 4
+	VideoState::Write(file, m_Sgb != nullptr);
+	if (m_Sgb)
+	{
+		m_Sgb->SaveState(file);
+	}
 }
 
 void Emulator::ReadState(std::istream& file, int version)
@@ -1004,6 +1041,22 @@ void Emulator::ReadState(std::istream& file, int version)
 	m_Joypad->LoadState(file);
 	VideoState::Read(file, m_SerialData[0]);
 	VideoState::Read(file, m_SerialData[1]);
+
+	if (version < 4)
+	{
+		// The Super Game Boy keeps its current state
+		return;
+	}
+
+	bool has_sgb = false;
+	VideoState::Read(file, has_sgb);
+	if (has_sgb)
+	{
+		// A state from a game with SGB features always has them, but read past it either way
+		Sgb discarded;
+		(m_Sgb ? *m_Sgb : discarded).LoadState(file);
+		m_Display->Redraw();
+	}
 }
 
 void Emulator::SetRewindEnabled(bool enabled)
@@ -1080,7 +1133,7 @@ void Emulator::LoadState(const std::string& filepath)
 	// Validate the format before any subsystem is changed.
 	if (!file || header.version < 2 || header.version > SaveStateVersion)
 	{
-		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 or 3)");
+		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 to 4)");
 	}
 	char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
 	if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
@@ -1213,4 +1266,30 @@ void Emulator::LinkCableData(uint8_t data)
 	m_SerialData[1] &= ~0x80;
 
 	this->GetCpu()->RequestInterrupt(InterruptFlag::Serial);
+}
+
+const void* Emulator::GetScreenBuffer()
+{
+	return m_Display->GetScreenBuffer();
+}
+
+int Emulator::GetScreenWidth()
+{
+	return m_Display->GetScreenWidth();
+}
+
+int Emulator::GetScreenHeight()
+{
+	return m_Display->GetScreenHeight();
+}
+
+void Emulator::SetSgbBorderEnabled(bool enabled)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	m_SgbBorderEnabled = enabled;
+	if (m_Display)
+	{
+		m_Display->SetSgbBorderEnabled(enabled);
+		m_Display->Redraw();
+	}
 }

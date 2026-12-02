@@ -506,7 +506,8 @@ class EmulatorActivity : ComponentActivity() {
         // Load ROM
         val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
         viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
-            sharedPreferences.getBoolean("dmg_colourisation", true))
+            sharedPreferences.getBoolean("dmg_colourisation", true),
+            sharedPreferences.getBoolean("sgb_border", false))
 
         // Store fileName
         this.fileName = fileName

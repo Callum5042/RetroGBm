@@ -875,8 +875,8 @@ fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
 
     // Update display on callback
     LaunchedEffect(Unit) {
-        viewModel.emulator.displayOutput.onDraw { pixels ->
-            val updatedBitmap = createBitmap(160, 144)
+        viewModel.emulator.displayOutput.onDraw { pixels, width, height ->
+            val updatedBitmap = createBitmap(width, height)
             IntBuffer.wrap(pixels).let { buffer -> updatedBitmap.copyPixelsFromBuffer(buffer) }
             bitmapFlow.value = updatedBitmap
         }

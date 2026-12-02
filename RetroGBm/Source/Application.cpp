@@ -148,6 +148,7 @@ void Application::LoadRom(const std::string& file)
 	bool enable_bootrom = !SkipBootRom;
 	m_Emulator->SetBootRom(enable_bootrom);
 	m_Emulator->SetDmgColourisation(AppSettings.dmg_colourisation);
+	m_Emulator->SetSgbBorderEnabled(AppSettings.sgb_border);
 
 	std::filesystem::path battery_path = "RomData";
 	std::filesystem::create_directories(battery_path);

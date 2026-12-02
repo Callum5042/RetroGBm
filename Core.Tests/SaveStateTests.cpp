@@ -77,7 +77,7 @@ namespace CoreTests
 			out.insert(out.end(), from.begin() + offset, from.begin() + offset + count);
 		}
 
-		// Rewrites a version 3 state of a ROM only cartridge in the version 2 layout that this build would have written
+		// Rewrites a current state of a ROM only cartridge (no SGB) in the version 2 layout that this build would have written
 		std::vector<uint8_t> ToVersion2(const std::vector<uint8_t>& v3, bool with_undocumented_registers)
 		{
 			const size_t header = sizeof(SaveStateHeader);
@@ -87,8 +87,9 @@ namespace CoreTests
 			const size_t high_ram = 0x80;
 			const size_t ram = 4 + work_ram + 4 + high_ram + 1;
 
-			// After the DMA's OAM lock: 5 flags, 4 undocumented registers, the APU (268), joypad (2) and serial (2)
-			const size_t tail = 5 + 4 + 268 + 2 + 2;
+			// After the DMA's OAM lock: 5 flags, 4 undocumented registers, the APU (268), joypad (2), serial (2)
+			// and whether there is a Super Game Boy (1, version 4)
+			const size_t tail = 5 + 4 + 268 + 2 + 2 + 1;
 
 			std::vector<uint8_t> v2;
 			SaveStateHeader v2_header;

@@ -1,6 +1,7 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Display.h"
 #include "RetroGBm/Ppu.h"
+#include "RetroGBm/Sgb.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 #include "RetroGBm/VideoState.h"
 #include "RetroGBm/CompatibilityPalettes.h"
@@ -35,6 +36,7 @@ void Display::Init(bool bootRom)
 
 	m_Front.fill(0xFFFFFFFF);
 	m_Back.fill(0xFFFFFFFF);
+	m_Shades.fill(0);
 }
 
 uint8_t Display::Read(uint16_t address) const
@@ -184,27 +186,107 @@ uint32_t Display::GetColourFromObjectPalette(uint8_t palette, uint8_t index) con
 	return 0xFF000000 | shade * 0x010101;
 }
 
-void Display::SetVideoBufferPixel(int x, int y, uint32_t value)
+void Display::SetVideoBufferPixel(int x, int y, uint32_t value, uint8_t shade)
 {
 	if (x >= 0 && x < ScreenResolutionX && y >= 0 && y < ScreenResolutionY)
 	{
 		m_Back[y * ScreenResolutionX + x] = value;
+		m_Shades[y * ScreenResolutionX + x] = shade;
 	}
 }
 
 void Display::UpdateDisplay()
 {
-	std::copy(m_Back.begin(), m_Back.end(), m_Front.begin());
-	if (m_Output)
+	if (m_Sgb && !m_Colour)
 	{
-		m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+		m_Sgb->EndFrame(m_Shades);
 	}
+
+	Present();
 }
 
 void Display::Blank()
 {
 	m_Back.fill(0xFFFFFFFF);
-	UpdateDisplay();
+	m_Shades.fill(0);
+	Present();
+}
+
+void Display::Present()
+{
+	if (m_Sgb && !m_Colour)
+	{
+		// The SGB colours the whole frame from its shades, so palette changes apply to the next frame shown
+		switch (m_Sgb->GetMask())
+		{
+			case SgbMask::Freeze:
+				break;
+			case SgbMask::Black:
+				m_Front.fill(0xFF000000);
+				break;
+			case SgbMask::Colour0:
+				m_Front.fill(m_Sgb->GetColour(0, 0, 0));
+				break;
+			default:
+				for (int y = 0; y < ScreenResolutionY; ++y)
+				{
+					for (int x = 0; x < ScreenResolutionX; ++x)
+					{
+						int i = y * ScreenResolutionX + x;
+						m_Front[i] = m_Sgb->GetColour(x, y, m_Shades[i]);
+					}
+				}
+				break;
+		}
+	}
+	else
+	{
+		std::copy(m_Back.begin(), m_Back.end(), m_Front.begin());
+	}
+
+	Output();
+}
+
+void Display::Redraw()
+{
+	Output();
+}
+
+void Display::Output()
+{
+	if (ShowsSgbBorder())
+	{
+		// The border is drawn over the game, which shows through where the border is transparent.
+		// Outside the game, the backdrop shows through.
+		const std::vector<uint32_t>& border = m_Sgb->GetBorder();
+		uint32_t backdrop = m_Sgb->GetBackdropColour();
+		for (int y = 0; y < BorderResolutionY; ++y)
+		{
+			int game_y = y - Sgb::BorderGameY;
+			for (int x = 0; x < BorderResolutionX; ++x)
+			{
+				int i = y * BorderResolutionX + x;
+				int game_x = x - Sgb::BorderGameX;
+				if (border[i] != 0)
+				{
+					m_Screen[i] = border[i];
+				}
+				else if (game_x >= 0 && game_x < ScreenResolutionX && game_y >= 0 && game_y < ScreenResolutionY)
+				{
+					m_Screen[i] = m_Front[game_y * ScreenResolutionX + game_x];
+				}
+				else
+				{
+					m_Screen[i] = backdrop;
+				}
+			}
+		}
+	}
+
+	if (m_Output)
+	{
+		m_Output->Draw(const_cast<void*>(GetScreenBuffer()), GetScreenWidth(), GetScreenHeight());
+	}
 }
 
 void Display::SaveState(std::ostream& file)
@@ -227,7 +309,7 @@ void Display::LoadState(std::istream& file)
 	VideoState::Read(file, m_BgIndex); VideoState::Read(file, m_ObjIndex); VideoState::Read(file, m_Priority);
 	for (auto& value : m_Front) VideoState::Read(file, value);
 	for (auto& value : m_Back) VideoState::Read(file, value);
-	if (m_Output) m_Output->Draw(m_Front.data(), ScreenResolutionX * sizeof(uint32_t));
+	Output();
 }
 
 void Display::InitCompatibilityPalettes()

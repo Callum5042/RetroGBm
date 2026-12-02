@@ -25,7 +25,7 @@ class Output : public IDisplayOutput
 public:
     int frames = 0, pitch = 0;
     void* buffer = nullptr;
-    void Draw(void* data, int stride) override { ++frames; buffer = data; pitch = stride; }
+    void Draw(void* data, int width, int height) override { ++frames; buffer = data; pitch = width * 4; }
 };
 struct Fixture
 {

@@ -120,6 +120,13 @@ void Render::RenderShader::LoadPixelShader()
 	m_RenderDevice->GetDevice()->CreatePixelShader(g_PixelShader, sizeof(g_PixelShader), nullptr, m_PixelShader.ReleaseAndGetAddressOf());
 }
 
+void Render::RenderShader::SetScreenSize(int width, int height)
+{
+	m_ScreenWidth = width;
+	m_ScreenHeight = height;
+	UpdateSize(m_WindowWidth, m_WindowHeight, m_Stretch);
+}
+
 void Render::RenderShader::UpdateSize(int width, int height, bool stretch)
 {
 	if (width <= 0 || height <= 0)
@@ -127,6 +134,10 @@ void Render::RenderShader::UpdateSize(int width, int height, bool stretch)
 		// Don't try to resize if the window is too small
 		return;
 	}
+
+	m_WindowWidth = width;
+	m_WindowHeight = height;
+	m_Stretch = stretch;
 
 	Render::CameraBuffer buffer = {};
 
@@ -138,16 +149,14 @@ void Render::RenderShader::UpdateSize(int width, int height, bool stretch)
 	}
 	else
 	{
-		int texture_width = GameBoy::ScreenWidth;
-		int texture_height = GameBoy::ScreenHeight;
-
-		texture_width = static_cast<int>(width);
-		texture_height = static_cast<int>(width * 0.9f);
+		// Fit the screen in the window, keeping its aspect ratio
+		int texture_width = width;
+		int texture_height = width * m_ScreenHeight / m_ScreenWidth;
 
 		if (texture_height > height)
 		{
-			texture_width = static_cast<int>(height * 1.11f);
-			texture_height = static_cast<int>(height);
+			texture_width = height * m_ScreenWidth / m_ScreenHeight;
+			texture_height = height;
 		}
 
 		world *= XMMatrixScaling(texture_width * 0.5f, texture_height * 0.5f, 1.0f);
