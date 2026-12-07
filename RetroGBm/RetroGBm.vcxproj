@@ -155,6 +155,7 @@
     <ClCompile Include="Source\Windows\PropertiesWindow.cpp" />
     <ClCompile Include="Source\Main.cpp" />
     <ClCompile Include="Source\Windows\CheatsWindow.cpp" />
+    <ClCompile Include="Source\Windows\BreakpointDialog.cpp" />
     <ClCompile Include="Source\Windows\DebuggerWindow.cpp" />
     <ClCompile Include="Source\Windows\DisassemblyView.cpp" />
     <ClCompile Include="Source\Windows\MainWindow.cpp" />
@@ -189,6 +190,7 @@
     <ClInclude Include="Include\stb_image_write.h" />
     <ClInclude Include="Include\Windows\PropertiesWindow.h" />
     <ClInclude Include="Include\Windows\CheatsWindow.h" />
+    <ClInclude Include="Include\Windows\BreakpointDialog.h" />
     <ClInclude Include="Include\Windows\DebuggerWindow.h" />
     <ClInclude Include="Include\Windows\DisassemblyView.h" />
     <ClInclude Include="Include\Windows\MainWindow.h" />

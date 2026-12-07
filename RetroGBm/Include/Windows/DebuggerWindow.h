@@ -5,6 +5,7 @@
 
 #include <RetroGBm/Debugger.h>
 
+#include "Windows/BreakpointDialog.h"
 #include "Windows/DisassemblyView.h"
 
 #include <cstdint>
@@ -123,6 +124,37 @@ private:
 	void CopyListing(bool address_only);
 	void ShowDisassemblyMenu(POINT screen_point);
 
+	// Under the listing: breakpoints, the call stack and the words on the stack
+	static const int m_BottomHeight = 210;
+	RECT m_BreakpointsPanel = {};
+	RECT m_CallStackPanel = {};
+	RECT m_StackPanel = {};
+	HWND m_BreakpointList = NULL;
+	HWND m_ButtonAddBreakpoint = NULL;
+	HWND m_ButtonRemoveAll = NULL;
+	HWND m_CallStackList = NULL;
+	HWND m_StackList = NULL;
+	void CreateLists();
+	void LayoutLists();
+	void UpdateLists();
+
+	// Set while the lists are filled, so their change notifications are ignored
+	bool m_UpdatingLists = false;
+
+	// Where double-clicking a call stack or stack row goes in the listing
+	std::vector<int> m_CallStackTargets;
+	std::vector<int> m_StackTargets;
+	std::vector<uint8_t> m_StackBytes;
+
+	BreakpointDialog m_BreakpointDialog;
+	void AddBreakpoint();
+	void EditBreakpoint(int index);
+	void RemoveBreakpoint(int index);
+	void RemoveAllBreakpoints();
+	void SetBreakpointEnabled(int index, bool enabled);
+	void ShowBreakpointMenu(POINT screen_point);
+	int SelectedBreakpoint() const;
+
 	// Panels down the right: white boxes painted by the window, with the register fields on top
 	RECT m_RegistersPanel = {};
 	RECT m_InterruptsPanel = {};
@@ -159,4 +191,9 @@ private:
 	static const int m_ControlLinkPropertiesId = 1401;
 	static const int m_ControlDisassemblyId = 1500;
 	static const int m_ControlGoToId = 1501;
+	static const int m_ControlBreakpointListId = 1600;
+	static const int m_ControlAddBreakpointId = 1601;
+	static const int m_ControlRemoveAllId = 1602;
+	static const int m_ControlCallStackId = 1603;
+	static const int m_ControlStackId = 1604;
 };

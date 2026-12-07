@@ -201,6 +201,90 @@ namespace
 		return copied;
 	}
 
+	std::wstring Widen(const std::string& text)
+	{
+		if (text.empty())
+		{
+			return {};
+		}
+
+		const int size = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), nullptr, 0);
+		std::wstring result(static_cast<size_t>(size), L'\0');
+		MultiByteToWideChar(CP_UTF8, 0, text.c_str(), static_cast<int>(text.size()), result.data(), size);
+		return result;
+	}
+
+	// Brings a report list view to the rows given, changing only the cells that differ so it doesn't flicker
+	void SetListRows(HWND list, const std::vector<std::vector<std::wstring>>& rows)
+	{
+		int count = ListView_GetItemCount(list);
+		while (count > static_cast<int>(rows.size()))
+		{
+			ListView_DeleteItem(list, --count);
+		}
+
+		for (int i = 0; i < static_cast<int>(rows.size()); ++i)
+		{
+			const std::vector<std::wstring>& row = rows[i];
+			if (i >= count)
+			{
+				LVITEMW item = {};
+				item.mask = LVIF_TEXT;
+				item.iItem = i;
+				item.pszText = const_cast<wchar_t*>(row[0].c_str());
+				ListView_InsertItem(list, &item);
+			}
+
+			for (int column = 0; column < static_cast<int>(row.size()); ++column)
+			{
+				wchar_t current[256] = {};
+				ListView_GetItemText(list, i, column, current, 256);
+				if (row[column] != current)
+				{
+					ListView_SetItemText(list, i, column, const_cast<wchar_t*>(row[column].c_str()));
+				}
+			}
+		}
+	}
+
+	void AddColumns(HWND list, const std::initializer_list<const wchar_t*>& names)
+	{
+		int index = 0;
+		for (const wchar_t* name : names)
+		{
+			LVCOLUMNW column = {};
+			column.mask = LVCF_TEXT | LVCF_WIDTH;
+			column.pszText = const_cast<wchar_t*>(name);
+			column.cx = 80;
+			ListView_InsertColumn(list, index++, &column);
+		}
+	}
+
+	// A routine an interrupt runs, by its vector
+	std::wstring InterruptRoutine(uint16_t vector)
+	{
+		switch (vector)
+		{
+			case 0x40: return L"VBlank interrupt";
+			case 0x48: return L"STAT interrupt";
+			case 0x50: return L"Timer interrupt";
+			case 0x58: return L"Serial interrupt";
+			case 0x60: return L"Joypad interrupt";
+			default: return std::format(L"Interrupt {:04X}", vector);
+		}
+	}
+
+	const wchar_t* KindText(BreakpointKind kind)
+	{
+		switch (kind)
+		{
+			case BreakpointKind::Execute: return L"Runs";
+			case BreakpointKind::Read: return L"Reads";
+			case BreakpointKind::Write: return L"Writes";
+			default: return L"Reads or writes";
+		}
+	}
+
 	std::wstring WithThousands(uint64_t value)
 	{
 		std::wstring digits = std::to_wstring(value);
@@ -251,7 +335,7 @@ void DebuggerWindow::Create()
 		ReleaseDC(NULL, hdc);
 	}
 
-	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_LINK_CLASS };
+	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES | ICC_LINK_CLASS | ICC_LISTVIEW_CLASSES };
 	InitCommonControlsEx(&icex);
 
 	this->WindowCreate(m_ClientWidth, m_ClientHeight);
@@ -331,6 +415,12 @@ void DebuggerWindow::Update()
 		refresh = true;
 	}
 
+	// While it runs, only the breakpoints' hit counts change
+	if (running && !m_Breakpoints.empty() && now - m_LastRefresh >= 500)
+	{
+		refresh = true;
+	}
+
 	if (refresh)
 	{
 		Refresh();
@@ -361,6 +451,9 @@ void DebuggerWindow::Refresh()
 		m_State = emulator->GetDebugState();
 		m_HasState = true;
 
+		// The words on the stack, up to the top of the address space
+		m_StackBytes = emulator->PeekBus(m_State.sp, (std::min)(static_cast<size_t>(32), static_cast<size_t>(0x10000 - m_State.sp)));
+
 		// A new pause replaces an old message about a value typed in
 		if (m_State.pause.sequence != last_sequence)
 		{
@@ -372,6 +465,7 @@ void DebuggerWindow::Refresh()
 	m_Breakpoints = loaded ? emulator->GetBreakpoints() : std::vector<Breakpoint>();
 	m_Disassembly.SetState(loaded ? emulator : nullptr, m_HasState ? &m_State : nullptr, running, m_Breakpoints);
 	EnableWindow(m_GoToEdit, loaded && m_HasState);
+	UpdateLists();
 
 	// Register fields: the value, unless it is being typed over
 	const bool editable = loaded && !running && m_HasState;
@@ -410,6 +504,8 @@ void DebuggerWindow::Refresh()
 	RECT panels = { m_RegistersPanel.left, m_RegistersPanel.top, m_CartridgePanel.right, m_CartridgePanel.bottom };
 	InvalidateRect(m_Hwnd, &panels, FALSE);
 	InvalidateRect(m_Hwnd, &m_DisassemblyPanel, FALSE);
+	InvalidateRect(m_Hwnd, &m_CallStackPanel, FALSE);
+	InvalidateRect(m_Hwnd, &m_StackPanel, FALSE);
 }
 
 void DebuggerWindow::UpdateTitle()
@@ -627,6 +723,328 @@ void DebuggerWindow::ShowDisassemblyMenu(POINT screen_point)
 	}
 }
 
+void DebuggerWindow::CreateLists()
+{
+	auto create_list = [this](int id, bool checkboxes)
+	{
+		HWND list = CreateWindowExW(0, WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER,
+			0, 0, 0, 0, m_Hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+		SendMessageW(list, WM_SETFONT, reinterpret_cast<WPARAM>(m_Font), TRUE);
+		ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | (checkboxes ? LVS_EX_CHECKBOXES : 0));
+		return list;
+	};
+
+	m_BreakpointList = create_list(m_ControlBreakpointListId, true);
+	AddColumns(m_BreakpointList, { L"Where", L"Stops when it", L"Condition", L"Hits" });
+
+	m_CallStackList = create_list(m_ControlCallStackId, false);
+	AddColumns(m_CallStackList, { L"Routine", L"Called from", L"Returns to" });
+
+	m_StackList = create_list(m_ControlStackId, false);
+	AddColumns(m_StackList, { L"Address", L"Value", L"" });
+
+	auto create_button = [this](const wchar_t* text, int id)
+	{
+		HWND button = CreateWindowW(WC_BUTTONW, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+			0, 0, 0, 0, m_Hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
+		SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(m_Font), TRUE);
+		return button;
+	};
+
+	m_ButtonAddBreakpoint = create_button(L"Add", m_ControlAddBreakpointId);
+	m_ButtonRemoveAll = create_button(L"Remove all", m_ControlRemoveAllId);
+}
+
+void DebuggerWindow::LayoutLists()
+{
+	auto place = [](HWND list, const RECT& panel)
+	{
+		MoveWindow(list, panel.left + 1, panel.top + 12 + 26, panel.right - panel.left - 2, (std::max)(0, static_cast<int>(panel.bottom - panel.top) - 12 - 26 - 5), TRUE);
+	};
+
+	place(m_BreakpointList, m_BreakpointsPanel);
+	place(m_CallStackList, m_CallStackPanel);
+	place(m_StackList, m_StackPanel);
+
+	// Add and Remove all on the title row
+	const int button_height = 24;
+	const int remove_width = MeasureText(m_Font, L"Remove all") + 24;
+	const int add_width = MeasureText(m_Font, L"Add") + 32;
+	const int button_y = m_BreakpointsPanel.top + 8;
+	MoveWindow(m_ButtonRemoveAll, m_BreakpointsPanel.right - 10 - remove_width, button_y, remove_width, button_height, TRUE);
+	MoveWindow(m_ButtonAddBreakpoint, m_BreakpointsPanel.right - 10 - remove_width - 6 - add_width, button_y, add_width, button_height, TRUE);
+
+	// Columns: the flexible one takes what the others leave
+	auto set_columns = [](HWND list, std::initializer_list<int> widths, int flexible)
+	{
+		RECT client;
+		GetClientRect(list, &client);
+		int fixed = 0;
+		for (int width : widths)
+		{
+			fixed += width;
+		}
+
+		int index = 0;
+		for (int width : widths)
+		{
+			ListView_SetColumnWidth(list, index, index == flexible ? (std::max)(60, static_cast<int>(client.right) - fixed) : width);
+			++index;
+		}
+	};
+
+	set_columns(m_BreakpointList, { 110, 120, 0, 60 }, 2);
+	set_columns(m_CallStackList, { 0, 85, 85 }, 0);
+	set_columns(m_StackList, { 64, 56, 0 }, 2);
+}
+
+void DebuggerWindow::UpdateLists()
+{
+	m_UpdatingLists = true;
+
+	// Breakpoints, with their check boxes as their enabled state
+	{
+		std::vector<std::vector<std::wstring>> rows;
+		for (const Breakpoint& breakpoint : m_Breakpoints)
+		{
+			std::wstring where = breakpoint.bank >= 0 ? std::format(L"{:02X}:", breakpoint.bank) : L"";
+			where += breakpoint.start == breakpoint.end ? std::format(L"{:04X}", breakpoint.start) : std::format(L"{:04X}-{:04X}", breakpoint.start, breakpoint.end);
+
+			std::wstring when = KindText(breakpoint.kind);
+			if (breakpoint.action == BreakpointAction::Count)
+			{
+				when += L", counts";
+			}
+
+			rows.push_back({ where, when, Widen(breakpoint.condition), WithThousands(breakpoint.hits) });
+		}
+
+		SetListRows(m_BreakpointList, rows);
+		for (int i = 0; i < static_cast<int>(m_Breakpoints.size()); ++i)
+		{
+			if ((ListView_GetCheckState(m_BreakpointList, i) != FALSE) != m_Breakpoints[i].enabled)
+			{
+				ListView_SetCheckState(m_BreakpointList, i, m_Breakpoints[i].enabled);
+			}
+		}
+	}
+
+	// Call stack, the routine it is in now first. Kept from the last pause while the game runs.
+	{
+		std::vector<std::vector<std::wstring>> rows;
+		m_CallStackTargets.clear();
+		if (m_Loaded && m_HasState)
+		{
+			for (auto frame = m_State.call_stack.rbegin(); frame != m_State.call_stack.rend(); ++frame)
+			{
+				const std::wstring routine = frame->interrupt ? InterruptRoutine(frame->target) : std::format(L"{:04X}", frame->target);
+				rows.push_back({ routine, std::format(L"{:04X}", frame->call_address), std::format(L"{:04X}", frame->return_address) });
+				m_CallStackTargets.push_back(frame->call_address);
+			}
+		}
+
+		SetListRows(m_CallStackList, rows);
+	}
+
+	// Stack, a word a row from SP, marking the return addresses the call stack knows of
+	{
+		std::vector<std::vector<std::wstring>> rows;
+		m_StackTargets.clear();
+		if (m_Loaded && m_HasState)
+		{
+			for (size_t offset = 0; offset + 1 < m_StackBytes.size(); offset += 2)
+			{
+				const uint16_t address = static_cast<uint16_t>(m_State.sp + offset);
+				const uint16_t value = static_cast<uint16_t>(m_StackBytes[offset] | (m_StackBytes[offset + 1] << 8));
+
+				std::wstring note = offset == 0 ? L"SP" : L"";
+				int target = -1;
+				for (const CallFrame& frame : m_State.call_stack)
+				{
+					if (frame.stack_pointer == address)
+					{
+						note += note.empty() ? L"Return" : L", return";
+						target = value;
+					}
+				}
+
+				rows.push_back({ std::format(L"{:04X}", address), std::format(L"{:04X}", value), note });
+				m_StackTargets.push_back(target);
+			}
+		}
+
+		SetListRows(m_StackList, rows);
+	}
+
+	EnableWindow(m_ButtonAddBreakpoint, m_Loaded);
+	EnableWindow(m_ButtonRemoveAll, m_Loaded && !m_Breakpoints.empty());
+
+	m_UpdatingLists = false;
+}
+
+int DebuggerWindow::SelectedBreakpoint() const
+{
+	const int index = ListView_GetNextItem(m_BreakpointList, -1, LVNI_SELECTED);
+	return index >= 0 && index < static_cast<int>(m_Breakpoints.size()) ? index : -1;
+}
+
+void DebuggerWindow::AddBreakpoint()
+{
+	if (!m_Loaded)
+	{
+		return;
+	}
+
+	// Starts at the line the cursor is on
+	Breakpoint breakpoint;
+	breakpoint.kind = BreakpointKind::Execute;
+	if (m_Disassembly.HasCursor())
+	{
+		breakpoint.start = m_Disassembly.GetCursorAddress();
+		breakpoint.end = breakpoint.start;
+		breakpoint.bank = DisassemblyView::BreakpointBank(m_Emulator, breakpoint.start);
+	}
+
+	m_BreakpointDialog.Show(m_Hwnd, breakpoint, false, [this](const Breakpoint& added, std::wstring* error)
+	{
+		if (!m_Loaded)
+		{
+			*error = L"No game loaded";
+			return false;
+		}
+
+		std::string message;
+		if (m_Emulator->AddBreakpoint(added, &message) == 0)
+		{
+			*error = Widen(message);
+			return false;
+		}
+
+		SetStatusMessage(L"Breakpoint added");
+		Refresh();
+		return true;
+	});
+}
+
+void DebuggerWindow::EditBreakpoint(int index)
+{
+	if (!m_Loaded || index < 0 || index >= static_cast<int>(m_Breakpoints.size()))
+	{
+		return;
+	}
+
+	m_BreakpointDialog.Show(m_Hwnd, m_Breakpoints[index], true, [this](const Breakpoint& edited, std::wstring* error)
+	{
+		if (!m_Loaded)
+		{
+			*error = L"No game loaded";
+			return false;
+		}
+
+		std::string message;
+		if (!m_Emulator->UpdateBreakpoint(edited, &message))
+		{
+			*error = message.empty() ? L"The breakpoint has gone" : Widen(message);
+			return false;
+		}
+
+		SetStatusMessage(L"Breakpoint saved");
+		Refresh();
+		return true;
+	});
+}
+
+void DebuggerWindow::RemoveBreakpoint(int index)
+{
+	if (!m_Loaded || index < 0 || index >= static_cast<int>(m_Breakpoints.size()))
+	{
+		return;
+	}
+
+	m_Emulator->RemoveBreakpoint(m_Breakpoints[index].id);
+	SetStatusMessage(L"Breakpoint removed");
+	Refresh();
+
+	// The next one along stays selected, so Delete can be pressed again
+	const int count = ListView_GetItemCount(m_BreakpointList);
+	if (count > 0)
+	{
+		const int next = (std::min)(index, count - 1);
+		ListView_SetItemState(m_BreakpointList, next, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+	}
+}
+
+void DebuggerWindow::RemoveAllBreakpoints()
+{
+	if (!m_Loaded || m_Breakpoints.empty())
+	{
+		return;
+	}
+
+	if (m_Breakpoints.size() > 1)
+	{
+		const std::wstring question = std::format(L"Remove all {} breakpoints?", m_Breakpoints.size());
+		if (MessageBoxW(m_Hwnd, question.c_str(), L"Debugger", MB_YESNO | MB_ICONQUESTION) != IDYES)
+		{
+			return;
+		}
+	}
+
+	m_Emulator->ClearBreakpoints();
+	SetStatusMessage(L"Breakpoints removed");
+	Refresh();
+}
+
+void DebuggerWindow::SetBreakpointEnabled(int index, bool enabled)
+{
+	if (!m_Loaded || index < 0 || index >= static_cast<int>(m_Breakpoints.size()) || m_Breakpoints[index].enabled == enabled)
+	{
+		return;
+	}
+
+	Breakpoint breakpoint = m_Breakpoints[index];
+	breakpoint.enabled = enabled;
+	m_Emulator->UpdateBreakpoint(breakpoint);
+	Refresh();
+}
+
+void DebuggerWindow::ShowBreakpointMenu(POINT screen_point)
+{
+	const int index = SelectedBreakpoint();
+	if (index < 0)
+	{
+		return;
+	}
+
+	// From the keyboard, at the selected row
+	if (screen_point.x == -1 && screen_point.y == -1)
+	{
+		RECT row = {};
+		ListView_GetItemRect(m_BreakpointList, index, &row, LVIR_LABEL);
+		screen_point = { row.left + 8, row.bottom };
+		ClientToScreen(m_BreakpointList, &screen_point);
+	}
+
+	enum { Edit = 1, GoToCode, Remove };
+
+	const Breakpoint& breakpoint = m_Breakpoints[index];
+	HMENU menu = CreatePopupMenu();
+	AppendMenuW(menu, MF_STRING, Edit, L"Edit");
+	AppendMenuW(menu, MF_STRING | (breakpoint.kind == BreakpointKind::Execute && m_HasState ? MF_ENABLED : MF_GRAYED), GoToCode, L"Go to code");
+	AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	AppendMenuW(menu, MF_STRING, Remove, L"Remove\tDel");
+
+	const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen_point.x, screen_point.y, 0, m_Hwnd, nullptr);
+	DestroyMenu(menu);
+
+	switch (command)
+	{
+		case Edit: EditBreakpoint(index); break;
+		case GoToCode: m_Disassembly.GoTo(breakpoint.start); SetFocus(m_Disassembly.GetHwnd()); break;
+		case Remove: RemoveBreakpoint(index); break;
+	}
+}
+
 void DebuggerWindow::CommitRegister(int index)
 {
 	if (!CanStep() || !m_HasState)
@@ -741,6 +1159,11 @@ bool DebuggerWindow::HandleDialogMessage(MSG* msg)
 	if (m_Hwnd == NULL)
 	{
 		return false;
+	}
+
+	if (m_BreakpointDialog.HandleDialogMessage(msg))
+	{
+		return true;
 	}
 
 	// The debugger's keys work anywhere in the window. F10 comes as a system key.
@@ -878,6 +1301,7 @@ void DebuggerWindow::CreateControls()
 	}
 
 	m_Disassembly.Create(m_Hwnd, m_ControlDisassemblyId, m_MonoFont);
+	CreateLists();
 
 	// Go to: a borderless edit in a painted field, as the register fields
 	m_GoToEdit = create(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE, m_ControlGoToId, m_MonoFont);
@@ -1004,7 +1428,17 @@ void DebuggerWindow::LayoutPanels()
 	RECT status;
 	GetWindowRect(m_StatusBar, &status);
 	const int bottom = static_cast<int>(client.bottom) - (status.bottom - status.top) - m_Margin;
-	m_DisassemblyPanel = { m_Margin, m_CommandBarHeight + 1 + m_Margin, left - m_Margin, (std::max)(bottom, m_CommandBarHeight + 100) };
+	const int listing_top = m_CommandBarHeight + 1 + m_Margin;
+	const int lists_top = (std::max)(bottom - m_BottomHeight, listing_top + 120);
+	m_DisassemblyPanel = { m_Margin, listing_top, left - m_Margin, lists_top - m_Margin };
+
+	// Breakpoints take what the call stack and stack leave
+	const int stack_width = 200;
+	const int call_stack_width = 290;
+	m_StackPanel = { left - m_Margin - stack_width, lists_top, left - m_Margin, (std::max)(bottom, lists_top + 60) };
+	m_CallStackPanel = { m_StackPanel.left - m_Margin - call_stack_width, lists_top, m_StackPanel.left - m_Margin, m_StackPanel.bottom };
+	m_BreakpointsPanel = { m_Margin, lists_top, m_CallStackPanel.left - m_Margin, m_StackPanel.bottom };
+	LayoutLists();
 	MoveWindow(m_Disassembly.GetHwnd(), m_DisassemblyPanel.left + 1, m_DisassemblyPanel.top + 12 + 26,
 		m_DisassemblyPanel.right - m_DisassemblyPanel.left - 2, m_DisassemblyPanel.bottom - m_DisassemblyPanel.top - 12 - 26 - 5, TRUE);
 
@@ -1247,6 +1681,9 @@ void DebuggerWindow::Paint(HDC hdc)
 	}
 
 	PaintPanel(back, m_DisassemblyPanel, L"Disassembly", m_Running ? L"Running, showing the last pause" : L"");
+	PaintPanel(back, m_BreakpointsPanel, L"Breakpoints", L"");
+	PaintPanel(back, m_CallStackPanel, L"Call stack", m_HasState && !m_State.call_stack.empty() ? std::format(L"{} deep", m_State.call_stack.size()) : L"");
+	PaintPanel(back, m_StackPanel, L"Stack", m_HasState ? std::format(L"SP {:04X}", m_State.sp) : L"");
 	PaintPanels(back);
 
 	BitBlt(hdc, 0, 0, client.right, client.bottom, back, 0, 0, SRCCOPY);
@@ -1385,11 +1822,77 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 				return 0;
 			}
 
+			if (reinterpret_cast<HWND>(wParam) == m_BreakpointList)
+			{
+				ShowBreakpointMenu({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+				return 0;
+			}
+
 			break;
 
 		case WM_NOTIFY:
 		{
 			const NMHDR* header = reinterpret_cast<const NMHDR*>(lParam);
+
+			// What an empty list says
+			if (header->code == LVN_GETEMPTYMARKUP)
+			{
+				NMLVEMPTYMARKUP* markup = reinterpret_cast<NMLVEMPTYMARKUP*>(lParam);
+				const wchar_t* text = L"";
+				if (header->idFrom == m_ControlBreakpointListId)
+				{
+					text = m_Loaded ? L"No breakpoints. Press F9 on a line of code, or Add one to stop on reads and writes." : L"No game loaded";
+				}
+				else if (header->idFrom == m_ControlCallStackId && m_Loaded && m_HasState)
+				{
+					text = L"Not in a routine called since the game started";
+				}
+
+				markup->dwFlags = EMF_CENTERED;
+				wcscpy_s(markup->szMarkup, text);
+				return TRUE;
+			}
+
+			if (header->idFrom == m_ControlBreakpointListId)
+			{
+				if (header->code == LVN_ITEMCHANGED && !m_UpdatingLists)
+				{
+					// The check box: enable or disable
+					const NMLISTVIEW* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
+					if ((change->uChanged & LVIF_STATE) && ((change->uNewState ^ change->uOldState) & LVIS_STATEIMAGEMASK) && change->iItem >= 0)
+					{
+						SetBreakpointEnabled(change->iItem, (change->uNewState & LVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+					}
+
+					return 0;
+				}
+
+				if (header->code == NM_DBLCLK)
+				{
+					EditBreakpoint(reinterpret_cast<const NMITEMACTIVATE*>(lParam)->iItem);
+					return 0;
+				}
+
+				if (header->code == LVN_KEYDOWN && reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_DELETE)
+				{
+					RemoveBreakpoint(SelectedBreakpoint());
+					return 0;
+				}
+			}
+
+			// Double-click shows where a call came from, or where a return address goes
+			if (header->code == NM_DBLCLK && (header->idFrom == m_ControlCallStackId || header->idFrom == m_ControlStackId))
+			{
+				const int row = reinterpret_cast<const NMITEMACTIVATE*>(lParam)->iItem;
+				const std::vector<int>& targets = header->idFrom == m_ControlCallStackId ? m_CallStackTargets : m_StackTargets;
+				if (row >= 0 && row < static_cast<int>(targets.size()) && targets[row] >= 0)
+				{
+					m_Disassembly.GoTo(static_cast<uint16_t>(targets[row]));
+				}
+
+				return 0;
+			}
+
 			if (header->code == NM_CLICK || header->code == NM_RETURN)
 			{
 				if (header->idFrom == m_ControlLinkMemoryId)
@@ -1456,6 +1959,18 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 					default: break;
 				}
 
+				return 0;
+			}
+
+			if (id == m_ControlAddBreakpointId && code == BN_CLICKED)
+			{
+				AddBreakpoint();
+				return 0;
+			}
+
+			if (id == m_ControlRemoveAllId && code == BN_CLICKED)
+			{
+				RemoveAllBreakpoints();
 				return 0;
 			}
 
