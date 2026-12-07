@@ -65,6 +65,9 @@ public:
 	void CreateDebuggerWindow();
 	void CloseDebuggerWindow();
 
+	// Goes up each time a ROM is loaded, as the emulator is replaced then
+	inline uint64_t GetGameNumber() const { return m_GameNumber; }
+
 	// Opens or focuses the Tile Data window with a tile pinned
 	void ShowTileInTileWindow(int bank, int tile);
 
@@ -135,6 +138,7 @@ private:
 
 	// Debugger window
 	std::unique_ptr<DebuggerWindow> m_DebuggerWindow = nullptr;
+	uint64_t m_GameNumber = 0;
 
 	// Properties window
 	std::unique_ptr<PropertiesWindow> m_PropertiesWindow = nullptr;

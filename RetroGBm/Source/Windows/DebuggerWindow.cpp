@@ -405,8 +405,9 @@ void DebuggerWindow::Update()
 	const bool loaded = emulator != nullptr && emulator->IsRunning();
 	const bool running = loaded && emulator->IsDebugRunning();
 
-	// Another game, the game closing, or it pausing or running again
-	bool refresh = emulator != m_Emulator || loaded != m_Loaded || running != m_Running;
+	// Another game, the game closing, or it pausing or running again. Games are told apart by number,
+	// as a new emulator can be made where the old one was.
+	bool refresh = m_Application->GetGameNumber() != m_GameNumber || emulator != m_Emulator || loaded != m_Loaded || running != m_Running;
 
 	// While paused the state only changes by hand, e.g. in the Memory window, so a few times a second is enough
 	const ULONGLONG now = GetTickCount64();
@@ -434,10 +435,13 @@ void DebuggerWindow::Refresh()
 	const bool running = loaded && emulator->IsDebugRunning();
 
 	// A new game starts with nothing to show until it pauses
-	if (emulator != m_Emulator || !loaded)
+	const uint64_t game = m_Application->GetGameNumber();
+	if (game != m_GameNumber || emulator != m_Emulator || !loaded)
 	{
 		m_HasState = false;
 	}
+
+	m_GameNumber = game;
 
 	const uint64_t last_sequence = m_HasState ? m_State.pause.sequence : 0;
 
@@ -546,8 +550,16 @@ void DebuggerWindow::ContinueOrPause()
 		return;
 	}
 
-	// Pausing also stops a step that is still running
-	m_Emulator->Pause(m_Running);
+	// Pausing also stops a step that is still running. Continuing runs the instruction at PC, breakpoint or not.
+	if (m_Running)
+	{
+		m_Emulator->Pause(true);
+	}
+	else
+	{
+		m_Emulator->DebugContinue();
+	}
+
 	Refresh();
 }
 

@@ -224,4 +224,7 @@ namespace DebugOpcodes
 
 	// RET, RET cc and RETI
 	bool IsReturn(uint8_t opcode);
+
+	// Bytes in the instruction, opcode and operands: 1 to 3, and 2 for CB-prefixed ones
+	int InstructionLength(uint8_t opcode);
 }

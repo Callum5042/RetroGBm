@@ -274,12 +274,6 @@ void Emulator::Pause(bool pause)
 		m_PauseInfo.reason = PauseReason::None;
 	}
 
-	// Resuming on a breakpoint carries on past it
-	if (!pause)
-	{
-		m_SkipExecuteBreakpoint = true;
-	}
-
 	m_PauseCondition.notify_all();
 }
 
@@ -304,13 +298,12 @@ void Emulator::RequestAdvance(AdvanceMode mode)
 
 		m_Advance = mode;
 		m_PauseInfo.reason = PauseReason::None;
-		m_SkipExecuteBreakpoint = true;
 	}
 
 	m_PauseCondition.notify_all();
 }
 
-void Emulator::RequestDebugAdvance(AdvanceMode mode, const AdvanceTarget& target)
+void Emulator::RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -322,7 +315,9 @@ void Emulator::RequestDebugAdvance(AdvanceMode mode, const AdvanceTarget& target
 		m_Advance = mode;
 		m_AdvanceTarget = target;
 		m_PauseInfo.reason = PauseReason::None;
-		m_SkipExecuteBreakpoint = true;
+
+		// A step from here runs the instruction at PC, breakpoint or not
+		m_SkipExecuteAt = m_Cpu->ProgramCounter;
 	}
 
 	m_PauseCondition.notify_all();
@@ -339,6 +334,8 @@ void Emulator::PauseForDebugger(PauseInfo info)
 		m_PauseInfo = info;
 	}
 
+	// Called from Tick, with m_EmulatorMutex held. Resuming runs the instruction it stopped on.
+	m_SkipExecuteAt = m_Cpu->ProgramCounter;
 	m_PauseCondition.notify_all();
 }
 
@@ -359,6 +356,8 @@ void Emulator::Restart()
 	m_UndocumentedRegisters = {};
 	m_CallStack.Clear();
 	m_BreakPending = false;
+	m_InterruptsDeferred = false;
+	m_SkipExecuteAt = -1;
 	m_FrameNumber = 0;
 
 	m_Display->Init(m_EnableBootRom);
@@ -421,11 +420,32 @@ void Emulator::Tick()
 		m_FrameAdvancing = false;
 	}
 
-	// The first instruction after resuming runs even on an execute breakpoint, which would stop it again
-	const bool skip_breakpoint = m_SkipExecuteBreakpoint.load(std::memory_order_relaxed) && m_SkipExecuteBreakpoint.exchange(false);
+	// Interrupts held back by a read or write breakpoint are dispatched before the next instruction, as they would have been
+	if (m_InterruptsDeferred)
+	{
+		m_InterruptsDeferred = false;
+		RunInterrupts();
+
+		// Pushing PC hit a write breakpoint
+		if (m_BreakPending)
+		{
+			m_BreakPending = false;
+			PauseForDebugger(m_PendingBreak);
+			return;
+		}
+	}
+
 	const uint16_t pc_before = m_Cpu->ProgramCounter;
 	const uint16_t sp_before = m_Cpu->StackPointer;
 	const bool executing = !m_Halted;
+
+	// The instruction the debugger stopped on runs, rather than hitting its breakpoint again
+	bool skip_breakpoint = false;
+	if (executing && m_SkipExecuteAt >= 0)
+	{
+		skip_breakpoint = m_SkipExecuteAt == pc_before;
+		m_SkipExecuteAt = -1;
+	}
 
 	if (executing && !skip_breakpoint)
 	{
@@ -460,11 +480,23 @@ void Emulator::Tick()
 			m_HaltBug = false;
 		}
 
+		m_InstructionAddress = m_Cpu->ProgramCounter;
+		m_InstructionLength = DebugOpcodes::InstructionLength(opcode);
 		m_CpuAccess = true;
 		m_Cpu->Execute(&m_Context, opcode);
 		m_CpuAccess = false;
+		m_InstructionLength = 0;
 
 		m_CallStack.OnInstruction(opcode, pc_before, sp_before, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
+
+		// A read or write breakpoint: pause here, before an interrupt moves PC to its vector
+		if (m_BreakPending)
+		{
+			m_BreakPending = false;
+			m_InterruptsDeferred = true;
+			PauseForDebugger(m_PendingBreak);
+			return;
+		}
 	}
 	else
 	{
@@ -481,13 +513,8 @@ void Emulator::Tick()
 		}
 	}
 
-	// Check flag. Pushing PC for an interrupt counts as the CPU's write.
-	const uint16_t pc_interrupted = m_Cpu->ProgramCounter;
-	const uint16_t sp_interrupted = m_Cpu->StackPointer;
-	m_CpuAccess = true;
-	m_Cpu->HandleInterrupts();
-	m_CpuAccess = false;
-	m_CallStack.OnInterrupts(pc_interrupted, sp_interrupted, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
+	// Check flag
+	RunInterrupts();
 
 	// Rewind states are taken between instructions, every few frames or a frame's worth of cycles when the LCD is off
 	if (m_RewindEnabled)
@@ -510,7 +537,7 @@ void Emulator::Tick()
 		ResetRewind();
 	}
 
-	// A read or write breakpoint hit during the instruction
+	// A write breakpoint hit pushing PC for an interrupt
 	if (m_BreakPending)
 	{
 		m_BreakPending = false;
@@ -559,6 +586,17 @@ void Emulator::Tick()
 			PauseForDebugger(info);
 		}
 	}
+}
+
+void Emulator::RunInterrupts()
+{
+	// Pushing PC for an interrupt counts as the CPU's write
+	const uint16_t pc_interrupted = m_Cpu->ProgramCounter;
+	const uint16_t sp_interrupted = m_Cpu->StackPointer;
+	m_CpuAccess = true;
+	m_Cpu->HandleInterrupts();
+	m_CpuAccess = false;
+	m_CallStack.OnInterrupts(pc_interrupted, sp_interrupted, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
 }
 
 void Emulator::FinishAdvance(AdvanceMode mode)
@@ -845,7 +883,10 @@ void Emulator::WriteIO(uint16_t address, uint8_t value)
 uint8_t Emulator::ReadBus(uint16_t address)
 {
 	const uint8_t value = ReadBusWithoutBreakpoints(address);
-	if (m_CpuAccess && m_HasMemoryBreakpoints)
+
+	// Reading the instruction's own operand bytes isn't a read of data
+	const bool operand = static_cast<uint16_t>(address - m_InstructionAddress) < m_InstructionLength;
+	if (m_CpuAccess && m_HasMemoryBreakpoints && !operand)
 	{
 		CheckMemoryBreakpoints(address, value, false);
 	}
@@ -1139,6 +1180,8 @@ void Emulator::ReadState(std::istream& file, int version)
 	// The stack in the state has its own calls, which can't be followed from here
 	m_CallStack.Clear();
 	m_BreakPending = false;
+	m_InterruptsDeferred = false;
+	m_SkipExecuteAt = -1;
 
 	m_Cpu->LoadState(file);
 	m_Timer->LoadState(file, version);
@@ -1463,7 +1506,10 @@ bool Emulator::UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error
 	{
 		if (active.breakpoint.id == breakpoint.id)
 		{
+			// The count goes on: the caller's copy of it may be out of date
+			const uint64_t hits = active.breakpoint.hits;
 			active.breakpoint = breakpoint;
+			active.breakpoint.hits = hits;
 			active.condition = std::move(condition);
 			if (active.breakpoint.end < active.breakpoint.start)
 			{
@@ -1684,45 +1730,57 @@ void Emulator::CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool writ
 
 void Emulator::DebugStepInto()
 {
-	RequestDebugAdvance(AdvanceMode::StepInto, {});
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	RequestDebugAdvanceLocked(AdvanceMode::StepInto, {});
 }
 
 void Emulator::DebugStepOver()
 {
-	AdvanceTarget target;
-	int length = 0;
-	{
-		std::lock_guard<std::mutex> lock(m_EmulatorMutex);
-		if (!m_Halted)
-		{
-			length = DebugOpcodes::CallLength(ReadBusDirect(m_Cpu->ProgramCounter));
-		}
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
-		target.address = static_cast<uint16_t>(m_Cpu->ProgramCounter + length);
-		target.stack_pointer = m_Cpu->StackPointer;
+	int length = 0;
+	if (!m_Halted)
+	{
+		length = DebugOpcodes::CallLength(ReadBusDirect(m_Cpu->ProgramCounter));
 	}
 
+	AdvanceTarget target;
+	target.address = static_cast<uint16_t>(m_Cpu->ProgramCounter + length);
+	target.stack_pointer = m_Cpu->StackPointer;
+
 	// Anything but a call is the same as stepping into it
-	RequestDebugAdvance(length != 0 ? AdvanceMode::StepOver : AdvanceMode::StepInto, target);
+	RequestDebugAdvanceLocked(length != 0 ? AdvanceMode::StepOver : AdvanceMode::StepInto, target);
 }
 
 void Emulator::DebugStepOut()
 {
-	AdvanceTarget target;
-	{
-		std::lock_guard<std::mutex> lock(m_EmulatorMutex);
-		target.stack_pointer = m_Cpu->StackPointer;
-	}
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
-	RequestDebugAdvance(AdvanceMode::StepOut, target);
+	AdvanceTarget target;
+	target.stack_pointer = m_Cpu->StackPointer;
+	RequestDebugAdvanceLocked(AdvanceMode::StepOut, target);
 }
 
 void Emulator::DebugRunTo(uint16_t address, int bank)
 {
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
 	AdvanceTarget target;
 	target.address = address;
 	target.bank = bank;
-	RequestDebugAdvance(AdvanceMode::RunTo, target);
+	RequestDebugAdvanceLocked(AdvanceMode::RunTo, target);
+}
+
+void Emulator::DebugContinue()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	if (!m_Paused)
+	{
+		return;
+	}
+
+	m_SkipExecuteAt = m_Cpu->ProgramCounter;
+	Pause(false);
 }
 
 bool Emulator::IsDebugRunning() const

@@ -109,6 +109,9 @@ public:
 	void DebugStepOut();
 	void DebugRunTo(uint16_t address, int bank);
 
+	// Resumes from a pause, running the instruction at PC even if it has an execute breakpoint
+	void DebugContinue();
+
 	// The game is running, or a frame advance or debugger step is
 	bool IsDebugRunning() const;
 
@@ -240,7 +243,9 @@ private:
 	};
 
 	AdvanceTarget m_AdvanceTarget;
-	void RequestDebugAdvance(AdvanceMode mode, const AdvanceTarget& target);
+
+	// Starts a debugger step while paused. Must be called with m_EmulatorMutex held.
+	void RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target);
 
 	// Breakpoints, the call stack and why the debugger paused. Must be used with m_EmulatorMutex held,
 	// apart from m_PauseInfo, which is guarded by m_PauseMutex.
@@ -256,16 +261,23 @@ private:
 	bool m_HasMemoryBreakpoints = false;
 	void UpdateBreakpointFlags();
 
-	// The CPU's own reads and writes count for breakpoints, not DMA's, the opcode fetch or the debugger's
+	// The CPU's own reads and writes count for breakpoints, not DMA's, the debugger's, or reading the
+	// instruction itself: its opcode and operand bytes, from m_InstructionAddress for m_InstructionLength
 	bool m_CpuAccess = false;
+	uint16_t m_InstructionAddress = 0;
+	int m_InstructionLength = 0;
 	void CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool write);
 
-	// A read or write breakpoint hit during the instruction, which pauses once it has finished
+	// A read or write breakpoint hit during the instruction, which pauses once it has finished. Interrupts
+	// are then dispatched when the game resumes, so the pause shows the instruction after the access.
 	bool m_BreakPending = false;
 	PauseInfo m_PendingBreak;
+	bool m_InterruptsDeferred = false;
+	void RunInterrupts();
 
-	// The instruction the game resumes on doesn't hit an execute breakpoint, or it couldn't get past one
-	std::atomic<bool> m_SkipExecuteBreakpoint = false;
+	// The debugger stopped here, so resuming runs this instruction rather than hitting its execute
+	// breakpoint again. -1 for none. Used up by the next instruction run.
+	int m_SkipExecuteAt = -1;
 	bool CheckExecuteBreakpoints(uint16_t pc);
 
 	PauseInfo m_PauseInfo;

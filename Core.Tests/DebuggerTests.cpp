@@ -6,6 +6,7 @@
 #include <RetroGBm/Emulator.h>
 #include <RetroGBm/Cpu.h>
 #include <RetroGBm/Debugger.h>
+#include <RetroGBm/Disassembler.h>
 
 #include <initializer_list>
 #include <string>
@@ -200,6 +201,88 @@ namespace CoreTests
 			Assert::IsFalse(test.emulator.IsPaused());
 		}
 
+		TEST_METHOD(ExecuteBreakpoint_PauseAndResumeOnIt_StillHits)
+		{
+			// Arrange: the JP at $0100 runs, so $0150 is next, but its breakpoint hasn't been checked yet
+			TestEmulator test({});
+			test.emulator.Tick();
+			Breakpoint breakpoint;
+			breakpoint.start = 0x150;
+			breakpoint.end = 0x150;
+			test.emulator.AddBreakpoint(breakpoint);
+
+			// Act: paused and resumed as for a screenshot
+			test.emulator.Pause(true);
+			test.emulator.Pause(false);
+			test.RunUntilStopped(10);
+
+			// Assert
+			Assert::AreEqual(0x150, static_cast<int>(test.Pc()));
+			Assert::IsTrue(test.emulator.GetDebugState().pause.reason == PauseReason::Breakpoint);
+		}
+
+		TEST_METHOD(ExecuteBreakpoint_AtStartAfterRestart_Hits)
+		{
+			// Arrange: stopped by the debugger elsewhere, with a breakpoint where the game starts
+			TestEmulator test({});
+			test.RunTo(0x153);
+			Breakpoint breakpoint;
+			breakpoint.start = 0x100;
+			breakpoint.end = 0x100;
+			test.emulator.AddBreakpoint(breakpoint);
+
+			// Act
+			test.emulator.Restart();
+			test.RunUntilStopped(10);
+
+			// Assert
+			Assert::AreEqual(0x100, static_cast<int>(test.Pc()));
+			Assert::IsTrue(test.emulator.GetDebugState().pause.reason == PauseReason::Breakpoint);
+		}
+
+		TEST_METHOD(DebugContinue_OnBreakpointAfterPause_RunsIt)
+		{
+			// Arrange: paused by hand at $0150, which has a breakpoint
+			TestEmulator test({});
+			test.emulator.Tick();
+			Breakpoint breakpoint;
+			breakpoint.start = 0x150;
+			breakpoint.end = 0x150;
+			test.emulator.AddBreakpoint(breakpoint);
+			test.emulator.Pause(true);
+
+			// Act
+			test.emulator.DebugContinue();
+			test.emulator.Tick();
+
+			// Assert
+			Assert::AreEqual(0x151, static_cast<int>(test.Pc()));
+			Assert::IsFalse(test.emulator.IsPaused());
+		}
+
+		TEST_METHOD(UpdateBreakpoint_OldCopy_KeepsTheHitCount)
+		{
+			// Arrange: NOP at $0150, then JR back to it, counted
+			TestEmulator test({ { 0x151, { 0x18, 0xFD } } });
+			Breakpoint breakpoint;
+			breakpoint.start = 0x150;
+			breakpoint.end = 0x150;
+			breakpoint.action = BreakpointAction::Count;
+			test.emulator.AddBreakpoint(breakpoint);
+			test.RunUntilStopped(11);
+			Breakpoint old_copy = test.emulator.GetBreakpoints()[0];
+			test.RunUntilStopped(10);
+
+			// Act: edited from the copy taken 5 hits ago
+			old_copy.condition = "a != $FF";
+			Assert::IsTrue(test.emulator.UpdateBreakpoint(old_copy));
+
+			// Assert
+			const Breakpoint updated = test.emulator.GetBreakpoints()[0];
+			Assert::AreEqual(10ull, static_cast<unsigned long long>(updated.hits));
+			Assert::AreEqual(std::string("a != $FF"), updated.condition);
+		}
+
 		TEST_METHOD(ExecuteBreakpoint_Disabled_DoesNotHit)
 		{
 			// Arrange
@@ -334,6 +417,65 @@ namespace CoreTests
 			const DebugState state = test.emulator.GetDebugState();
 			Assert::AreEqual(0x153, static_cast<int>(test.Pc()));
 			Assert::IsTrue(state.pause.kind == BreakpointKind::Read);
+		}
+
+		TEST_METHOD(ReadBreakpoint_OperandBytes_DoNotHit)
+		{
+			// Arrange: LD A, $00 at $0150, then LD A, ($0151), which reads the first one's operand as data
+			TestEmulator test({ { 0x150, { 0x3E, 0x00, 0xFA, 0x51, 0x01 } } });
+			Breakpoint breakpoint;
+			breakpoint.kind = BreakpointKind::Read;
+			breakpoint.start = 0x150;
+			breakpoint.end = 0x154;
+			test.emulator.AddBreakpoint(breakpoint);
+
+			// Act
+			test.RunUntilStopped();
+
+			// Assert: only the data read, after the second instruction
+			const DebugState state = test.emulator.GetDebugState();
+			Assert::AreEqual(0x155, static_cast<int>(test.Pc()));
+			Assert::AreEqual(0x151, static_cast<int>(state.pause.address));
+			Assert::AreEqual(1ull, static_cast<unsigned long long>(test.emulator.GetBreakpoints()[0].hits));
+		}
+
+		TEST_METHOD(WriteBreakpoint_EnablesAnInterrupt_PausesBeforeItIsTaken)
+		{
+			// Arrange: EI, LD A, $01, LDH ($0F), A sets IF, then LDH ($FF), A sets IE, so VBlank is taken straight after
+			TestEmulator test({ { 0x150, { 0xFB, 0x3E, 0x01, 0xE0, 0x0F, 0xE0, 0xFF } } });
+			Breakpoint breakpoint;
+			breakpoint.kind = BreakpointKind::Write;
+			breakpoint.start = 0xFFFF;
+			breakpoint.end = 0xFFFF;
+			test.emulator.AddBreakpoint(breakpoint);
+
+			// Act
+			test.RunUntilStopped();
+
+			// Assert: stopped after the write, not at the vector
+			Assert::AreEqual(0x157, static_cast<int>(test.Pc()));
+			Assert::IsTrue(test.emulator.GetDebugState().call_stack.empty());
+
+			// Act: resuming takes the interrupt before anything else runs
+			test.emulator.DebugContinue();
+			test.emulator.Tick();
+
+			// Assert: the NOP at the vector ran, called from where it stopped
+			Assert::AreEqual(0x41, static_cast<int>(test.Pc()));
+			const DebugState state = test.emulator.GetDebugState();
+			Assert::AreEqual(size_t(1), state.call_stack.size());
+			Assert::IsTrue(state.call_stack[0].interrupt);
+			Assert::AreEqual(0x157, static_cast<int>(state.call_stack[0].return_address));
+		}
+
+		TEST_METHOD(InstructionLength_EveryOpcode_MatchesTheDisassembler)
+		{
+			for (int opcode = 0; opcode < 0x100; ++opcode)
+			{
+				const uint8_t bytes[] = { static_cast<uint8_t>(opcode), 0x00, 0x00 };
+				const int expected = Disassembler::Decode(bytes, 0x150).length;
+				Assert::AreEqual(expected, DebugOpcodes::InstructionLength(static_cast<uint8_t>(opcode)), std::to_wstring(opcode).c_str());
+			}
 		}
 
 		TEST_METHOD(StepInto_Call_StopsInTheRoutine)

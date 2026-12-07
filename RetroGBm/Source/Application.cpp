@@ -142,6 +142,13 @@ void Application::LoadRom(const std::string& file)
 
 	m_Emulator = std::make_unique<Emulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
 
+	// The debugger lets go of the old emulator now, before it handles another message
+	++m_GameNumber;
+	if (m_DebuggerWindow != nullptr)
+	{
+		m_DebuggerWindow->Update();
+	}
+
 	// The new joypad starts with nothing pressed
 	m_JoypadButtons = {};
 

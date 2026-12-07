@@ -52,6 +52,7 @@ private:
 
 	// What is shown: a copy of the debugger's state taken while paused, kept while the game runs
 	Emulator* m_Emulator = nullptr;
+	uint64_t m_GameNumber = 0;
 	bool m_Loaded = false;
 	bool m_Running = false;
 	bool m_HasState = false;
