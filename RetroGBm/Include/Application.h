@@ -13,7 +13,7 @@
 #include "Windows/MemoryWindow.h"
 #include "Windows/PropertiesWindow.h"
 #include "Windows/LinkPlayWindow.h"
-#include "Windows/CpuRegistersWindow.h"
+#include "Windows/DebuggerWindow.h"
 #include "Windows/CheatsWindow.h"
 #include "Windows/ControlsWindow.h"
 
@@ -59,7 +59,14 @@ public:
 	void CloseOamWindow();
 
 	void CreateMemoryWindow();
+	inline MemoryWindow* GetMemoryWindow() const { return m_MemoryWindow.get(); }
 	void CloseMemoryWindow();
+
+	void CreateDebuggerWindow();
+	void CloseDebuggerWindow();
+
+	// Goes up each time a ROM is loaded, as the emulator is replaced then
+	inline uint64_t GetGameNumber() const { return m_GameNumber; }
 
 	// Opens or focuses the Tile Data window with a tile pinned
 	void ShowTileInTileWindow(int bank, int tile);
@@ -86,9 +93,6 @@ public:
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
 	
-	// Tools Windows
-	std::unique_ptr<CpuRegisterWindow> CpuRegistersWindow = nullptr;
-
 	// Cheats Window
 	std::unique_ptr<CheatsWindow> CheatsWindow = nullptr;
 
@@ -131,6 +135,10 @@ private:
 
 	// Memory window
 	std::unique_ptr<MemoryWindow> m_MemoryWindow = nullptr;
+
+	// Debugger window
+	std::unique_ptr<DebuggerWindow> m_DebuggerWindow = nullptr;
+	uint64_t m_GameNumber = 0;
 
 	// Properties window
 	std::unique_ptr<PropertiesWindow> m_PropertiesWindow = nullptr;

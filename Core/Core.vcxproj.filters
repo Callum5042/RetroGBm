@@ -18,6 +18,9 @@
     <ClInclude Include="Include\RetroGBm\Cpu.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Include\RetroGBm\Debugger.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Include\RetroGBm\Disassembler.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -516,6 +519,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\Cpu.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Debugger.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Disassembler.cpp">

@@ -904,6 +904,17 @@ bool MemoryWindow::ParseFind(const std::wstring& text, bool hex, std::vector<uin
 	return true;
 }
 
+void MemoryWindow::ShowAddress(const std::wstring& address)
+{
+	if (!IsOpen())
+	{
+		return;
+	}
+
+	SetWindowTextW(m_EditGoTo, address.c_str());
+	GoTo();
+}
+
 void MemoryWindow::GoTo()
 {
 	Block block = m_Block;

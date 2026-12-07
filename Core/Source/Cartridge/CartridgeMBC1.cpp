@@ -51,6 +51,24 @@ uint8_t CartridgeMBC1::Read(uint16_t address)
 	return 0xFF;
 }
 
+MapperState CartridgeMBC1::GetMapperState() const
+{
+	// In RAM banking mode the upper two bits also pick the bank at $0000 and the RAM bank
+	MapperState state;
+	state.rom_bank0 = m_BankMode == BankMode::RAM ? WrapRomBank(m_RomBank & 0x60) : 0;
+	state.rom_bank = WrapRomBank(m_RomBank);
+	state.ram_enabled = IsRamEnabled();
+	state.banking_mode = static_cast<int>(m_BankMode);
+
+	const size_t ram_banks = m_ExternalRam.size() / 0x2000;
+	if (m_BankMode == BankMode::RAM && ram_banks > 0)
+	{
+		state.ram_bank = static_cast<int>((m_RomBank >> 5) % ram_banks);
+	}
+
+	return state;
+}
+
 void CartridgeMBC1::Write(uint16_t address, uint8_t value)
 {
 	if (address >= 0 && address <= 0x1FFF)

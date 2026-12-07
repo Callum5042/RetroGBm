@@ -56,6 +56,16 @@ uint8_t CartridgeMBC3::Read(uint16_t address)
 	return 0xFF;
 }
 
+MapperState CartridgeMBC3::GetMapperState() const
+{
+	// RAM banks $08-$0C are the clock's registers
+	MapperState state;
+	state.rom_bank = WrapRomBank(m_RomBank);
+	state.ram_bank = m_RamBank;
+	state.ram_enabled = m_ExternalRamEnabled;
+	return state;
+}
+
 void CartridgeMBC3::Write(uint16_t address, uint8_t value)
 {
 	if (address >= 0x0 && address <= 0x1FFF)

@@ -113,6 +113,16 @@ void MainWindow::Update()
 		}
 	}
 
+	// The debugger pauses and resumes the game too
+	{
+		Emulator* emulator = m_Application->GetEmulator();
+		if (emulator->IsRunning() && emulator->IsPaused() != m_StatusPaused)
+		{
+			m_StatusPaused = emulator->IsPaused();
+			this->SetStatusBarState(m_StatusPaused ? "Paused" : "Playing");
+		}
+	}
+
 	// Update texture
 	m_MainRenderTarget->Clear();
 	if (m_Application->GetEmulator()->IsRunning())
@@ -247,6 +257,14 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				EnableMenuItem(m_ToolsMenuItem, m_MenuToolsFrameAdvance, MF_BYCOMMAND | state);
 				EnableMenuItem(m_ToolsMenuItem, m_MenuToolsStepAdvance, MF_BYCOMMAND | state);
 			}
+
+			// The debugger can pause the game too
+			if (reinterpret_cast<HMENU>(wParam) == m_EmulationMenuItem)
+			{
+				Emulator* emulator = m_Application->GetEmulator();
+				const bool paused = emulator->IsRunning() && emulator->IsPaused();
+				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
+			}
 			break;
 		}
 
@@ -364,12 +382,6 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 			ShowWindow(m_RenderHwnd, SW_HIDE);
 			ShowWindow(m_ListHwnd, SW_SHOW);
-
-			if (m_Application->CpuRegistersWindow != nullptr)
-			{
-				m_Application->CpuRegistersWindow->Clear();
-			}
-
 			break;
 		}
 		case m_MenuFileRestartId:
@@ -517,24 +529,18 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 		}
 
 		// Tools Menu
-		case m_MenuToolsCpuRegisters:
+		case m_MenuToolsDebugger:
 		{
-			UINT menu_state = GetMenuState(m_ToolsMenuItem, m_MenuToolsCpuRegisters, MF_BYCOMMAND);
-			if (menu_state & MF_CHECKED)
+			const bool checked = (GetMenuState(m_ToolsMenuItem, m_MenuToolsDebugger, MF_BYCOMMAND) & MF_CHECKED) != 0;
+			ToggleDebuggerWindowMenuItem(!checked);
+			if (checked)
 			{
-				CheckMenuItem(m_ToolsMenuItem, m_MenuToolsCpuRegisters, MF_BYCOMMAND | MF_UNCHECKED);
-
-				m_Application->CpuRegistersWindow->Destroy();
-				m_Application->CpuRegistersWindow.release();
+				m_Application->CloseDebuggerWindow();
 			}
 			else
 			{
-				CheckMenuItem(m_ToolsMenuItem, m_MenuToolsCpuRegisters, MF_BYCOMMAND | MF_CHECKED);
-
-				m_Application->CpuRegistersWindow = std::make_unique<CpuRegisterWindow>();
-				m_Application->CpuRegistersWindow->Create();
+				m_Application->CreateDebuggerWindow();
 			}
-
 			break;
 		}
 		case m_MenuToolsTileData:
@@ -599,10 +605,7 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			ExportAssembly();
 			break;
 		case m_MenuToolsProperties:
-			if (m_Application->GetEmulator()->IsRunning() && !m_FilePath.empty())
-			{
-				m_Application->ShowPropertiesWindow(m_FilePath);
-			}
+			ShowGameProperties();
 			break;
 		case m_MenuToolsCheats:
 		{
@@ -732,15 +735,16 @@ void MainWindow::ToggleMemoryWindowMenuItem(bool checked)
 	CheckMenuItem(m_ToolsMenuItem, m_MenuToolsMemory, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
 }
 
-void MainWindow::ToggleCpuRegistersWindowMenuItem(bool checked)
+void MainWindow::ToggleDebuggerWindowMenuItem(bool checked)
 {
-	if (checked)
+	CheckMenuItem(m_ToolsMenuItem, m_MenuToolsDebugger, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
+}
+
+void MainWindow::ShowGameProperties()
+{
+	if (m_Application->GetEmulator()->IsRunning() && !m_FilePath.empty())
 	{
-		CheckMenuItem(m_ToolsMenuItem, m_MenuToolsCpuRegisters, MF_BYCOMMAND | MF_CHECKED);
-	}
-	else
-	{
-		CheckMenuItem(m_ToolsMenuItem, m_MenuToolsCpuRegisters, MF_BYCOMMAND | MF_UNCHECKED);
+		m_Application->ShowPropertiesWindow(m_FilePath);
 	}
 }
 
@@ -922,6 +926,7 @@ void MainWindow::LoadRom(const std::string& path)
 
 	this->SetStatusBarTitle(filename);
 	this->SetStatusBarState("Playing");
+	m_StatusPaused = false;
 
 	// Show savestate details
 	UpdateSaveStateDetails();
@@ -1124,6 +1129,13 @@ void MainWindow::OnKeyPressed(UINT virtual_key_code)
 {
 	if (m_Application == nullptr)
 	{
+		return;
+	}
+
+	// Ctrl+D opens or closes the debugger, as in the Tools menu
+	if (virtual_key_code == 'D' && (GetKeyState(VK_CONTROL) & 0x8000) != 0)
+	{
+		SendMessageW(m_Hwnd, WM_COMMAND, MAKEWPARAM(m_MenuToolsDebugger, 0), 0);
 		return;
 	}
 
@@ -1357,7 +1369,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsFrameAdvance, L"Frame Advance");
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsStepAdvance, L"Step Advance");
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_ToolsMenuItem, MF_UNCHECKED, m_MenuToolsCpuRegisters, L"CPU Registers");
+	AppendMenuW(m_ToolsMenuItem, MF_UNCHECKED, m_MenuToolsDebugger, L"Debugger\tCtrl+D");
 	AppendMenuW(m_ToolsMenuItem, MF_UNCHECKED, m_MenuToolsMemory, L"Memory");
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_ToolsMenuItem, MF_UNCHECKED, m_MenuToolsTileData, L"Tile Data");

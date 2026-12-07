@@ -15,6 +15,7 @@
 
 #include "RetroGBm/Audio/ISoundOutput.h"
 #include "RetroGBm/RewindBuffer.h"
+#include "RetroGBm/Debugger.h"
 
 class Cpu;
 class Ppu;
@@ -89,6 +90,43 @@ public:
 	void StepAdvance();
 	void FrameAdvance();
 
+	// Debugger. These lock the emulator, so they are safe to call from the UI thread.
+	// Breakpoints belong to the loaded game and are checked between instructions.
+	int AddBreakpoint(const Breakpoint& breakpoint, std::string* error = nullptr);
+	bool UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error = nullptr);
+	bool RemoveBreakpoint(int id);
+	void ClearBreakpoints();
+	std::vector<Breakpoint> GetBreakpoints() const;
+
+	// Adds an execute breakpoint at the address, or removes the ones there. Returns true if one was added.
+	bool ToggleBreakpoint(uint16_t address, int bank);
+
+	// While paused: run one instruction, waiting out a HALT. Over runs a CALL or RST to its return,
+	// out runs to the RET that leaves the current routine, to runs until the CPU reaches the address.
+	// Breakpoints still hit on the way. Pause(true) stops them early.
+	void DebugStepInto();
+	void DebugStepOver();
+	void DebugStepOut();
+	void DebugRunTo(uint16_t address, int bank);
+
+	// Resumes from a pause, running the instruction at PC even if it has an execute breakpoint
+	void DebugContinue();
+
+	// The game is running, or a frame advance or debugger step is
+	bool IsDebugRunning() const;
+
+	DebugState GetDebugState() const;
+
+	// The bank mapped at an address now: ROM, VRAM, cartridge RAM or WRAM, otherwise 0
+	int GetBankAt(uint16_t address) const;
+
+	// Reads the bus as the CPU sees it without the read counting for breakpoints
+	std::vector<uint8_t> PeekBus(uint16_t address, size_t count);
+
+	// AF, BC, DE, HL, SP or PC, while paused. The low 4 bits of F always read 0.
+	enum class DebugRegister { AF, BC, DE, HL, SP, PC };
+	void SetDebugRegister(DebugRegister reg, uint16_t value);
+
 	void Restart();
 
 	void SetEmulationSpeedMultipler(float multipler);
@@ -99,6 +137,9 @@ public:
 	// Bus
 	uint8_t ReadBus(uint16_t address) override;
 	uint8_t ReadBusDirect(uint16_t address);
+
+	// ReadBus for DMA, whose reads don't count for read breakpoints
+	uint8_t ReadBusWithoutBreakpoints(uint16_t address);
 
 	void WriteBus(uint16_t address, uint8_t value) override;
 
@@ -184,13 +225,70 @@ private:
 	mutable std::mutex m_EmulatorMutex;
 	std::atomic<bool> m_Paused = false;
 
-	// Frame/step advance while paused
-	enum class AdvanceMode { None, Step, Frame };
+	// Frame/step advance and debugger steps while paused
+	enum class AdvanceMode { None, Step, Frame, StepInto, StepOver, StepOut, RunTo };
 	std::atomic<AdvanceMode> m_Advance = AdvanceMode::None;
-	std::mutex m_PauseMutex;
+	mutable std::mutex m_PauseMutex;
 	std::condition_variable m_PauseCondition;
 	void RequestAdvance(AdvanceMode mode);
 	void FinishAdvance(AdvanceMode mode);
+
+	// Where a debugger step stops: over at address with SP back at stack_pointer or above, out once a
+	// return takes SP above stack_pointer, run to at address in bank. Guarded by m_PauseMutex.
+	struct AdvanceTarget
+	{
+		uint16_t address = 0;
+		int bank = -1;
+		uint16_t stack_pointer = 0;
+	};
+
+	AdvanceTarget m_AdvanceTarget;
+
+	// Starts a debugger step while paused. Must be called with m_EmulatorMutex held.
+	void RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target);
+
+	// Breakpoints, the call stack and why the debugger paused. Must be used with m_EmulatorMutex held,
+	// apart from m_PauseInfo, which is guarded by m_PauseMutex.
+	struct ActiveBreakpoint
+	{
+		Breakpoint breakpoint;
+		DebugCondition condition;
+	};
+
+	std::vector<ActiveBreakpoint> m_Breakpoints;
+	int m_NextBreakpointId = 1;
+	bool m_HasExecuteBreakpoints = false;
+	bool m_HasMemoryBreakpoints = false;
+	void UpdateBreakpointFlags();
+
+	// The CPU's own reads and writes count for breakpoints, not DMA's, the debugger's, or reading the
+	// instruction itself: its opcode and operand bytes, from m_InstructionAddress for m_InstructionLength
+	bool m_CpuAccess = false;
+	uint16_t m_InstructionAddress = 0;
+	int m_InstructionLength = 0;
+	void CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool write);
+
+	// A read or write breakpoint hit during the instruction, which pauses once it has finished. Interrupts
+	// are then dispatched when the game resumes, so the pause shows the instruction after the access.
+	bool m_BreakPending = false;
+	PauseInfo m_PendingBreak;
+	bool m_InterruptsDeferred = false;
+	void RunInterrupts();
+
+	// The debugger stopped here, so resuming runs this instruction rather than hitting its execute
+	// breakpoint again. -1 for none. Used up by the next instruction run.
+	int m_SkipExecuteAt = -1;
+	bool CheckExecuteBreakpoints(uint16_t pc);
+
+	PauseInfo m_PauseInfo;
+	uint64_t m_PauseSequence = 0;
+	void PauseForDebugger(PauseInfo info);
+
+	CallStackTracker m_CallStack;
+	uint64_t m_FrameNumber = 0;
+
+	DebugCondition::Values ConditionValues() const;
+	int GetBankAtLocked(uint16_t address) const;
 
 	// Frame advance progress - must be used with m_EmulatorMutex held
 	bool m_FrameAdvancing = false;

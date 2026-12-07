@@ -271,6 +271,7 @@ void Emulator::Pause(bool pause)
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
 		m_Paused = pause;
 		m_Advance = AdvanceMode::None;
+		m_PauseInfo.reason = PauseReason::None;
 	}
 
 	m_PauseCondition.notify_all();
@@ -296,8 +297,45 @@ void Emulator::RequestAdvance(AdvanceMode mode)
 		}
 
 		m_Advance = mode;
+		m_PauseInfo.reason = PauseReason::None;
 	}
 
+	m_PauseCondition.notify_all();
+}
+
+void Emulator::RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target)
+{
+	{
+		std::lock_guard<std::mutex> lock(m_PauseMutex);
+		if (!m_Paused || m_Advance != AdvanceMode::None)
+		{
+			return;
+		}
+
+		m_Advance = mode;
+		m_AdvanceTarget = target;
+		m_PauseInfo.reason = PauseReason::None;
+
+		// A step from here runs the instruction at PC, breakpoint or not
+		m_SkipExecuteAt = m_Cpu->ProgramCounter;
+	}
+
+	m_PauseCondition.notify_all();
+}
+
+void Emulator::PauseForDebugger(PauseInfo info)
+{
+	{
+		std::lock_guard<std::mutex> lock(m_PauseMutex);
+		m_Paused = true;
+		m_Advance = AdvanceMode::None;
+
+		info.sequence = ++m_PauseSequence;
+		m_PauseInfo = info;
+	}
+
+	// Called from Tick, with m_EmulatorMutex held. Resuming runs the instruction it stopped on.
+	m_SkipExecuteAt = m_Cpu->ProgramCounter;
 	m_PauseCondition.notify_all();
 }
 
@@ -316,6 +354,11 @@ void Emulator::Restart()
 	m_HaltNoJump = false;
 	m_MapBootRom = true;
 	m_UndocumentedRegisters = {};
+	m_CallStack.Clear();
+	m_BreakPending = false;
+	m_InterruptsDeferred = false;
+	m_SkipExecuteAt = -1;
+	m_FrameNumber = 0;
 
 	m_Display->Init(m_EnableBootRom);
 	m_Ppu->Init();
@@ -341,12 +384,14 @@ void Emulator::Tick()
 	// Wait outside the lock so the UI thread isn't blocked while paused
 	// A frame/step advance request or unpausing wakes the wait early
 	AdvanceMode advance = AdvanceMode::None;
+	AdvanceTarget target;
 	if (m_Paused)
 	{
 		std::unique_lock<std::mutex> pause_lock(m_PauseMutex);
 		m_PauseCondition.wait_for(pause_lock, 100ms, [this] { return !m_Paused || m_Advance != AdvanceMode::None; });
 
 		advance = m_Advance;
+		target = m_AdvanceTarget;
 		if (m_Paused && advance == AdvanceMode::None)
 		{
 			return;
@@ -375,6 +420,51 @@ void Emulator::Tick()
 		m_FrameAdvancing = false;
 	}
 
+	// Interrupts held back by a read or write breakpoint are dispatched before the next instruction, as they would have been
+	if (m_InterruptsDeferred)
+	{
+		m_InterruptsDeferred = false;
+		RunInterrupts();
+
+		// Pushing PC hit a write breakpoint
+		if (m_BreakPending)
+		{
+			m_BreakPending = false;
+			PauseForDebugger(m_PendingBreak);
+			return;
+		}
+	}
+
+	const uint16_t pc_before = m_Cpu->ProgramCounter;
+	const uint16_t sp_before = m_Cpu->StackPointer;
+	const bool executing = !m_Halted;
+
+	// The instruction the debugger stopped on runs, rather than hitting its breakpoint again
+	bool skip_breakpoint = false;
+	if (executing && m_SkipExecuteAt >= 0)
+	{
+		skip_breakpoint = m_SkipExecuteAt == pc_before;
+		m_SkipExecuteAt = -1;
+	}
+
+	if (executing && !skip_breakpoint)
+	{
+		// Run to: stop before the instruction at the address
+		if (advance == AdvanceMode::RunTo && pc_before == target.address && (target.bank < 0 || GetBankAtLocked(pc_before) == target.bank))
+		{
+			PauseInfo info;
+			info.reason = PauseReason::Step;
+			info.address = pc_before;
+			PauseForDebugger(info);
+			return;
+		}
+
+		if (m_HasExecuteBreakpoints && CheckExecuteBreakpoints(pc_before))
+		{
+			return;
+		}
+	}
+
 	// Fetch
 	const uint8_t opcode = this->ReadBus(m_Cpu->ProgramCounter);
 	Cycle(1);
@@ -382,7 +472,7 @@ void Emulator::Tick()
 	m_CurrentOpCode = opcode;
 
 	// Execute
-	if (!m_Halted)
+	if (executing)
 	{
 		if (m_HaltBug)
 		{
@@ -390,7 +480,23 @@ void Emulator::Tick()
 			m_HaltBug = false;
 		}
 
+		m_InstructionAddress = m_Cpu->ProgramCounter;
+		m_InstructionLength = DebugOpcodes::InstructionLength(opcode);
+		m_CpuAccess = true;
 		m_Cpu->Execute(&m_Context, opcode);
+		m_CpuAccess = false;
+		m_InstructionLength = 0;
+
+		m_CallStack.OnInstruction(opcode, pc_before, sp_before, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
+
+		// A read or write breakpoint: pause here, before an interrupt moves PC to its vector
+		if (m_BreakPending)
+		{
+			m_BreakPending = false;
+			m_InterruptsDeferred = true;
+			PauseForDebugger(m_PendingBreak);
+			return;
+		}
 	}
 	else
 	{
@@ -408,7 +514,7 @@ void Emulator::Tick()
 	}
 
 	// Check flag
-	m_Cpu->HandleInterrupts();
+	RunInterrupts();
 
 	// Rewind states are taken between instructions, every few frames or a frame's worth of cycles when the LCD is off
 	if (m_RewindEnabled)
@@ -431,6 +537,14 @@ void Emulator::Tick()
 		ResetRewind();
 	}
 
+	// A write breakpoint hit pushing PC for an interrupt
+	if (m_BreakPending)
+	{
+		m_BreakPending = false;
+		PauseForDebugger(m_PendingBreak);
+		return;
+	}
+
 	// Finish the advance: a step is one pass of this loop. A frame ends at the start of VBlank, or
 	// after a frame's worth of cycles when the LCD is off and no frame is drawn.
 	if (advance == AdvanceMode::Frame)
@@ -446,6 +560,43 @@ void Emulator::Tick()
 	{
 		FinishAdvance(advance);
 	}
+	else if (advance == AdvanceMode::StepInto || advance == AdvanceMode::StepOver || advance == AdvanceMode::StepOut)
+	{
+		// Into: the next instruction is ready to run, so a HALT is waited out. Over: back from the call
+		// at the instruction after it. Out: a return took SP above where it was.
+		bool done = false;
+		if (advance == AdvanceMode::StepInto)
+		{
+			done = !m_Halted;
+		}
+		else if (advance == AdvanceMode::StepOver)
+		{
+			done = !m_Halted && m_Cpu->ProgramCounter == target.address && m_Cpu->StackPointer >= target.stack_pointer;
+		}
+		else
+		{
+			done = executing && DebugOpcodes::IsReturn(opcode) && m_Cpu->StackPointer > target.stack_pointer && !m_Halted;
+		}
+
+		if (done)
+		{
+			PauseInfo info;
+			info.reason = PauseReason::Step;
+			info.address = m_Cpu->ProgramCounter;
+			PauseForDebugger(info);
+		}
+	}
+}
+
+void Emulator::RunInterrupts()
+{
+	// Pushing PC for an interrupt counts as the CPU's write
+	const uint16_t pc_interrupted = m_Cpu->ProgramCounter;
+	const uint16_t sp_interrupted = m_Cpu->StackPointer;
+	m_CpuAccess = true;
+	m_Cpu->HandleInterrupts();
+	m_CpuAccess = false;
+	m_CallStack.OnInterrupts(pc_interrupted, sp_interrupted, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
 }
 
 void Emulator::FinishAdvance(AdvanceMode mode)
@@ -481,6 +632,7 @@ void Emulator::Cycle(int machine_cycles)
 
 				if (m_Ppu->ConsumeFrame())
 				{
+					++m_FrameNumber;
 					m_FrameAdvanceDone = m_FrameAdvancing;
 					m_FrameEnded = true;
 
@@ -730,6 +882,20 @@ void Emulator::WriteIO(uint16_t address, uint8_t value)
 
 uint8_t Emulator::ReadBus(uint16_t address)
 {
+	const uint8_t value = ReadBusWithoutBreakpoints(address);
+
+	// Reading the instruction's own operand bytes isn't a read of data
+	const bool operand = static_cast<uint16_t>(address - m_InstructionAddress) < m_InstructionLength;
+	if (m_CpuAccess && m_HasMemoryBreakpoints && !operand)
+	{
+		CheckMemoryBreakpoints(address, value, false);
+	}
+
+	return value;
+}
+
+uint8_t Emulator::ReadBusWithoutBreakpoints(uint16_t address)
+{
 	uint16_t source = 0;
 	if (m_Dma->GetBusConflict(address, &source))
 	{
@@ -826,6 +992,11 @@ uint8_t Emulator::ReadBusDirect(uint16_t address)
 
 void Emulator::WriteBus(uint16_t address, uint8_t value)
 {
+	if (m_CpuAccess && m_HasMemoryBreakpoints)
+	{
+		CheckMemoryBreakpoints(address, value, true);
+	}
+
 	if (address >= 0x0000 && address <= 0x7FFF)
 	{
 		// ROM Data
@@ -1006,6 +1177,12 @@ void Emulator::WriteState(std::ostream& file)
 
 void Emulator::ReadState(std::istream& file, int version)
 {
+	// The stack in the state has its own calls, which can't be followed from here
+	m_CallStack.Clear();
+	m_BreakPending = false;
+	m_InterruptsDeferred = false;
+	m_SkipExecuteAt = -1;
+
 	m_Cpu->LoadState(file);
 	m_Timer->LoadState(file, version);
 	m_Ram->LoadState(file, version);
@@ -1292,4 +1469,430 @@ void Emulator::SetSgbBorderEnabled(bool enabled)
 		m_Display->SetSgbBorderEnabled(enabled);
 		m_Display->Redraw();
 	}
+}
+
+int Emulator::AddBreakpoint(const Breakpoint& breakpoint, std::string* error)
+{
+	ActiveBreakpoint active;
+	active.breakpoint = breakpoint;
+	if (!active.condition.Parse(breakpoint.condition, error))
+	{
+		return 0;
+	}
+
+	if (active.breakpoint.end < active.breakpoint.start)
+	{
+		std::swap(active.breakpoint.start, active.breakpoint.end);
+	}
+
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	active.breakpoint.id = m_NextBreakpointId++;
+	m_Breakpoints.push_back(std::move(active));
+	UpdateBreakpointFlags();
+
+	return m_Breakpoints.back().breakpoint.id;
+}
+
+bool Emulator::UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error)
+{
+	DebugCondition condition;
+	if (!condition.Parse(breakpoint.condition, error))
+	{
+		return false;
+	}
+
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	for (ActiveBreakpoint& active : m_Breakpoints)
+	{
+		if (active.breakpoint.id == breakpoint.id)
+		{
+			// The count goes on: the caller's copy of it may be out of date
+			const uint64_t hits = active.breakpoint.hits;
+			active.breakpoint = breakpoint;
+			active.breakpoint.hits = hits;
+			active.condition = std::move(condition);
+			if (active.breakpoint.end < active.breakpoint.start)
+			{
+				std::swap(active.breakpoint.start, active.breakpoint.end);
+			}
+
+			UpdateBreakpointFlags();
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool Emulator::RemoveBreakpoint(int id)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	const auto removed = std::erase_if(m_Breakpoints, [id](const ActiveBreakpoint& active) { return active.breakpoint.id == id; });
+	UpdateBreakpointFlags();
+	return removed != 0;
+}
+
+void Emulator::ClearBreakpoints()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	m_Breakpoints.clear();
+	UpdateBreakpointFlags();
+}
+
+std::vector<Breakpoint> Emulator::GetBreakpoints() const
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	std::vector<Breakpoint> breakpoints;
+	breakpoints.reserve(m_Breakpoints.size());
+	for (const ActiveBreakpoint& active : m_Breakpoints)
+	{
+		breakpoints.push_back(active.breakpoint);
+	}
+
+	return breakpoints;
+}
+
+bool Emulator::ToggleBreakpoint(uint16_t address, int bank)
+{
+	{
+		std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+		const auto removed = std::erase_if(m_Breakpoints, [address, bank](const ActiveBreakpoint& active)
+		{
+			const Breakpoint& breakpoint = active.breakpoint;
+			return breakpoint.kind == BreakpointKind::Execute && breakpoint.start == address && breakpoint.end == address &&
+				(breakpoint.bank == bank || breakpoint.bank < 0 || bank < 0);
+		});
+
+		if (removed != 0)
+		{
+			UpdateBreakpointFlags();
+			return false;
+		}
+	}
+
+	Breakpoint breakpoint;
+	breakpoint.kind = BreakpointKind::Execute;
+	breakpoint.start = address;
+	breakpoint.end = address;
+	breakpoint.bank = bank;
+	AddBreakpoint(breakpoint);
+	return true;
+}
+
+void Emulator::UpdateBreakpointFlags()
+{
+	m_HasExecuteBreakpoints = false;
+	m_HasMemoryBreakpoints = false;
+
+	for (const ActiveBreakpoint& active : m_Breakpoints)
+	{
+		if (!active.breakpoint.enabled)
+		{
+			continue;
+		}
+
+		if (active.breakpoint.kind == BreakpointKind::Execute)
+		{
+			m_HasExecuteBreakpoints = true;
+		}
+		else
+		{
+			m_HasMemoryBreakpoints = true;
+		}
+	}
+}
+
+DebugCondition::Values Emulator::ConditionValues() const
+{
+	DebugCondition::Values values;
+	values.af = m_Cpu->GetRegister(RegisterType16::REG_AF);
+	values.bc = m_Cpu->GetRegister(RegisterType16::REG_BC);
+	values.de = m_Cpu->GetRegister(RegisterType16::REG_DE);
+	values.hl = m_Cpu->GetRegister(RegisterType16::REG_HL);
+	values.sp = m_Cpu->StackPointer;
+	values.pc = m_Cpu->ProgramCounter;
+	return values;
+}
+
+bool Emulator::CheckExecuteBreakpoints(uint16_t pc)
+{
+	int bank = -1;
+	bool bank_read = false;
+	int pause_id = 0;
+
+	for (ActiveBreakpoint& active : m_Breakpoints)
+	{
+		Breakpoint& breakpoint = active.breakpoint;
+		if (!breakpoint.enabled || breakpoint.kind != BreakpointKind::Execute || pc < breakpoint.start || pc > breakpoint.end)
+		{
+			continue;
+		}
+
+		if (breakpoint.bank >= 0)
+		{
+			if (!bank_read)
+			{
+				bank = GetBankAtLocked(pc);
+				bank_read = true;
+			}
+
+			if (bank != breakpoint.bank)
+			{
+				continue;
+			}
+		}
+
+		DebugCondition::Values values = ConditionValues();
+		values.address = pc;
+		if (!active.condition.Evaluate(values))
+		{
+			continue;
+		}
+
+		++breakpoint.hits;
+		if (breakpoint.action == BreakpointAction::Pause && pause_id == 0)
+		{
+			pause_id = breakpoint.id;
+		}
+	}
+
+	if (pause_id == 0)
+	{
+		return false;
+	}
+
+	PauseInfo info;
+	info.reason = PauseReason::Breakpoint;
+	info.breakpoint_id = pause_id;
+	info.kind = BreakpointKind::Execute;
+	info.address = pc;
+	PauseForDebugger(info);
+	return true;
+}
+
+void Emulator::CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool write)
+{
+	int bank = -1;
+	bool bank_read = false;
+
+	for (ActiveBreakpoint& active : m_Breakpoints)
+	{
+		Breakpoint& breakpoint = active.breakpoint;
+		if (!breakpoint.enabled || breakpoint.kind == BreakpointKind::Execute || address < breakpoint.start || address > breakpoint.end)
+		{
+			continue;
+		}
+
+		const bool kind_matches = breakpoint.kind == BreakpointKind::ReadWrite || (breakpoint.kind == (write ? BreakpointKind::Write : BreakpointKind::Read));
+		if (!kind_matches)
+		{
+			continue;
+		}
+
+		if (breakpoint.bank >= 0)
+		{
+			if (!bank_read)
+			{
+				bank = GetBankAtLocked(address);
+				bank_read = true;
+			}
+
+			if (bank != breakpoint.bank)
+			{
+				continue;
+			}
+		}
+
+		DebugCondition::Values values = ConditionValues();
+		values.address = address;
+		values.value = value;
+		if (!active.condition.Evaluate(values))
+		{
+			continue;
+		}
+
+		++breakpoint.hits;
+
+		// The first to hit in an instruction is the one shown
+		if (breakpoint.action == BreakpointAction::Pause && !m_BreakPending)
+		{
+			m_BreakPending = true;
+			m_PendingBreak = {};
+			m_PendingBreak.reason = PauseReason::Breakpoint;
+			m_PendingBreak.breakpoint_id = breakpoint.id;
+			m_PendingBreak.kind = write ? BreakpointKind::Write : BreakpointKind::Read;
+			m_PendingBreak.address = address;
+			m_PendingBreak.value = value;
+		}
+	}
+}
+
+void Emulator::DebugStepInto()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	RequestDebugAdvanceLocked(AdvanceMode::StepInto, {});
+}
+
+void Emulator::DebugStepOver()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	int length = 0;
+	if (!m_Halted)
+	{
+		length = DebugOpcodes::CallLength(ReadBusDirect(m_Cpu->ProgramCounter));
+	}
+
+	AdvanceTarget target;
+	target.address = static_cast<uint16_t>(m_Cpu->ProgramCounter + length);
+	target.stack_pointer = m_Cpu->StackPointer;
+
+	// Anything but a call is the same as stepping into it
+	RequestDebugAdvanceLocked(length != 0 ? AdvanceMode::StepOver : AdvanceMode::StepInto, target);
+}
+
+void Emulator::DebugStepOut()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	AdvanceTarget target;
+	target.stack_pointer = m_Cpu->StackPointer;
+	RequestDebugAdvanceLocked(AdvanceMode::StepOut, target);
+}
+
+void Emulator::DebugRunTo(uint16_t address, int bank)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	AdvanceTarget target;
+	target.address = address;
+	target.bank = bank;
+	RequestDebugAdvanceLocked(AdvanceMode::RunTo, target);
+}
+
+void Emulator::DebugContinue()
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	if (!m_Paused)
+	{
+		return;
+	}
+
+	m_SkipExecuteAt = m_Cpu->ProgramCounter;
+	Pause(false);
+}
+
+bool Emulator::IsDebugRunning() const
+{
+	std::lock_guard<std::mutex> lock(m_PauseMutex);
+	return !m_Paused || m_Advance != AdvanceMode::None;
+}
+
+int Emulator::GetBankAt(uint16_t address) const
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	return GetBankAtLocked(address);
+}
+
+int Emulator::GetBankAtLocked(uint16_t address) const
+{
+	if (address < 0x8000 || (address >= 0xA000 && address < 0xC000))
+	{
+		if (!m_Cartridge)
+		{
+			return 0;
+		}
+
+		const MapperState mapper = m_Cartridge->GetMapperState();
+		if (address < 0x4000) return mapper.rom_bank0;
+		if (address < 0x8000) return mapper.rom_bank;
+		return mapper.ram_bank;
+	}
+
+	if (address < 0xA000)
+	{
+		return m_Display->IsColour() ? (m_Ppu->GetVideoRamBank() & 1) : 0;
+	}
+
+	if (address >= 0xD000 && address < 0xE000)
+	{
+		return m_Ram->GetWorkRamBank();
+	}
+
+	return 0;
+}
+
+std::vector<uint8_t> Emulator::PeekBus(uint16_t address, size_t count)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+	std::vector<uint8_t> bytes(count, 0xFF);
+	if (!m_Cartridge)
+	{
+		return bytes;
+	}
+
+	for (size_t i = 0; i < count; ++i)
+	{
+		bytes[i] = ReadBusDirect(static_cast<uint16_t>(address + i));
+	}
+
+	return bytes;
+}
+
+void Emulator::SetDebugRegister(DebugRegister reg, uint16_t value)
+{
+	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+	switch (reg)
+	{
+		case DebugRegister::AF: m_Cpu->SetRegister(RegisterType16::REG_AF, value); break;
+		case DebugRegister::BC: m_Cpu->SetRegister(RegisterType16::REG_BC, value); break;
+		case DebugRegister::DE: m_Cpu->SetRegister(RegisterType16::REG_DE, value); break;
+		case DebugRegister::HL: m_Cpu->SetRegister(RegisterType16::REG_HL, value); break;
+		case DebugRegister::SP: m_Cpu->StackPointer = value; break;
+		case DebugRegister::PC: m_Cpu->ProgramCounter = value; break;
+	}
+}
+
+DebugState Emulator::GetDebugState() const
+{
+	DebugState state;
+	{
+		std::lock_guard<std::mutex> lock(m_EmulatorMutex);
+
+		state.af = m_Cpu->GetRegister(RegisterType16::REG_AF);
+		state.bc = m_Cpu->GetRegister(RegisterType16::REG_BC);
+		state.de = m_Cpu->GetRegister(RegisterType16::REG_DE);
+		state.hl = m_Cpu->GetRegister(RegisterType16::REG_HL);
+		state.sp = m_Cpu->StackPointer;
+		state.pc = m_Cpu->ProgramCounter;
+
+		state.ime = m_Cpu->GetInterruptMasterFlag();
+		state.halted = m_Halted;
+		state.interrupt_enable = m_Cpu->GetInterruptEnable();
+		state.interrupt_flags = m_Cpu->GetInterruptFlags();
+
+		state.ly = m_Display->Read(0xFF44);
+		state.lcdc = m_Display->Read(0xFF40);
+		state.stat = m_Display->Read(0xFF41);
+		state.dot = m_Ppu->GetDot();
+		state.frame = m_FrameNumber;
+
+		state.double_speed = IsDoubleSpeedMode();
+		state.colour = m_Display->IsColour();
+
+		if (m_Cartridge)
+		{
+			state.mapper = m_Cartridge->GetMapperState();
+		}
+
+		state.video_ram_bank = m_Display->IsColour() ? (m_Ppu->GetVideoRamBank() & 1) : 0;
+		state.work_ram_bank = m_Ram->GetWorkRamBank();
+		state.call_stack = m_CallStack.GetFrames();
+	}
+
+	std::lock_guard<std::mutex> lock(m_PauseMutex);
+	state.pause = m_PauseInfo;
+	return state;
 }

@@ -31,6 +31,8 @@ public:
 	void SaveState(std::ostream& file) override;
 	void LoadState(std::istream& file, int version) override;
 
+	MapperState GetMapperState() const override;
+
 	// The RTC part of the battery save, which follows the cartridge RAM
 	void WriteBatteryRtc(std::ostream& file);
 	void ReadBatteryRtc(std::istream& file);

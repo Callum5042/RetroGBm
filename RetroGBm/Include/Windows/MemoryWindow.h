@@ -29,6 +29,9 @@ public:
 	// Called every frame while the emulator is running
 	void Update();
 
+	// Goes to an address typed as in the Go to box, e.g. "01:4A3C", for the debugger's Show in Memory
+	void ShowAddress(const std::wstring& address);
+
 	// Handles Tab and Esc for this window. Returns true if the message was consumed.
 	bool HandleDialogMessage(MSG* msg);
 

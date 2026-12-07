@@ -7,6 +7,8 @@
 #include <vector>
 #include <functional>
 
+#include "RetroGBm/Debugger.h"
+
 enum class CartridgeTypeV2 : uint8_t
 {
 	ROM_ONLY = 0x0,
@@ -94,6 +96,9 @@ public:
 
 	void SetWriteRamCallback(std::function<void()> writeram_callback);
 
+	// Debugger: the banks mapped in now and whether cartridge RAM is enabled
+	virtual MapperState GetMapperState() const;
+
 	bool HasRAM() const;
 	bool HasBattery() const;
 
@@ -121,6 +126,9 @@ public:
 
 protected:
 	CartridgeDataV2 m_CartridgeData;
+
+	// A bank number as the mapper uses it, wrapped to the ROM's size as its reads are
+	int WrapRomBank(int bank) const;
 
 	std::vector<uint8_t> m_ExternalRam;
 	std::function<void()> m_WriteRamCallback;
