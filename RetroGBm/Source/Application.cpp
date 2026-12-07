@@ -350,6 +350,12 @@ void Application::Run()
 				continue;
 			}
 
+			// Let the debugger window handle its keys, Tab and Esc
+			if (m_DebuggerWindow != nullptr && m_DebuggerWindow->HandleDialogMessage(&msg))
+			{
+				continue;
+			}
+
 			// Let the properties window handle Tab and Esc
 			if (m_PropertiesWindow != nullptr && m_PropertiesWindow->HandleDialogMessage(&msg))
 			{
@@ -410,17 +416,17 @@ void Application::Run()
 					m_MemoryWindow->Update();
 				}
 
-				// CPU register window
-				if (CpuRegistersWindow != nullptr)
-				{
-					CpuRegistersWindow->Update();
-				}
-
 				PollController();
 			}
 			else
 			{
 				m_MainWindow->Update();
+			}
+
+			// The debugger shows when the game has closed too
+			if (m_DebuggerWindow != nullptr)
+			{
+				m_DebuggerWindow->Update();
 			}
 		}
 	}
@@ -698,6 +704,28 @@ void Application::CreateMemoryWindow()
 void Application::CloseMemoryWindow()
 {
 	m_MemoryWindow.reset();
+}
+
+void Application::CreateDebuggerWindow()
+{
+	if (m_DebuggerWindow == nullptr)
+	{
+		m_DebuggerWindow = std::make_unique<DebuggerWindow>(this);
+	}
+
+	if (m_DebuggerWindow->IsOpen())
+	{
+		m_DebuggerWindow->Focus();
+	}
+	else
+	{
+		m_DebuggerWindow->Create();
+	}
+}
+
+void Application::CloseDebuggerWindow()
+{
+	m_DebuggerWindow.reset();
 }
 
 void Application::ShowTileInTileWindow(int bank, int tile)

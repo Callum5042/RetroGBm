@@ -34,7 +34,10 @@ public:
 	void ToggleTileMapWindowMenuItem(bool checked);
 	void ToggleOamWindowMenuItem(bool checked);
 	void ToggleMemoryWindowMenuItem(bool checked);
-	void ToggleCpuRegistersWindowMenuItem(bool checked);
+	void ToggleDebuggerWindowMenuItem(bool checked);
+
+	// Opens Properties for the running game
+	void ShowGameProperties();
 
 	void SetStatusBarTitle(const std::string& text);
 	void SetStatusBarStats(const std::string& text);
@@ -103,7 +106,7 @@ private:
 	HMENU m_ToolsMenuItem = NULL;
 	static const UINT m_MenuToolsTileData = 201;
 	static const UINT m_MenuToolsProperties = 203;
-	static const UINT m_MenuToolsCpuRegisters = 204;
+	static const UINT m_MenuToolsDebugger = 204;
 	static const UINT m_MenuToolsCheats = 205;
 	static const UINT m_MenuToolsExportAssembly = 206;
 	static const UINT m_MenuToolsTileMap = 207;
@@ -156,6 +159,9 @@ private:
 	void TakeScreenshot();
 
 	std::string m_FilePath;
+
+	// What the status bar says, so it follows the debugger pausing the game
+	bool m_StatusPaused = false;
 	void RestartEmulation();
 
 	void HandleKeyboardEvent(UINT msg, WPARAM wParam, LPARAM lParam);

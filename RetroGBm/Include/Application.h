@@ -13,7 +13,7 @@
 #include "Windows/MemoryWindow.h"
 #include "Windows/PropertiesWindow.h"
 #include "Windows/LinkPlayWindow.h"
-#include "Windows/CpuRegistersWindow.h"
+#include "Windows/DebuggerWindow.h"
 #include "Windows/CheatsWindow.h"
 #include "Windows/ControlsWindow.h"
 
@@ -61,6 +61,9 @@ public:
 	void CreateMemoryWindow();
 	void CloseMemoryWindow();
 
+	void CreateDebuggerWindow();
+	void CloseDebuggerWindow();
+
 	// Opens or focuses the Tile Data window with a tile pinned
 	void ShowTileInTileWindow(int bank, int tile);
 
@@ -86,9 +89,6 @@ public:
 	void SaveState(const std::string& path);
 	void LoadState(const std::string& path);
 	
-	// Tools Windows
-	std::unique_ptr<CpuRegisterWindow> CpuRegistersWindow = nullptr;
-
 	// Cheats Window
 	std::unique_ptr<CheatsWindow> CheatsWindow = nullptr;
 
@@ -131,6 +131,9 @@ private:
 
 	// Memory window
 	std::unique_ptr<MemoryWindow> m_MemoryWindow = nullptr;
+
+	// Debugger window
+	std::unique_ptr<DebuggerWindow> m_DebuggerWindow = nullptr;
 
 	// Properties window
 	std::unique_ptr<PropertiesWindow> m_PropertiesWindow = nullptr;

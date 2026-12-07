@@ -78,7 +78,7 @@
     <ClCompile Include="Source\Utilities\Utilities.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Source\Windows\CpuRegistersWindow.cpp">
+    <ClCompile Include="Source\Windows\DebuggerWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Audio\XAudio2Output.cpp">
@@ -173,7 +173,7 @@
     <ClInclude Include="Include\Utilities\Utilities.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\Windows\CpuRegistersWindow.h">
+    <ClInclude Include="Include\Windows\DebuggerWindow.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\Audio\XAudio2Output.h">
