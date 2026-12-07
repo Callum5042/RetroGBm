@@ -59,6 +59,7 @@ public:
 	void CloseOamWindow();
 
 	void CreateMemoryWindow();
+	inline MemoryWindow* GetMemoryWindow() const { return m_MemoryWindow.get(); }
 	void CloseMemoryWindow();
 
 	void CreateDebuggerWindow();

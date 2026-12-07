@@ -65,8 +65,21 @@ namespace
 	const uint8_t FlagBits[] = { 0x80, 0x40, 0x20, 0x10 };
 
 	// Same order as DebuggerWindow::Command
-	const wchar_t* CommandLabels[] = { L"Continue", L"Step into", L"Step over", L"Step out", L"Step frame" };
-	const wchar_t* CommandTips[] = { L"Continue or pause (F5)", L"Step into (F11)", L"Step over (F10)", L"Step out (Shift+F11)", L"Run one frame" };
+	const wchar_t* CommandLabels[] = { L"Continue", L"Step into", L"Step over", L"Step out", L"Run to cursor", L"Step frame" };
+	const wchar_t* CommandTips[] = { L"Continue or pause (F5)", L"Step into (F11)", L"Step over (F10)", L"Step out (Shift+F11)", L"Run to cursor (Ctrl+F10)", L"Run one frame" };
+
+	// Context menu of the code listing
+	enum DisassemblyMenu
+	{
+		MenuToggleBreakpoint = 1,
+		MenuRunToCursor,
+		MenuSetPc,
+		MenuGoToAddress,
+		MenuGoToPc,
+		MenuShowInMemory,
+		MenuCopy,
+		MenuCopyAddress
+	};
 
 	int MeasureText(HFONT font, const std::wstring& text)
 	{
@@ -154,6 +167,38 @@ namespace
 		}
 
 		return text.empty() ? L"None" : text;
+	}
+
+	bool SetClipboardText(HWND owner, const std::wstring& text)
+	{
+		if (!OpenClipboard(owner))
+		{
+			return false;
+		}
+
+		bool copied = false;
+		EmptyClipboard();
+
+		const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+		if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes))
+		{
+			if (void* destination = GlobalLock(memory))
+			{
+				memcpy(destination, text.c_str(), bytes);
+				GlobalUnlock(memory);
+
+				// The clipboard owns the memory once this succeeds
+				copied = SetClipboardData(CF_UNICODETEXT, memory) != NULL;
+			}
+
+			if (!copied)
+			{
+				GlobalFree(memory);
+			}
+		}
+
+		CloseClipboard();
+		return copied;
 	}
 
 	std::wstring WithThousands(uint64_t value)
@@ -323,6 +368,11 @@ void DebuggerWindow::Refresh()
 		}
 	}
 
+	// The listing follows PC on each pause and keeps what it showed while the game runs
+	m_Breakpoints = loaded ? emulator->GetBreakpoints() : std::vector<Breakpoint>();
+	m_Disassembly.SetState(loaded ? emulator : nullptr, m_HasState ? &m_State : nullptr, running, m_Breakpoints);
+	EnableWindow(m_GoToEdit, loaded && m_HasState);
+
 	// Register fields: the value, unless it is being typed over
 	const bool editable = loaded && !running && m_HasState;
 	const uint16_t values[m_RegisterCount] = { m_State.af, m_State.bc, m_State.de, m_State.hl, m_State.sp, m_State.pc };
@@ -359,6 +409,7 @@ void DebuggerWindow::Refresh()
 	// The panels are painted from the state
 	RECT panels = { m_RegistersPanel.left, m_RegistersPanel.top, m_CartridgePanel.right, m_CartridgePanel.bottom };
 	InvalidateRect(m_Hwnd, &panels, FALSE);
+	InvalidateRect(m_Hwnd, &m_DisassemblyPanel, FALSE);
 }
 
 void DebuggerWindow::UpdateTitle()
@@ -437,6 +488,142 @@ void DebuggerWindow::StepFrame()
 	{
 		m_Emulator->FrameAdvance();
 		Refresh();
+	}
+}
+
+void DebuggerWindow::RunToCursor()
+{
+	if (CanStep() && m_Disassembly.HasCursor())
+	{
+		m_Emulator->DebugRunTo(m_Disassembly.GetCursorAddress(), DisassemblyView::BreakpointBank(m_Emulator, m_Disassembly.GetCursorAddress()));
+		Refresh();
+	}
+}
+
+void DebuggerWindow::ToggleBreakpointAtCursor()
+{
+	if (!m_Loaded || !m_Disassembly.HasCursor())
+	{
+		return;
+	}
+
+	const uint16_t address = m_Disassembly.GetCursorAddress();
+	const bool added = m_Emulator->ToggleBreakpoint(address, DisassemblyView::BreakpointBank(m_Emulator, address));
+	SetStatusMessage(std::format(L"Breakpoint {} at {:04X}", added ? L"set" : L"removed", address));
+	Refresh();
+}
+
+void DebuggerWindow::SetPcAtCursor()
+{
+	if (CanStep() && m_Disassembly.HasCursor())
+	{
+		m_Emulator->SetDebugRegister(Emulator::DebugRegister::PC, m_Disassembly.GetCursorAddress());
+		Refresh();
+	}
+}
+
+void DebuggerWindow::ShowCursorInMemory()
+{
+	if (!m_Loaded || !m_Disassembly.HasCursor())
+	{
+		return;
+	}
+
+	// With the bank where the Memory window has banks for the address
+	const uint16_t address = m_Disassembly.GetCursorAddress();
+	const bool banked = (address >= 0x4000 && address < 0xC000) || (address >= 0xD000 && address < 0xE000);
+	const std::wstring text = banked ? std::format(L"{:02X}:{:04X}", m_Emulator->GetBankAt(address), address) : std::format(L"{:04X}", address);
+
+	m_Application->CreateMemoryWindow();
+	m_Application->GetMainWindow()->ToggleMemoryWindowMenuItem(true);
+	if (MemoryWindow* memory = m_Application->GetMemoryWindow())
+	{
+		memory->ShowAddress(text);
+	}
+}
+
+void DebuggerWindow::CopyListing(bool address_only)
+{
+	if (!m_Disassembly.HasCursor())
+	{
+		return;
+	}
+
+	const std::wstring text = address_only ? std::format(L"{:04X}", m_Disassembly.GetCursorAddress()) : m_Disassembly.GetCursorText();
+	if (!text.empty())
+	{
+		SetClipboardText(m_Hwnd, text);
+	}
+}
+
+void DebuggerWindow::GoToAddress()
+{
+	if (!m_Loaded || !m_HasState)
+	{
+		return;
+	}
+
+	// An address, or a bank and address as the listing shows them. The listing shows what is mapped in now.
+	std::wstring text = GetText(m_GoToEdit);
+	std::wstring address_text = text;
+	const size_t colon = text.find(L':');
+	if (colon != std::wstring::npos)
+	{
+		address_text = text.substr(colon + 1);
+	}
+
+	uint16_t address = 0;
+	if (!ParseHex16(address_text, &address))
+	{
+		SetStatusMessage(std::format(L"\"{}\" is not an address, e.g. 4A3C", text));
+		return;
+	}
+
+	uint16_t bank = 0;
+	if (colon != std::wstring::npos && ParseHex16(text.substr(0, colon), &bank) && bank != m_Emulator->GetBankAt(address))
+	{
+		SetStatusMessage(std::format(L"Bank {:02X} is not mapped in, showing bank {:02X}", bank, m_Emulator->GetBankAt(address)));
+	}
+	else
+	{
+		SetStatusMessage(L"");
+	}
+
+	m_Disassembly.GoTo(address);
+	SetFocus(m_Disassembly.GetHwnd());
+}
+
+void DebuggerWindow::ShowDisassemblyMenu(POINT screen_point)
+{
+	const UINT has_cursor = m_Disassembly.HasCursor() ? MF_ENABLED : MF_GRAYED;
+	const UINT can_step = CanStep() && m_Disassembly.HasCursor() ? MF_ENABLED : MF_GRAYED;
+	const UINT has_state = m_Loaded && m_HasState ? MF_ENABLED : MF_GRAYED;
+
+	HMENU menu = CreatePopupMenu();
+	AppendMenuW(menu, MF_STRING | has_cursor, MenuToggleBreakpoint, L"Toggle breakpoint\tF9");
+	AppendMenuW(menu, MF_STRING | can_step, MenuRunToCursor, L"Run to cursor\tCtrl+F10");
+	AppendMenuW(menu, MF_STRING | can_step, MenuSetPc, L"Set PC here");
+	AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	AppendMenuW(menu, MF_STRING | has_state, MenuGoToAddress, L"Go to address\tCtrl+G");
+	AppendMenuW(menu, MF_STRING | has_state, MenuGoToPc, L"Go to PC");
+	AppendMenuW(menu, MF_STRING | has_cursor, MenuShowInMemory, L"Show in Memory");
+	AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+	AppendMenuW(menu, MF_STRING | has_cursor, MenuCopy, L"Copy\tCtrl+C");
+	AppendMenuW(menu, MF_STRING | has_cursor, MenuCopyAddress, L"Copy address");
+
+	const int command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, screen_point.x, screen_point.y, 0, m_Hwnd, nullptr);
+	DestroyMenu(menu);
+
+	switch (command)
+	{
+		case MenuToggleBreakpoint: ToggleBreakpointAtCursor(); break;
+		case MenuRunToCursor: RunToCursor(); break;
+		case MenuSetPc: SetPcAtCursor(); break;
+		case MenuGoToAddress: SetFocus(m_GoToEdit); SendMessageW(m_GoToEdit, EM_SETSEL, 0, -1); break;
+		case MenuGoToPc: m_Disassembly.GoToPc(); break;
+		case MenuShowInMemory: ShowCursorInMemory(); break;
+		case MenuCopy: CopyListing(false); break;
+		case MenuCopyAddress: CopyListing(true); break;
 	}
 }
 
@@ -568,10 +755,29 @@ bool DebuggerWindow::HandleDialogMessage(MSG* msg)
 				ContinueOrPause();
 				return true;
 
+			case VK_F9:
+				ToggleBreakpointAtCursor();
+				return true;
+
 			case VK_F10:
-				if (!control)
+				control ? RunToCursor() : StepOver();
+				return true;
+
+			case 'G':
+				if (control)
 				{
-					StepOver();
+					SetFocus(m_GoToEdit);
+					SendMessageW(m_GoToEdit, EM_SETSEL, 0, -1);
+					return true;
+				}
+
+				break;
+
+			case 'C':
+				// Only in the listing, so the edits keep their own Ctrl+C
+				if (control && msg->hwnd == m_Disassembly.GetHwnd())
+				{
+					CopyListing(false);
 					return true;
 				}
 
@@ -671,6 +877,14 @@ void DebuggerWindow::CreateControls()
 		SendMessageW(m_Tooltip, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool));
 	}
 
+	m_Disassembly.Create(m_Hwnd, m_ControlDisassemblyId, m_MonoFont);
+
+	// Go to: a borderless edit in a painted field, as the register fields
+	m_GoToEdit = create(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE, m_ControlGoToId, m_MonoFont);
+	SendMessageW(m_GoToEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+	SendMessageW(m_GoToEdit, EM_LIMITTEXT, 10, 0);
+	SendMessageW(m_GoToEdit, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Address"));
+
 	m_LinkMemory = create(WC_LINK, L"<a>Open Memory</a>", WS_TABSTOP | LWS_TRANSPARENT, m_ControlLinkMemoryId, m_Font);
 	m_LinkProperties = create(WC_LINK, L"<a>Game properties</a>", WS_TABSTOP | LWS_TRANSPARENT, m_ControlLinkPropertiesId, m_Font);
 }
@@ -712,8 +926,20 @@ void DebuggerWindow::LayoutCommandBar()
 		}
 
 		MoveWindow(m_CommandButtons[i], x, button_y, width, button_height, TRUE);
-		x += width + (i == static_cast<int>(Command::Continue) ? 16 : 6);
+		x += width + (i == static_cast<int>(Command::Continue) || i == static_cast<int>(Command::StepOut) ? 16 : 6);
 	}
+
+	// Go to field against the right edge, with "Go to" painted before it
+	RECT client;
+	GetClientRect(m_Hwnd, &client);
+
+	const int field_width = 150;
+	const int field_height = 28;
+	const int field_x = (std::max)(x + 60, static_cast<int>(client.right) - 12 - field_width);
+	const int field_y = (m_CommandBarHeight - field_height) / 2;
+	const int text_height = FontHeight(m_MonoFont);
+	m_GoToField = { field_x, field_y, field_x + field_width, field_y + field_height };
+	MoveWindow(m_GoToEdit, field_x + 8, field_y + (field_height - text_height) / 2, field_width - 16, text_height, TRUE);
 }
 
 void DebuggerWindow::UpdateCommandBar()
@@ -728,7 +954,8 @@ void DebuggerWindow::UpdateCommandBar()
 	EnableWindow(continue_button, m_Loaded);
 	for (int i = 1; i < m_CommandCount; ++i)
 	{
-		EnableWindow(m_CommandButtons[i], CanStep());
+		const bool needs_cursor = i == static_cast<int>(Command::RunToCursor);
+		EnableWindow(m_CommandButtons[i], CanStep() && (!needs_cursor || m_Disassembly.HasCursor()));
 	}
 }
 
@@ -772,6 +999,14 @@ void DebuggerWindow::LayoutPanels()
 	{
 		MoveWindow(m_FlagButtons[i], x0 + i * 42, flags_y, 36, 28, TRUE);
 	}
+
+	// Code listing fills the left, under a title
+	RECT status;
+	GetWindowRect(m_StatusBar, &status);
+	const int bottom = static_cast<int>(client.bottom) - (status.bottom - status.top) - m_Margin;
+	m_DisassemblyPanel = { m_Margin, m_CommandBarHeight + 1 + m_Margin, left - m_Margin, (std::max)(bottom, m_CommandBarHeight + 100) };
+	MoveWindow(m_Disassembly.GetHwnd(), m_DisassemblyPanel.left + 1, m_DisassemblyPanel.top + 12 + 26,
+		m_DisassemblyPanel.right - m_DisassemblyPanel.left - 2, m_DisassemblyPanel.bottom - m_DisassemblyPanel.top - 12 - 26 - 5, TRUE);
 
 	const int link_y = m_CartridgePanel.bottom - 10 - 20;
 	const int memory_width = MeasureText(m_Font, L"Open Memory") + 4;
@@ -1000,6 +1235,18 @@ void DebuggerWindow::Paint(HDC hdc)
 	SetDCBrushColor(back, DividerColour);
 	FillRect(back, &divider, dc_brush);
 
+	// "Go to" before its field
+	{
+		SetBkMode(back, TRANSPARENT);
+		HGDIOBJ previous_font = SelectObject(back, m_Font);
+		SetTextColor(back, TextColour);
+		RECT label = { m_GoToField.left - 60, m_GoToField.top, m_GoToField.left - 8, m_GoToField.bottom };
+		DrawTextW(back, L"Go to", -1, &label, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+		SelectObject(back, previous_font);
+		PaintField(back, m_GoToField, m_GoToEdit);
+	}
+
+	PaintPanel(back, m_DisassemblyPanel, L"Disassembly", m_Running ? L"Running, showing the last pause" : L"");
 	PaintPanels(back);
 
 	BitBlt(hdc, 0, 0, client.right, client.bottom, back, 0, 0, SRCCOPY);
@@ -1074,6 +1321,12 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 				return 0;
 			}
 
+			if (PtInRect(&m_GoToField, point) && IsWindowEnabled(m_GoToEdit))
+			{
+				SetFocus(m_GoToEdit);
+				return 0;
+			}
+
 			break;
 		}
 
@@ -1085,7 +1338,7 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 				GetCursorPos(&point);
 				ScreenToClient(hwnd, &point);
 				const int field = FieldAt(point);
-				if (field >= 0 && IsWindowEnabled(m_RegisterEdits[field]))
+				if ((field >= 0 && IsWindowEnabled(m_RegisterEdits[field])) || (PtInRect(&m_GoToField, point) && IsWindowEnabled(m_GoToEdit)))
 				{
 					SetCursor(LoadCursor(NULL, IDC_IBEAM));
 					return TRUE;
@@ -1111,7 +1364,7 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			// Disabled register fields while the game runs, on the body's grey
 			HWND control = reinterpret_cast<HWND>(lParam);
 			HDC hdc = reinterpret_cast<HDC>(wParam);
-			for (HWND edit : m_RegisterEdits)
+			for (HWND edit : { m_RegisterEdits[0], m_RegisterEdits[1], m_RegisterEdits[2], m_RegisterEdits[3], m_RegisterEdits[4], m_RegisterEdits[5], m_GoToEdit })
 			{
 				if (control == edit)
 				{
@@ -1124,6 +1377,15 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
 			break;
 		}
+
+		case WM_CONTEXTMENU:
+			if (reinterpret_cast<HWND>(wParam) == m_Disassembly.GetHwnd())
+			{
+				ShowDisassemblyMenu({ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+				return 0;
+			}
+
+			break;
 
 		case WM_NOTIFY:
 		{
@@ -1163,6 +1425,12 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 			if (id == IDOK)
 			{
 				HWND focus = GetFocus();
+				if (focus == m_GoToEdit)
+				{
+					GoToAddress();
+					return 0;
+				}
+
 				for (int i = 0; i < m_RegisterCount; ++i)
 				{
 					if (focus == m_RegisterEdits[i])
@@ -1183,10 +1451,23 @@ LRESULT DebuggerWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 					case Command::StepInto: StepInto(); break;
 					case Command::StepOver: StepOver(); break;
 					case Command::StepOut: StepOut(); break;
+					case Command::RunToCursor: RunToCursor(); break;
 					case Command::StepFrame: StepFrame(); break;
 					default: break;
 				}
 
+				return 0;
+			}
+
+			if (id == m_ControlDisassemblyId && code == DisassemblyView::NotifyToggleBreakpoint)
+			{
+				ToggleBreakpointAtCursor();
+				return 0;
+			}
+
+			if (id == m_ControlGoToId && (code == EN_SETFOCUS || code == EN_KILLFOCUS))
+			{
+				InvalidateRect(hwnd, &m_GoToField, FALSE);
 				return 0;
 			}
 

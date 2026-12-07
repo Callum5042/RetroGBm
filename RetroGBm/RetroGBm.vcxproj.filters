@@ -81,6 +81,9 @@
     <ClCompile Include="Source\Windows\DebuggerWindow.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Windows\DisassemblyView.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\Audio\XAudio2Output.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -174,6 +177,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\Windows\DebuggerWindow.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\Windows\DisassemblyView.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\Audio\XAudio2Output.h">

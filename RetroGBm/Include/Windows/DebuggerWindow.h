@@ -5,8 +5,11 @@
 
 #include <RetroGBm/Debugger.h>
 
+#include "Windows/DisassemblyView.h"
+
 #include <cstdint>
 #include <string>
+#include <vector>
 
 class Application;
 class Emulator;
@@ -52,6 +55,7 @@ private:
 	bool m_Running = false;
 	bool m_HasState = false;
 	DebugState m_State;
+	std::vector<Breakpoint> m_Breakpoints;
 	ULONGLONG m_LastRefresh = 0;
 	void Refresh();
 
@@ -65,6 +69,7 @@ private:
 	void StepOver();
 	void StepOut();
 	void StepFrame();
+	void RunToCursor();
 	bool CanStep() const;
 
 	// Status bar: why the game is paused, or a problem with a value typed in
@@ -92,6 +97,7 @@ private:
 		StepInto,
 		StepOver,
 		StepOut,
+		RunToCursor,
 		StepFrame,
 		Count
 	};
@@ -102,6 +108,20 @@ private:
 	void CreateCommandBar();
 	void LayoutCommandBar();
 	void UpdateCommandBar();
+
+	// Go to box at the right of the command bar
+	HWND m_GoToEdit = NULL;
+	RECT m_GoToField = {};
+	void GoToAddress();
+
+	// Code listing on the left
+	DisassemblyView m_Disassembly;
+	RECT m_DisassemblyPanel = {};
+	void ToggleBreakpointAtCursor();
+	void SetPcAtCursor();
+	void ShowCursorInMemory();
+	void CopyListing(bool address_only);
+	void ShowDisassemblyMenu(POINT screen_point);
 
 	// Panels down the right: white boxes painted by the window, with the register fields on top
 	RECT m_RegistersPanel = {};
@@ -137,4 +157,6 @@ private:
 	static const int m_ControlFlagId = 1300;
 	static const int m_ControlLinkMemoryId = 1400;
 	static const int m_ControlLinkPropertiesId = 1401;
+	static const int m_ControlDisassemblyId = 1500;
+	static const int m_ControlGoToId = 1501;
 };

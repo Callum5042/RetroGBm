@@ -156,6 +156,7 @@
     <ClCompile Include="Source\Main.cpp" />
     <ClCompile Include="Source\Windows\CheatsWindow.cpp" />
     <ClCompile Include="Source\Windows\DebuggerWindow.cpp" />
+    <ClCompile Include="Source\Windows\DisassemblyView.cpp" />
     <ClCompile Include="Source\Windows\MainWindow.cpp" />
     <ClCompile Include="Source\Render\RenderDevice.cpp" />
     <ClCompile Include="Source\Render\RenderShader.cpp" />
@@ -189,6 +190,7 @@
     <ClInclude Include="Include\Windows\PropertiesWindow.h" />
     <ClInclude Include="Include\Windows\CheatsWindow.h" />
     <ClInclude Include="Include\Windows\DebuggerWindow.h" />
+    <ClInclude Include="Include\Windows\DisassemblyView.h" />
     <ClInclude Include="Include\Windows\MainWindow.h" />
     <ClInclude Include="Include\Render\RenderDevice.h" />
     <ClInclude Include="Include\Render\RenderShader.h" />
