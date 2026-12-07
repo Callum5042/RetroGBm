@@ -22,6 +22,8 @@ public:
 	void SaveState(std::ostream& file) override;
 	void LoadState(std::istream& file, int version) override;
 
+	MapperState GetMapperState() const override;
+
 	inline bool IsRamEnabled() const
 	{
 		return m_ExternalRamEnabled && !m_ExternalRam.empty();

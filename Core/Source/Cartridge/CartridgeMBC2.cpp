@@ -34,6 +34,14 @@ uint8_t CartridgeMBC2::Read(uint16_t address)
 	return 0xFF;
 }
 
+MapperState CartridgeMBC2::GetMapperState() const
+{
+	MapperState state;
+	state.rom_bank = WrapRomBank(m_RomBank);
+	state.ram_enabled = IsRamEnabled();
+	return state;
+}
+
 void CartridgeMBC2::Write(uint16_t address, uint8_t value)
 {
 	if (address >= 0x0 && address <= 0x3FFF)

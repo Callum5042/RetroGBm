@@ -7,7 +7,6 @@
 
 Dma::Dma()
 {
-	m_Bus = Emulator::Instance;
 	m_Ppu = Emulator::Instance->GetPpu();
 
 	Reset();
@@ -94,7 +93,7 @@ void Dma::TransferBlock()
 {
 	for (int i = 0; i < 16; ++i)
 	{
-		m_Ppu->WriteVideoRamDma(0x8000 | (m_DmaDest & 0x1FFF), m_Bus->ReadBus(m_DmaSrc++));
+		m_Ppu->WriteVideoRamDma(0x8000 | (m_DmaDest & 0x1FFF), Emulator::Instance->ReadBusWithoutBreakpoints(m_DmaSrc++));
 		m_DmaDest = (m_DmaDest + 1) & 0x1FFF;
 	}
 

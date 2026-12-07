@@ -53,6 +53,21 @@ void BaseCartridge::PokeRom(size_t offset, uint8_t value)
 	}
 }
 
+MapperState BaseCartridge::GetMapperState() const
+{
+	// No mapper: bank 1 is always at $4000, and any RAM is always there
+	MapperState state;
+	state.rom_bank = WrapRomBank(1);
+	state.ram_enabled = HasRAM();
+	return state;
+}
+
+int BaseCartridge::WrapRomBank(int bank) const
+{
+	const size_t banks = m_CartridgeData.data.size() / 0x4000;
+	return banks == 0 ? 0 : static_cast<int>(bank % banks);
+}
+
 void BaseCartridge::SetWriteRamCallback(std::function<void()> writeram_callback)
 {
 	m_WriteRamCallback = writeram_callback;
