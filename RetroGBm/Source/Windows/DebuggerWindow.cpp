@@ -547,7 +547,7 @@ void DebuggerWindow::ContinueOrPause()
 	}
 
 	// Pausing also stops a step that is still running
-	m_Emulator->Pause(!m_Running);
+	m_Emulator->Pause(m_Running);
 	Refresh();
 }
 
@@ -777,8 +777,14 @@ void DebuggerWindow::LayoutLists()
 	// Columns: the flexible one takes what the others leave
 	auto set_columns = [](HWND list, std::initializer_list<int> widths, int flexible)
 	{
+		// Room for a vertical scroll bar, so a long list doesn't need a horizontal one too
 		RECT client;
 		GetClientRect(list, &client);
+		if ((GetWindowLongPtr(list, GWL_STYLE) & WS_VSCROLL) == 0)
+		{
+			client.right -= GetSystemMetrics(SM_CXVSCROLL);
+		}
+
 		int fixed = 0;
 		for (int width : widths)
 		{
@@ -793,9 +799,9 @@ void DebuggerWindow::LayoutLists()
 		}
 	};
 
-	set_columns(m_BreakpointList, { 110, 120, 0, 60 }, 2);
-	set_columns(m_CallStackList, { 0, 85, 85 }, 0);
-	set_columns(m_StackList, { 64, 56, 0 }, 2);
+	set_columns(m_BreakpointList, { 90, 105, 0, 50 }, 2);
+	set_columns(m_CallStackList, { 0, 80, 80 }, 0);
+	set_columns(m_StackList, { 56, 50, 0 }, 2);
 }
 
 void DebuggerWindow::UpdateLists()
@@ -1304,10 +1310,10 @@ void DebuggerWindow::CreateControls()
 	CreateLists();
 
 	// Go to: a borderless edit in a painted field, as the register fields
-	m_GoToEdit = create(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE, m_ControlGoToId, m_MonoFont);
+	m_GoToEdit = create(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL, m_ControlGoToId, m_MonoFont);
 	SendMessageW(m_GoToEdit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
 	SendMessageW(m_GoToEdit, EM_LIMITTEXT, 10, 0);
-	SendMessageW(m_GoToEdit, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Address"));
+	SendMessageW(m_GoToEdit, EM_SETCUEBANNER, FALSE, reinterpret_cast<LPARAM>(L"Address, e.g. 4A3C"));
 
 	m_LinkMemory = create(WC_LINK, L"<a>Open Memory</a>", WS_TABSTOP | LWS_TRANSPARENT, m_ControlLinkMemoryId, m_Font);
 	m_LinkProperties = create(WC_LINK, L"<a>Game properties</a>", WS_TABSTOP | LWS_TRANSPARENT, m_ControlLinkPropertiesId, m_Font);
@@ -1546,7 +1552,7 @@ void DebuggerWindow::PaintPanels(HDC hdc)
 	const DebugState& state = m_State;
 
 	// Registers, with the register names beside their fields
-	PaintPanel(hdc, m_RegistersPanel, L"Registers", !m_Loaded ? L"" : (m_Running ? L"From the last pause" : L"Paused"));
+	PaintPanel(hdc, m_RegistersPanel, L"Registers", !m_Loaded ? L"" : (m_Running ? (m_HasState ? L"From the last pause" : L"Running") : L"Paused"));
 	{
 		const int saved = SaveDC(hdc);
 		SetBkMode(hdc, TRANSPARENT);
@@ -1680,7 +1686,7 @@ void DebuggerWindow::Paint(HDC hdc)
 		PaintField(back, m_GoToField, m_GoToEdit);
 	}
 
-	PaintPanel(back, m_DisassemblyPanel, L"Disassembly", m_Running ? L"Running, showing the last pause" : L"");
+	PaintPanel(back, m_DisassemblyPanel, L"Disassembly", m_Running ? (m_HasState ? L"Running, showing the last pause" : L"Running") : L"");
 	PaintPanel(back, m_BreakpointsPanel, L"Breakpoints", L"");
 	PaintPanel(back, m_CallStackPanel, L"Call stack", m_HasState && !m_State.call_stack.empty() ? std::format(L"{} deep", m_State.call_stack.size()) : L"");
 	PaintPanel(back, m_StackPanel, L"Stack", m_HasState ? std::format(L"SP {:04X}", m_State.sp) : L"");
