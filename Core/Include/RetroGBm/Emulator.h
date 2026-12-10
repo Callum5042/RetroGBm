@@ -16,6 +16,7 @@
 #include "RetroGBm/Audio/ISoundOutput.h"
 #include "RetroGBm/RewindBuffer.h"
 #include "RetroGBm/Debugger.h"
+#include "RetroGBm/Cheats.h"
 
 class Cpu;
 class Ppu;
@@ -205,7 +206,8 @@ public:
 	// TCP Client and Listener
 	char m_SerialData[2] = { 0, 0 };
 
-	// Cheat codes - these lock the emulator so they are safe to call from the UI thread
+	// Cheat codes - these lock the emulator so they are safe to call from the UI thread.
+	// Each cheat can hold GameShark and Game Genie codes, one per line (see ParseCheatCode).
 	std::vector<CheatCode> GetGamesharkCodes() const;
 	void SetGamesharkCodes(const std::vector<CheatCode>& codes);
 	void AddGamesharkCode(const CheatCode& code);
@@ -297,7 +299,13 @@ private:
 
 	// Cheat codes - must be called with m_EmulatorMutex held
 	void ApplyCheats();
+	void RebuildCheats();
+	uint8_t ApplyGameGenie(uint16_t address, uint8_t value) const;
 	std::vector<CheatCode> m_GamesharkCodes;
+
+	// The enabled codes from m_GamesharkCodes, parsed by RebuildCheats whenever they change
+	std::vector<GamesharkToken> m_GamesharkTokens;
+	std::vector<GameGenieToken> m_GameGenieTokens;
 
 	uint8_t m_CurrentOpCode = 0x0;
 
