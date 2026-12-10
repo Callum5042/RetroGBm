@@ -184,6 +184,7 @@ class CheatsActivity : ComponentActivity() {
                         value = cheatCodeInput,
                         onValueChange = { cheatCodeInput = it },
                         label = { Text("Cheat Code") },
+                        placeholder = { Text("GameShark or Game Genie, one per line\ne.g. 01FF47D3 or 00A-17B-C49") },
                         modifier = Modifier.height(100.dp), // Or whatever height suits
                         maxLines = 5
                     )
