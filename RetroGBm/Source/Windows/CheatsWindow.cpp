@@ -271,8 +271,8 @@ void CheatsWindow::Create()
 	SendMessageW(m_EditName, WM_SETFONT, (WPARAM)m_Font, TRUE);
 	Edit_SetCueBannerTextFocused(m_EditName, L"e.g. Infinite health", TRUE);
 
-	// Label: "GameShark codes (one per line):"
-	m_LabelCode = CreateWindowW(L"STATIC", L"GameShark codes (one per line):",
+	// Label: "GameShark or Game Genie codes (one per line):"
+	m_LabelCode = CreateWindowW(L"STATIC", L"GameShark or Game Genie codes (one per line):",
 		WS_CHILD | WS_VISIBLE,
 		form_x, 83, form_width, 16,
 		m_Hwnd, nullptr, nullptr, nullptr);
@@ -499,12 +499,12 @@ void CheatsWindow::UpdateFormState()
 	}
 	else if (validation.error_line > 0)
 	{
-		status = L"Line " + std::to_wstring(validation.error_line) + L": \x201C" + ConvertToWString(validation.error_text) + L"\x201D is not an 8-digit hex code";
+		status = L"Line " + std::to_wstring(validation.error_line) + L": \x201C" + ConvertToWString(validation.error_text) + L"\x201D is not a valid code";
 		status_color = RGB(196, 43, 28);
 	}
 	else
 	{
-		status = L"Paste or type GameShark codes, e.g. 01FF47D3";
+		status = L"Paste or type codes, e.g. 01FF47D3 or 00A-17B-C49";
 		status_color = RGB(92, 92, 92);
 	}
 
@@ -614,7 +614,7 @@ void CheatsWindow::ShowCodeError()
 
 	EDITBALLOONTIP tip = { sizeof(EDITBALLOONTIP) };
 	tip.pszTitle = title.c_str();
-	tip.pszText = L"Each line must be 8 hex digits (0-9, A-F), like 01FF47D3.";
+	tip.pszText = L"Each line must be a GameShark code of 8 hex digits, like 01FF47D3, or a Game Genie code of 6 or 9 hex digits, like 00A-17B or 00A-17B-C49.";
 	tip.ttiIcon = TTI_ERROR;
 	Edit_ShowBalloonTip(m_EditCode, &tip);
 }
