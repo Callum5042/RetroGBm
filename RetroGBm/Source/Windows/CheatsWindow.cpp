@@ -482,7 +482,7 @@ void CheatsWindow::UpdateFormState()
 	}
 
 	// Check the codes and show the result under the code box
-	const GamesharkValidation validation = ValidateGamesharkCodes(ConvertToString(code));
+	const CheatValidation validation = ValidateCheatCodes(ConvertToString(code));
 
 	std::wstring status;
 	COLORREF status_color;
@@ -540,7 +540,7 @@ void CheatsWindow::SaveForm()
 
 	// Store the cleaned up codes: uppercase, no whitespace and no blank lines
 	const std::wstring cheat_name = GetEditText(m_EditName);
-	const std::vector<std::string> codes = ValidateGamesharkCodes(ConvertToString(GetEditText(m_EditCode))).codes;
+	const std::vector<std::string> codes = ValidateCheatCodes(ConvertToString(GetEditText(m_EditCode))).codes;
 
 	if (m_SelectedCheatCodeIndex < 0)
 	{
@@ -588,7 +588,7 @@ void CheatsWindow::RevertForm()
 void CheatsWindow::ShowCodeError()
 {
 	const std::wstring code = GetEditText(m_EditCode);
-	const GamesharkValidation validation = ValidateGamesharkCodes(ConvertToString(code));
+	const CheatValidation validation = ValidateCheatCodes(ConvertToString(code));
 	if (validation.error_line == 0)
 	{
 		return;
