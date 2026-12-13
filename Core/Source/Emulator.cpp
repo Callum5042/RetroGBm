@@ -928,8 +928,14 @@ uint8_t Emulator::ReadBusDirect(uint16_t address)
 			}
 		}
 
-		// ROM Data
-		return m_Cartridge->Read(address);
+		// ROM Data, which Game Genie codes can replace
+		const uint8_t value = m_Cartridge->Read(address);
+		if (!m_GameGenieTokens.empty())
+		{
+			return ApplyGameGenie(address, value);
+		}
+
+		return value;
 	}
 	else if (address >= 0x8000 && address <= 0x9FFF)
 	{
@@ -1362,24 +1368,62 @@ void Emulator::SetEmulationSpeedMultipler(float multipler)
 
 void Emulator::ApplyCheats()
 {
+	if (m_GamesharkTokens.empty())
+	{
+		return;
+	}
+
 	int bank = m_Ram->GetWorkRamBank();
 
-	for (auto& code : m_GamesharkCodes)
+	for (const GamesharkToken& token : m_GamesharkTokens)
 	{
-		if (code.enabled)
-		{
-			for (auto& c : code.code)
-			{
-				const GamesharkToken token = ParseGamesharkCode(c);
-
-				m_Ram->SetWorkRamBank(token.bank);
-				m_Ram->WriteWorkRam(token.address, token.value);
-			}
-		}
+		m_Ram->SetWorkRamBank(token.bank);
+		m_Ram->WriteWorkRam(token.address, token.value);
 	}
 
 	// Restore the bank to previous value
 	m_Ram->SetWorkRamBank(bank);
+}
+
+void Emulator::RebuildCheats()
+{
+	m_GamesharkTokens.clear();
+	m_GameGenieTokens.clear();
+
+	for (const CheatCode& cheat : m_GamesharkCodes)
+	{
+		if (!cheat.enabled)
+		{
+			continue;
+		}
+
+		for (const std::string& line : cheat.code)
+		{
+			// Lines that are neither kind of code are skipped rather than guessed at
+			const ParsedCheatCode code = ParseCheatCode(line);
+			if (code.type == CheatCodeType::Gameshark)
+			{
+				m_GamesharkTokens.push_back(code.gameshark);
+			}
+			else if (code.type == CheatCodeType::GameGenie)
+			{
+				m_GameGenieTokens.push_back(code.game_genie);
+			}
+		}
+	}
+}
+
+uint8_t Emulator::ApplyGameGenie(uint16_t address, uint8_t value) const
+{
+	for (const GameGenieToken& token : m_GameGenieTokens)
+	{
+		if (token.address == address && (!token.has_compare || token.compare == value))
+		{
+			return token.value;
+		}
+	}
+
+	return value;
 }
 
 std::vector<CheatCode> Emulator::GetGamesharkCodes() const
@@ -1392,12 +1436,14 @@ void Emulator::SetGamesharkCodes(const std::vector<CheatCode>& codes)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_GamesharkCodes = codes;
+	RebuildCheats();
 }
 
 void Emulator::AddGamesharkCode(const CheatCode& code)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_GamesharkCodes.push_back(code);
+	RebuildCheats();
 }
 
 bool Emulator::UpdateGamesharkCode(size_t index, const std::string& name, const std::vector<std::string>& code)
@@ -1410,6 +1456,7 @@ bool Emulator::UpdateGamesharkCode(size_t index, const std::string& name, const 
 
 	m_GamesharkCodes[index].name = name;
 	m_GamesharkCodes[index].code = code;
+	RebuildCheats();
 	return true;
 }
 
@@ -1422,6 +1469,7 @@ bool Emulator::RemoveGamesharkCode(size_t index)
 	}
 
 	m_GamesharkCodes.erase(m_GamesharkCodes.begin() + index);
+	RebuildCheats();
 	return true;
 }
 
@@ -1434,6 +1482,7 @@ bool Emulator::SetGamesharkCodeEnabled(size_t index, bool enabled)
 	}
 
 	m_GamesharkCodes[index].enabled = enabled;
+	RebuildCheats();
 	return true;
 }
 
