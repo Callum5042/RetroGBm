@@ -49,7 +49,7 @@ namespace
 	}
 }
 
-namespace CoreTests
+namespace CgbCoreTests
 {
 	TEST_CLASS(CartridgeMBC3Tests)
 	{

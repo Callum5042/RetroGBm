@@ -7,7 +7,7 @@
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
-namespace CoreTests
+namespace CgbCoreTests
 {
 	TEST_CLASS(DisassemblerTests)
 	{

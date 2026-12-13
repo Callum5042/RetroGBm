@@ -235,7 +235,7 @@
     <VCProjectVersion>17.0</VCProjectVersion>
     <Keyword>Win32Proj</Keyword>
     <ProjectGuid>{7f1d2fb0-4646-4440-a67b-6aff16aade0e}</ProjectGuid>
-    <RootNamespace>Core</RootNamespace>
+    <RootNamespace>CgbCore</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />

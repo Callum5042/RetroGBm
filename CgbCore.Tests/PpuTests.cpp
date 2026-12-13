@@ -8,7 +8,7 @@
 #include <sstream>
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 using namespace VideoTests;
-namespace CoreTests
+namespace CgbCoreTests
 {
 TEST_CLASS(PpuTests)
 {

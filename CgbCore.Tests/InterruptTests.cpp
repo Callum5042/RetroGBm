@@ -8,7 +8,7 @@
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
-namespace CoreTests
+namespace CgbCoreTests
 {
 	// Interrupt flag bits, lowest bit = highest priority
 	constexpr uint8_t VBlank = 0x01; // vector $40

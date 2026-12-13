@@ -5,9 +5,9 @@ VisualStudioVersion = 17.5.33414.496
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "RetroGBm", "RetroGBm\RetroGBm.vcxproj", "{83DC9D15-52F9-49DD-B3AB-3F54281004DA}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Core", "Core\Core.vcxproj", "{7F1D2FB0-4646-4440-A67B-6AFF16AADE0E}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "CgbCore", "CgbCore\CgbCore.vcxproj", "{7F1D2FB0-4646-4440-A67B-6AFF16AADE0E}"
 EndProject
-Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "Core.Tests", "Core.Tests\Core.Tests.vcxproj", "{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}"
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "CgbCore.Tests", "CgbCore.Tests\CgbCore.Tests.vcxproj", "{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
