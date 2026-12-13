@@ -12,7 +12,7 @@
 
 #include <Xinput.h>
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
 #include <RetroGBm/Logger.h>
 #include <Utilities/Utilities.h>
@@ -140,7 +140,7 @@ void Application::LoadRom(const std::string& file)
 {
 	StopEmulator();
 
-	m_Emulator = std::make_unique<Emulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
+	m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
 
 	// The debugger lets go of the old emulator now, before it handles another message
 	++m_GameNumber;
@@ -308,7 +308,7 @@ void Application::StopEmulator()
 
 void Application::Run()
 {
-	m_Emulator = std::make_unique<Emulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
+	m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
 
 	// UI runs on main thread
 	while (m_Running)

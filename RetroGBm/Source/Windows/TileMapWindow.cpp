@@ -9,7 +9,7 @@
 #include <wrl/client.h>
 #pragma comment(lib, "comctl32.lib")
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Display.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/TileData.h>
@@ -171,7 +171,7 @@ void TileMapWindow::Create()
 	this->UpdateTitle();
 	this->CreateControls();
 
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	m_IsColour = emulator != nullptr && emulator->IsRunning() && emulator->GetDisplay()->IsColour();
 
 	this->Layout();
@@ -233,7 +233,7 @@ void TileMapWindow::Update()
 	}
 
 	// A game may have been loaded, or swapped for one of the other type, while the window was open
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool is_colour = emulator != nullptr && emulator->IsRunning() && emulator->GetDisplay()->IsColour();
 	if (is_colour != m_IsColour)
 	{
@@ -270,7 +270,7 @@ void TileMapWindow::UpdateTitle()
 
 void TileMapWindow::CaptureSnapshot()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (emulator == nullptr || !emulator->IsRunning())
 	{
 		return;
@@ -894,7 +894,7 @@ void TileMapWindow::CreateControls()
 
 void TileMapWindow::UpdateStatus()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool running = emulator != nullptr && emulator->IsRunning();
 	const bool paused = Button_GetCheck(m_ButtonPause) == BST_CHECKED;
 

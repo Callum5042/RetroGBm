@@ -3,7 +3,7 @@
 #include "../resource.h"
 
 #include "Render/RenderTarget.h"
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
 
 #include <string>

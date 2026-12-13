@@ -31,7 +31,7 @@
 
 #include <RetroGBm/Joypad.h>
 
-class Emulator;
+class CgbEmulator;
 
 class Application
 {
@@ -43,7 +43,7 @@ public:
 
 	int Start();
 
-	inline Emulator* GetEmulator() { return m_Emulator.get(); }
+	inline CgbEmulator* GetEmulator() { return m_Emulator.get(); }
 	inline Render::RenderDevice* GetRenderDevice() { return m_RenderDevice.get(); }
 
 	void LoadRom(const std::string& file);
@@ -150,7 +150,7 @@ private:
 	std::unique_ptr<LinkPlayWindow> m_LinkPlayWindow = nullptr;
 
 	// Emulator
-	std::unique_ptr<Emulator> m_Emulator;
+	std::unique_ptr<CgbEmulator> m_Emulator;
 	std::thread m_EmulatorThread;
 
 	// Input

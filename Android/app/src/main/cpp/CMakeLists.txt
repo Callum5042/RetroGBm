@@ -15,9 +15,9 @@ project("retrogbm")
 set(SourceDir "../../../../../")
 
 # Use the base to define your core paths
-set(EmulatorCoreIncDir "${SourceDir}Core/Include")
-set(EmulatorCoreSrcDir "${SourceDir}Core/Source")
-set(EmulatorCoreExternalIncDir "${SourceDir}Core/External")
+set(EmulatorCoreIncDir "${SourceDir}CgbCore/Include")
+set(EmulatorCoreSrcDir "${SourceDir}CgbCore/Source")
+set(EmulatorCoreExternalIncDir "${SourceDir}CgbCore/External")
 
 include_directories(${EmulatorCoreIncDir})
 include_directories(${EmulatorCoreExternalIncDir})
@@ -66,7 +66,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${EmulatorCoreSrcDir}/Disassembler.cpp
         ${EmulatorCoreSrcDir}/Display.cpp
         ${EmulatorCoreSrcDir}/Dma.cpp
-        ${EmulatorCoreSrcDir}/Emulator.cpp
+        ${EmulatorCoreSrcDir}/CgbEmulator.cpp
         ${EmulatorCoreSrcDir}/ExtendedInstructions.cpp
         ${EmulatorCoreSrcDir}/Instructions.cpp
         ${EmulatorCoreSrcDir}/Joypad.cpp

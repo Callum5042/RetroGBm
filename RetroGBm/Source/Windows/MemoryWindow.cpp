@@ -7,7 +7,7 @@
 #include <windowsx.h>
 #pragma comment(lib, "comctl32.lib")
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Display.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/Ram.h>
@@ -468,7 +468,7 @@ void MemoryWindow::UpdateInspector()
 
 std::span<const uint8_t> MemoryWindow::ReadBlock(Block block) const
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (emulator == nullptr || !emulator->IsRunning() || emulator->GetCartridge() == nullptr)
 	{
 		return {};
@@ -510,7 +510,7 @@ std::span<const uint8_t> MemoryWindow::ReadBlock(Block block) const
 
 bool MemoryWindow::WriteBlock(Block block, size_t offset, uint8_t value)
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (emulator == nullptr || !emulator->IsRunning() || emulator->GetCartridge() == nullptr)
 	{
 		return false;
@@ -607,7 +607,7 @@ void MemoryWindow::CopySelection(bool as_text)
 
 void MemoryWindow::UpdateEmptyText()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool running = emulator != nullptr && emulator->IsRunning();
 
 	if (!running)
@@ -648,7 +648,7 @@ void MemoryWindow::UpdateTitle()
 
 void MemoryWindow::UpdateStatus()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool running = emulator != nullptr && emulator->IsRunning();
 	const std::wstring live = !running ? L"No game loaded" : (m_Paused ? L"Paused" : L"Live, updates every frame");
 
@@ -728,7 +728,7 @@ bool MemoryWindow::ParseAddress(const std::wstring& text, Block* block, size_t* 
 		address -= 0x2000;
 	}
 
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (emulator == nullptr || !emulator->IsRunning())
 	{
 		return fail(L"No game loaded");
