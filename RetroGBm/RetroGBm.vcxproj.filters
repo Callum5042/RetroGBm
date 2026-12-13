@@ -194,6 +194,9 @@
     <ClInclude Include="Include\ProfileParser.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Include\FeatureFlags.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Include\SettingsParser.h">
       <Filter>Header Files</Filter>
     </ClInclude>
