@@ -2,7 +2,7 @@
 #include "RetroGBm/Audio/SoundMode3.h"
 #include "RetroGBm/VideoState.h"
 
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 
 #include "RetroGBm/Apu.h"
@@ -16,7 +16,7 @@ SoundMode3::SoundMode3(SoundContext* context) : SoundModeBase(0xFF1A, 256)
 
     int i = 0;
 
-    // bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    // bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
     if (true)
     { 
         for (auto& v : CgbWave)
@@ -43,7 +43,7 @@ int SoundMode3::Read(uint16_t address)
             return m_WaveRam[address - 0xFF30];
         }
 
-        bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+        bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
 
         if (Gbc || m_TicksSinceRead < 2)
         {
@@ -76,7 +76,7 @@ void SoundMode3::Write(uint16_t address, uint8_t value)
     // Wave RAM
     if (address >= 0xFF30 && address <= 0xFF3F)
     {
-        bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+        bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
 
         if (!IsEnabled())
         {
@@ -136,7 +136,7 @@ void SoundMode3::SetNr3(int value)
 
 void SoundMode3::SetNr4(int value)
 {
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
     if (!Gbc && (value & (1 << 7)) != 0)
     {
         if (IsEnabled() && m_FrequencyDivider == 2)
@@ -195,7 +195,7 @@ int SoundMode3::GetNr4()
 
 void SoundMode3::Start()
 {
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
 
     m_Tick = 0;
     m_Buffer = 0;
@@ -213,7 +213,7 @@ void SoundMode3::Trigger()
     m_FrequencyDivider = 6;
     m_Triggered = !true;
 
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
     if (Gbc)
     {
         GetWaveEntry();

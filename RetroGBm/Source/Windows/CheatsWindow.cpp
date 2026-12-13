@@ -7,7 +7,7 @@
 #pragma comment(lib, "dwmapi.lib")
 
 #include <RetroGBm/Logger.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cheats.h>
 #include <filesystem>
 
@@ -215,7 +215,7 @@ void CheatsWindow::Create()
 	lvc.cx = list_width;
 	ListView_InsertColumn(m_ListHwnd, 0, &lvc);
 
-	const std::vector<CheatCode> gameshark_codes = Emulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
 	for (int i = 0; i < gameshark_codes.size(); ++i)
 	{
 		InsertListItem(i, gameshark_codes[i]);
@@ -394,7 +394,7 @@ void CheatsWindow::UpdateListColumns()
 
 void CheatsWindow::UpdateEnabledSummary()
 {
-	const std::vector<CheatCode> codes = Emulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> codes = CgbEmulator::Instance->GetGamesharkCodes();
 
 	std::wstring summary = L"none";
 	if (!codes.empty())
@@ -426,7 +426,7 @@ void CheatsWindow::StartNew()
 
 void CheatsWindow::DeleteSelected()
 {
-	if (m_SelectedCheatCodeIndex < 0 || !Emulator::Instance->RemoveGamesharkCode(m_SelectedCheatCodeIndex))
+	if (m_SelectedCheatCodeIndex < 0 || !CgbEmulator::Instance->RemoveGamesharkCode(m_SelectedCheatCodeIndex))
 	{
 		return;
 	}
@@ -448,7 +448,7 @@ void CheatsWindow::LoadForm()
 	std::wstring name;
 	std::wstring code;
 
-	const std::vector<CheatCode> gameshark_codes = Emulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
 	if (m_SelectedCheatCodeIndex >= 0 && m_SelectedCheatCodeIndex < gameshark_codes.size())
 	{
 		name = ConvertToWString(gameshark_codes[m_SelectedCheatCodeIndex].name);
@@ -473,7 +473,7 @@ void CheatsWindow::UpdateFormState()
 	}
 	else
 	{
-		const std::vector<CheatCode> gameshark_codes = Emulator::Instance->GetGamesharkCodes();
+		const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
 		if (m_SelectedCheatCodeIndex < gameshark_codes.size())
 		{
 			const CheatCode& cheat = gameshark_codes[m_SelectedCheatCodeIndex];
@@ -546,9 +546,9 @@ void CheatsWindow::SaveForm()
 	{
 		// Add to the emulator, then the list
 		CheatCode cheat = { ConvertToString(cheat_name), codes, false };
-		Emulator::Instance->AddGamesharkCode(cheat);
+		CgbEmulator::Instance->AddGamesharkCode(cheat);
 
-		int index = static_cast<int>(Emulator::Instance->GetGamesharkCodes().size()) - 1;
+		int index = static_cast<int>(CgbEmulator::Instance->GetGamesharkCodes().size()) - 1;
 		InsertListItem(index, cheat);
 		UpdateListColumns();
 		UpdateEnabledSummary();
@@ -559,7 +559,7 @@ void CheatsWindow::SaveForm()
 	}
 	else
 	{
-		if (!Emulator::Instance->UpdateGamesharkCode(m_SelectedCheatCodeIndex, ConvertToString(cheat_name), codes))
+		if (!CgbEmulator::Instance->UpdateGamesharkCode(m_SelectedCheatCodeIndex, ConvertToString(cheat_name), codes))
 		{
 			return;
 		}
@@ -860,9 +860,9 @@ LRESULT CheatsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
 							int iItem = pnm->iItem;
 
-							if (iItem >= 0 && Emulator::Instance->SetGamesharkCodeEnabled(iItem, isChecked))
+							if (iItem >= 0 && CgbEmulator::Instance->SetGamesharkCodeEnabled(iItem, isChecked))
 							{
-								std::string cheat_name = Emulator::Instance->GetGamesharkCodes()[iItem].name;
+								std::string cheat_name = CgbEmulator::Instance->GetGamesharkCodes()[iItem].name;
 								Logger::Info("Toggled cheat: " + cheat_name + " to " + std::to_string(isChecked));
 
 								UpdateEnabledSummary();

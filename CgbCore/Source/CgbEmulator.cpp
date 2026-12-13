@@ -1,5 +1,5 @@
 #include "RetroGBm/Pch.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cpu.h"
 
 #include <vector>
@@ -43,9 +43,9 @@ namespace
 	}
 }
 
-Emulator* Emulator::Instance = nullptr;
+CgbEmulator* CgbEmulator::Instance = nullptr;
 
-Emulator::Emulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output)
+CgbEmulator::CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output)
 {
 	m_DisplayOutput = display_output;
 	m_SoundOutput = sound_output;
@@ -67,7 +67,7 @@ Emulator::Emulator(IDisplayOutput* display_output, ISoundOutput* sound_output, I
 	m_Context.bus = this;
 }
 
-Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* soundOutput)
+CgbEmulator::CgbEmulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* soundOutput)
 {
 	// Think this constructor can be removed??
 
@@ -92,11 +92,11 @@ Emulator::Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* sound
 	m_Context.bus = this;
 }
 
-Emulator::~Emulator()
+CgbEmulator::~CgbEmulator()
 {
 }
 
-bool Emulator::LoadRom(const std::string& path)
+bool CgbEmulator::LoadRom(const std::string& path)
 {
 	std::ifstream file(path, std::ios::binary);
 	if (!file.is_open())
@@ -111,7 +111,7 @@ bool Emulator::LoadRom(const std::string& path)
 	return LoadRom(data);
 }
 
-bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
+bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 {
 	Logger::Info("Attempting to load ROM data");
 
@@ -233,12 +233,12 @@ bool Emulator::LoadRom(const std::vector<uint8_t>& filedata)
 	return true;
 }
 
-void Emulator::Stop()
+void CgbEmulator::Stop()
 {
 	m_Running = false;
 }
 
-void Emulator::SetSpeedMode()
+void CgbEmulator::SetSpeedMode()
 {
 	if (m_Cartridge && !m_Cartridge->IsColourModeDMG())
 	{
@@ -255,17 +255,17 @@ void Emulator::SetSpeedMode()
 	}
 }
 
-void Emulator::SetHalt(bool value)
+void CgbEmulator::SetHalt(bool value)
 {
 	m_Halted = value;
 }
 
-int Emulator::GetFPS()
+int CgbEmulator::GetFPS()
 {
 	return m_Ppu->GetFPS();
 }
 
-void Emulator::Pause(bool pause)
+void CgbEmulator::Pause(bool pause)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -277,17 +277,17 @@ void Emulator::Pause(bool pause)
 	m_PauseCondition.notify_all();
 }
 
-void Emulator::StepAdvance()
+void CgbEmulator::StepAdvance()
 {
 	RequestAdvance(AdvanceMode::Step);
 }
 
-void Emulator::FrameAdvance()
+void CgbEmulator::FrameAdvance()
 {
 	RequestAdvance(AdvanceMode::Frame);
 }
 
-void Emulator::RequestAdvance(AdvanceMode mode)
+void CgbEmulator::RequestAdvance(AdvanceMode mode)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -303,7 +303,7 @@ void Emulator::RequestAdvance(AdvanceMode mode)
 	m_PauseCondition.notify_all();
 }
 
-void Emulator::RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target)
+void CgbEmulator::RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& target)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -323,7 +323,7 @@ void Emulator::RequestDebugAdvanceLocked(AdvanceMode mode, const AdvanceTarget& 
 	m_PauseCondition.notify_all();
 }
 
-void Emulator::PauseForDebugger(PauseInfo info)
+void CgbEmulator::PauseForDebugger(PauseInfo info)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -339,7 +339,7 @@ void Emulator::PauseForDebugger(PauseInfo info)
 	m_PauseCondition.notify_all();
 }
 
-void Emulator::Restart()
+void CgbEmulator::Restart()
 {
 	this->Pause(true);
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
@@ -379,7 +379,7 @@ void Emulator::Restart()
 	this->Pause(false);
 }
 
-void Emulator::Tick()
+void CgbEmulator::Tick()
 {
 	// Wait outside the lock so the UI thread isn't blocked while paused
 	// A frame/step advance request or unpausing wakes the wait early
@@ -588,7 +588,7 @@ void Emulator::Tick()
 	}
 }
 
-void Emulator::RunInterrupts()
+void CgbEmulator::RunInterrupts()
 {
 	// Pushing PC for an interrupt counts as the CPU's write
 	const uint16_t pc_interrupted = m_Cpu->ProgramCounter;
@@ -599,7 +599,7 @@ void Emulator::RunInterrupts()
 	m_CallStack.OnInterrupts(pc_interrupted, sp_interrupted, m_Cpu->ProgramCounter, m_Cpu->StackPointer);
 }
 
-void Emulator::FinishAdvance(AdvanceMode mode)
+void CgbEmulator::FinishAdvance(AdvanceMode mode)
 {
 	// Leave it alone if Pause() was called meanwhile, which already cleared it
 	std::lock_guard<std::mutex> lock(m_PauseMutex);
@@ -609,7 +609,7 @@ void Emulator::FinishAdvance(AdvanceMode mode)
 	}
 }
 
-void Emulator::Cycle(int machine_cycles)
+void CgbEmulator::Cycle(int machine_cycles)
 {
 	// This is powered mainly by the CPU - so when the CPU does something like access the bus it will trigger the bus cycle
 	// Bus will run at 1.05 MHz
@@ -662,19 +662,19 @@ void Emulator::Cycle(int machine_cycles)
 	}
 }
 
-void Emulator::SetDmgColourisation(bool enabled)
+void CgbEmulator::SetDmgColourisation(bool enabled)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_DmgColourisation = enabled;
 	if (m_Display) m_Display->SetDmgColourisation(enabled);
 }
 
-uint8_t Emulator::GetOpCode() const
+uint8_t CgbEmulator::GetOpCode() const
 {
 	return m_CurrentOpCode;
 }
 
-uint8_t Emulator::ReadIO(uint16_t address)
+uint8_t CgbEmulator::ReadIO(uint16_t address)
 {
 	if (address == 0xFF00)
 	{
@@ -770,7 +770,7 @@ uint8_t Emulator::ReadIO(uint16_t address)
 	return 0xFF;
 }
 
-void Emulator::WriteIO(uint16_t address, uint8_t value)
+void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 {
 	if (address == 0xFF00)
 	{
@@ -880,7 +880,7 @@ void Emulator::WriteIO(uint16_t address, uint8_t value)
 	Logger::Warning(ss.str());
 }
 
-uint8_t Emulator::ReadBus(uint16_t address)
+uint8_t CgbEmulator::ReadBus(uint16_t address)
 {
 	const uint8_t value = ReadBusWithoutBreakpoints(address);
 
@@ -894,7 +894,7 @@ uint8_t Emulator::ReadBus(uint16_t address)
 	return value;
 }
 
-uint8_t Emulator::ReadBusWithoutBreakpoints(uint16_t address)
+uint8_t CgbEmulator::ReadBusWithoutBreakpoints(uint16_t address)
 {
 	uint16_t source = 0;
 	if (m_Dma->GetBusConflict(address, &source))
@@ -905,7 +905,7 @@ uint8_t Emulator::ReadBusWithoutBreakpoints(uint16_t address)
 	return ReadBusDirect(address);
 }
 
-uint8_t Emulator::ReadBusDirect(uint16_t address)
+uint8_t CgbEmulator::ReadBusDirect(uint16_t address)
 {
 	if (address >= 0x0000 && address <= 0x7FFF)
 	{
@@ -996,7 +996,7 @@ uint8_t Emulator::ReadBusDirect(uint16_t address)
 	return 0xFF;
 }
 
-void Emulator::WriteBus(uint16_t address, uint8_t value)
+void CgbEmulator::WriteBus(uint16_t address, uint8_t value)
 {
 	if (m_CpuAccess && m_HasMemoryBreakpoints)
 	{
@@ -1072,18 +1072,18 @@ void Emulator::WriteBus(uint16_t address, uint8_t value)
 	Logger::Warning(ss.str());
 }
 
-void Emulator::StackPush(uint8_t data)
+void CgbEmulator::StackPush(uint8_t data)
 {
 	m_Cpu->StackPointer--;
 	WriteBus(m_Cpu->StackPointer, data);
 }
 
-uint8_t Emulator::StackPop()
+uint8_t CgbEmulator::StackPop()
 {
 	return this->ReadBus(m_Cpu->StackPointer++);
 }
 
-bool Emulator::GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated, double* time_played)
+bool CgbEmulator::GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated, double* time_played)
 {
 	std::fstream file(filepath, std::ios::binary | std::ios::in);
 	if (file.is_open())
@@ -1105,7 +1105,7 @@ bool Emulator::GetSaveStateDateCreated(const std::string& filepath, time_t* date
 	return false;
 }
 
-void Emulator::SaveState(const std::string& filepath)
+void CgbEmulator::SaveState(const std::string& filepath)
 {
 	Logger::Info("Saving state to " + filepath);
 
@@ -1147,7 +1147,7 @@ void Emulator::SaveState(const std::string& filepath)
 	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
 }
 
-void Emulator::WriteState(std::ostream& file)
+void CgbEmulator::WriteState(std::ostream& file)
 {
 	m_Cpu->SaveState(file);
 	m_Timer->SaveState(file);
@@ -1181,7 +1181,7 @@ void Emulator::WriteState(std::ostream& file)
 	}
 }
 
-void Emulator::ReadState(std::istream& file, int version)
+void CgbEmulator::ReadState(std::istream& file, int version)
 {
 	// The stack in the state has its own calls, which can't be followed from here
 	m_CallStack.Clear();
@@ -1242,7 +1242,7 @@ void Emulator::ReadState(std::istream& file, int version)
 	}
 }
 
-void Emulator::SetRewindEnabled(bool enabled)
+void CgbEmulator::SetRewindEnabled(bool enabled)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_RewindEnabled = enabled;
@@ -1252,13 +1252,13 @@ void Emulator::SetRewindEnabled(bool enabled)
 	}
 }
 
-size_t Emulator::GetRewindStateCount() const
+size_t CgbEmulator::GetRewindStateCount() const
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	return m_Rewind.Count();
 }
 
-void Emulator::ResetRewind()
+void CgbEmulator::ResetRewind()
 {
 	m_Rewind.Clear();
 	m_FrameEnded = false;
@@ -1266,7 +1266,7 @@ void Emulator::ResetRewind()
 	m_CyclesSinceRewindState = 0;
 }
 
-void Emulator::CaptureRewindState()
+void CgbEmulator::CaptureRewindState()
 {
 	std::ostringstream state(std::ios::binary);
 	WriteState(state);
@@ -1279,7 +1279,7 @@ void Emulator::CaptureRewindState()
 	m_CyclesSinceRewindState = 0;
 }
 
-void Emulator::RewindStep()
+void CgbEmulator::RewindStep()
 {
 	std::vector<uint8_t> data;
 	if (m_Rewind.Pop(data))
@@ -1303,7 +1303,7 @@ void Emulator::RewindStep()
 	}
 }
 
-void Emulator::LoadState(const std::string& filepath)
+void CgbEmulator::LoadState(const std::string& filepath)
 {
 	Logger::Info("Loading state from " + filepath);
 
@@ -1344,29 +1344,29 @@ void Emulator::LoadState(const std::string& filepath)
 	}
 }
 
-void* Emulator::GetVideoBuffer()
+void* CgbEmulator::GetVideoBuffer()
 {
 	return m_Display->GetVideoBuffer();
 }
 
-int Emulator::GetVideoPitch()
+int CgbEmulator::GetVideoPitch()
 {
 	return sizeof(uint32_t) * m_Display->ScreenResolutionX;
 }
 
-void Emulator::SetBatteryPath(const std::string& path)
+void CgbEmulator::SetBatteryPath(const std::string& path)
 {
 	Logger::Info("Battery path set " + path);
 	m_BatteryPath = path;
 }
 
-void Emulator::SetEmulationSpeedMultipler(float multipler)
+void CgbEmulator::SetEmulationSpeedMultipler(float multipler)
 {
 	Logger::Info("Emulation speed changed to " + std::to_string(multipler));
 	m_Ppu->SetSpeedMultipler(multipler);
 }
 
-void Emulator::ApplyCheats()
+void CgbEmulator::ApplyCheats()
 {
 	if (m_GamesharkTokens.empty())
 	{
@@ -1385,7 +1385,7 @@ void Emulator::ApplyCheats()
 	m_Ram->SetWorkRamBank(bank);
 }
 
-void Emulator::RebuildCheats()
+void CgbEmulator::RebuildCheats()
 {
 	m_GamesharkTokens.clear();
 	m_GameGenieTokens.clear();
@@ -1413,7 +1413,7 @@ void Emulator::RebuildCheats()
 	}
 }
 
-uint8_t Emulator::ApplyGameGenie(uint16_t address, uint8_t value) const
+uint8_t CgbEmulator::ApplyGameGenie(uint16_t address, uint8_t value) const
 {
 	for (const GameGenieToken& token : m_GameGenieTokens)
 	{
@@ -1426,27 +1426,27 @@ uint8_t Emulator::ApplyGameGenie(uint16_t address, uint8_t value) const
 	return value;
 }
 
-std::vector<CheatCode> Emulator::GetGamesharkCodes() const
+std::vector<CheatCode> CgbEmulator::GetGamesharkCodes() const
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	return m_GamesharkCodes;
 }
 
-void Emulator::SetGamesharkCodes(const std::vector<CheatCode>& codes)
+void CgbEmulator::SetGamesharkCodes(const std::vector<CheatCode>& codes)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_GamesharkCodes = codes;
 	RebuildCheats();
 }
 
-void Emulator::AddGamesharkCode(const CheatCode& code)
+void CgbEmulator::AddGamesharkCode(const CheatCode& code)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_GamesharkCodes.push_back(code);
 	RebuildCheats();
 }
 
-bool Emulator::UpdateGamesharkCode(size_t index, const std::string& name, const std::vector<std::string>& code)
+bool CgbEmulator::UpdateGamesharkCode(size_t index, const std::string& name, const std::vector<std::string>& code)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	if (index >= m_GamesharkCodes.size())
@@ -1460,7 +1460,7 @@ bool Emulator::UpdateGamesharkCode(size_t index, const std::string& name, const 
 	return true;
 }
 
-bool Emulator::RemoveGamesharkCode(size_t index)
+bool CgbEmulator::RemoveGamesharkCode(size_t index)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	if (index >= m_GamesharkCodes.size())
@@ -1473,7 +1473,7 @@ bool Emulator::RemoveGamesharkCode(size_t index)
 	return true;
 }
 
-bool Emulator::SetGamesharkCodeEnabled(size_t index, bool enabled)
+bool CgbEmulator::SetGamesharkCodeEnabled(size_t index, bool enabled)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	if (index >= m_GamesharkCodes.size())
@@ -1486,7 +1486,7 @@ bool Emulator::SetGamesharkCodeEnabled(size_t index, bool enabled)
 	return true;
 }
 
-void Emulator::LinkCableData(uint8_t data)
+void CgbEmulator::LinkCableData(uint8_t data)
 {
 	m_SerialData[0] = data;
 	m_SerialData[1] &= ~0x80;
@@ -1494,22 +1494,22 @@ void Emulator::LinkCableData(uint8_t data)
 	this->GetCpu()->RequestInterrupt(InterruptFlag::Serial);
 }
 
-const void* Emulator::GetScreenBuffer()
+const void* CgbEmulator::GetScreenBuffer()
 {
 	return m_Display->GetScreenBuffer();
 }
 
-int Emulator::GetScreenWidth()
+int CgbEmulator::GetScreenWidth()
 {
 	return m_Display->GetScreenWidth();
 }
 
-int Emulator::GetScreenHeight()
+int CgbEmulator::GetScreenHeight()
 {
 	return m_Display->GetScreenHeight();
 }
 
-void Emulator::SetSgbBorderEnabled(bool enabled)
+void CgbEmulator::SetSgbBorderEnabled(bool enabled)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_SgbBorderEnabled = enabled;
@@ -1520,7 +1520,7 @@ void Emulator::SetSgbBorderEnabled(bool enabled)
 	}
 }
 
-int Emulator::AddBreakpoint(const Breakpoint& breakpoint, std::string* error)
+int CgbEmulator::AddBreakpoint(const Breakpoint& breakpoint, std::string* error)
 {
 	ActiveBreakpoint active;
 	active.breakpoint = breakpoint;
@@ -1542,7 +1542,7 @@ int Emulator::AddBreakpoint(const Breakpoint& breakpoint, std::string* error)
 	return m_Breakpoints.back().breakpoint.id;
 }
 
-bool Emulator::UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error)
+bool CgbEmulator::UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error)
 {
 	DebugCondition condition;
 	if (!condition.Parse(breakpoint.condition, error))
@@ -1573,7 +1573,7 @@ bool Emulator::UpdateBreakpoint(const Breakpoint& breakpoint, std::string* error
 	return false;
 }
 
-bool Emulator::RemoveBreakpoint(int id)
+bool CgbEmulator::RemoveBreakpoint(int id)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	const auto removed = std::erase_if(m_Breakpoints, [id](const ActiveBreakpoint& active) { return active.breakpoint.id == id; });
@@ -1581,14 +1581,14 @@ bool Emulator::RemoveBreakpoint(int id)
 	return removed != 0;
 }
 
-void Emulator::ClearBreakpoints()
+void CgbEmulator::ClearBreakpoints()
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	m_Breakpoints.clear();
 	UpdateBreakpointFlags();
 }
 
-std::vector<Breakpoint> Emulator::GetBreakpoints() const
+std::vector<Breakpoint> CgbEmulator::GetBreakpoints() const
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
@@ -1602,7 +1602,7 @@ std::vector<Breakpoint> Emulator::GetBreakpoints() const
 	return breakpoints;
 }
 
-bool Emulator::ToggleBreakpoint(uint16_t address, int bank)
+bool CgbEmulator::ToggleBreakpoint(uint16_t address, int bank)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_EmulatorMutex);
@@ -1629,7 +1629,7 @@ bool Emulator::ToggleBreakpoint(uint16_t address, int bank)
 	return true;
 }
 
-void Emulator::UpdateBreakpointFlags()
+void CgbEmulator::UpdateBreakpointFlags()
 {
 	m_HasExecuteBreakpoints = false;
 	m_HasMemoryBreakpoints = false;
@@ -1652,7 +1652,7 @@ void Emulator::UpdateBreakpointFlags()
 	}
 }
 
-DebugCondition::Values Emulator::ConditionValues() const
+DebugCondition::Values CgbEmulator::ConditionValues() const
 {
 	DebugCondition::Values values;
 	values.af = m_Cpu->GetRegister(RegisterType16::REG_AF);
@@ -1664,7 +1664,7 @@ DebugCondition::Values Emulator::ConditionValues() const
 	return values;
 }
 
-bool Emulator::CheckExecuteBreakpoints(uint16_t pc)
+bool CgbEmulator::CheckExecuteBreakpoints(uint16_t pc)
 {
 	int bank = -1;
 	bool bank_read = false;
@@ -1720,7 +1720,7 @@ bool Emulator::CheckExecuteBreakpoints(uint16_t pc)
 	return true;
 }
 
-void Emulator::CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool write)
+void CgbEmulator::CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool write)
 {
 	int bank = -1;
 	bool bank_read = false;
@@ -1777,13 +1777,13 @@ void Emulator::CheckMemoryBreakpoints(uint16_t address, uint8_t value, bool writ
 	}
 }
 
-void Emulator::DebugStepInto()
+void CgbEmulator::DebugStepInto()
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	RequestDebugAdvanceLocked(AdvanceMode::StepInto, {});
 }
 
-void Emulator::DebugStepOver()
+void CgbEmulator::DebugStepOver()
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
@@ -1801,7 +1801,7 @@ void Emulator::DebugStepOver()
 	RequestDebugAdvanceLocked(length != 0 ? AdvanceMode::StepOver : AdvanceMode::StepInto, target);
 }
 
-void Emulator::DebugStepOut()
+void CgbEmulator::DebugStepOut()
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
@@ -1810,7 +1810,7 @@ void Emulator::DebugStepOut()
 	RequestDebugAdvanceLocked(AdvanceMode::StepOut, target);
 }
 
-void Emulator::DebugRunTo(uint16_t address, int bank)
+void CgbEmulator::DebugRunTo(uint16_t address, int bank)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
@@ -1820,7 +1820,7 @@ void Emulator::DebugRunTo(uint16_t address, int bank)
 	RequestDebugAdvanceLocked(AdvanceMode::RunTo, target);
 }
 
-void Emulator::DebugContinue()
+void CgbEmulator::DebugContinue()
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	if (!m_Paused)
@@ -1832,19 +1832,19 @@ void Emulator::DebugContinue()
 	Pause(false);
 }
 
-bool Emulator::IsDebugRunning() const
+bool CgbEmulator::IsDebugRunning() const
 {
 	std::lock_guard<std::mutex> lock(m_PauseMutex);
 	return !m_Paused || m_Advance != AdvanceMode::None;
 }
 
-int Emulator::GetBankAt(uint16_t address) const
+int CgbEmulator::GetBankAt(uint16_t address) const
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	return GetBankAtLocked(address);
 }
 
-int Emulator::GetBankAtLocked(uint16_t address) const
+int CgbEmulator::GetBankAtLocked(uint16_t address) const
 {
 	if (address < 0x8000 || (address >= 0xA000 && address < 0xC000))
 	{
@@ -1872,7 +1872,7 @@ int Emulator::GetBankAtLocked(uint16_t address) const
 	return 0;
 }
 
-std::vector<uint8_t> Emulator::PeekBus(uint16_t address, size_t count)
+std::vector<uint8_t> CgbEmulator::PeekBus(uint16_t address, size_t count)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
@@ -1890,7 +1890,7 @@ std::vector<uint8_t> Emulator::PeekBus(uint16_t address, size_t count)
 	return bytes;
 }
 
-void Emulator::SetDebugRegister(DebugRegister reg, uint16_t value)
+void CgbEmulator::SetDebugRegister(DebugRegister reg, uint16_t value)
 {
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 	switch (reg)
@@ -1904,7 +1904,7 @@ void Emulator::SetDebugRegister(DebugRegister reg, uint16_t value)
 	}
 }
 
-DebugState Emulator::GetDebugState() const
+DebugState CgbEmulator::GetDebugState() const
 {
 	DebugState state;
 	{

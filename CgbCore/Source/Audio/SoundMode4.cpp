@@ -2,7 +2,7 @@
 #include "RetroGBm/Audio/SoundMode4.h"
 #include "RetroGBm/VideoState.h"
 
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 
 #include "RetroGBm/Apu.h"
@@ -15,7 +15,7 @@ SoundMode4::SoundMode4(SoundContext* context) : SoundModeBase(0xFF1F, 64)
 
 void SoundMode4::Start()
 {
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
 
     if (Gbc)
     {

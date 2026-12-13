@@ -2,7 +2,7 @@
 #include "RetroGBm/Audio/SoundMode2.h"
 #include "RetroGBm/VideoState.h"
 
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 
 #include "RetroGBm/Apu.h"
@@ -17,7 +17,7 @@ void SoundMode2::Start()
 {
     m_Tick = 0;
 
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
     if (Gbc)
     {
         Length->Reset();

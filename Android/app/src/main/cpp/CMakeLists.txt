@@ -66,7 +66,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${EmulatorCoreSrcDir}/Disassembler.cpp
         ${EmulatorCoreSrcDir}/Display.cpp
         ${EmulatorCoreSrcDir}/Dma.cpp
-        ${EmulatorCoreSrcDir}/Emulator.cpp
+        ${EmulatorCoreSrcDir}/CgbEmulator.cpp
         ${EmulatorCoreSrcDir}/ExtendedInstructions.cpp
         ${EmulatorCoreSrcDir}/Instructions.cpp
         ${EmulatorCoreSrcDir}/Joypad.cpp

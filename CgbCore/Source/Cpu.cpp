@@ -1,7 +1,7 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cpu.h"
 #include "RetroGBm/VideoState.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Instructions.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 
@@ -11,7 +11,7 @@
 
 Cpu::Cpu()
 {
-	m_Cartridge = Emulator::Instance->GetCartridge();
+	m_Cartridge = CgbEmulator::Instance->GetCartridge();
 }
 
 Cpu::Cpu(BaseCartridge* cartridge) : m_Cartridge(cartridge)
@@ -399,11 +399,11 @@ void Cpu::HandleInterrupts()
 void Cpu::InterruptHandle()
 {
 	// 2 wait cycles
-	Emulator::Instance->Cycle(2);
+	CgbEmulator::Instance->Cycle(2);
 
 	// Push the higher byte of the program counter onto the stack
 	// If SP was $0000 it wraps to $FFFF, which is the IE register, so this write overwrites IE
-	Emulator::Instance->StackPush(ProgramCounter >> 8);
+	CgbEmulator::Instance->StackPush(ProgramCounter >> 8);
 
 	// The CPU picks which interrupt to service here, after the high byte push, so it sees the IE value that
 	// push may have just written. Verified on hardware by Mooneye acceptance/interrupts/ie_push
@@ -411,10 +411,10 @@ void Cpu::InterruptHandle()
 
 	// Push the lower byte of the program counter onto the stack
 	// If SP was $0001 this write lands on IE instead, but the interrupt has already been picked so it doesn't affect this dispatch
-	Emulator::Instance->StackPush(ProgramCounter & 0xFF);
+	CgbEmulator::Instance->StackPush(ProgramCounter & 0xFF);
 
 	// The 2 cycles for the pushes above
-	Emulator::Instance->Cycle(2);
+	CgbEmulator::Instance->Cycle(2);
 
 	if (pending)
 	{
@@ -432,8 +432,8 @@ void Cpu::InterruptHandle()
 	}
 
 	// Jump to the handler
-	Emulator::Instance->Cycle(1);
-	Emulator::Instance->SetHalt(false);
+	CgbEmulator::Instance->Cycle(1);
+	CgbEmulator::Instance->SetHalt(false);
 	m_InterruptMasterFlag = false;
 }
 

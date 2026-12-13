@@ -3,7 +3,7 @@
 #include "NullNetworkOutput.h"
 #include "NullSoundOutput.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cpu.h>
 #include <RetroGBm/Debugger.h>
 #include <RetroGBm/Disassembler.h>
@@ -24,7 +24,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator{ &display_output, &sound_output, &network_output };
+			CgbEmulator emulator{ &display_output, &sound_output, &network_output };
 
 			TestEmulator(std::initializer_list<std::pair<uint16_t, std::vector<uint8_t>>> code)
 			{
@@ -620,8 +620,8 @@ namespace CgbCoreTests
 			test.RunTo(0x150);
 
 			// Act
-			test.emulator.SetDebugRegister(Emulator::DebugRegister::PC, 0x0300);
-			test.emulator.SetDebugRegister(Emulator::DebugRegister::AF, 0x12FF);
+			test.emulator.SetDebugRegister(CgbEmulator::DebugRegister::PC, 0x0300);
+			test.emulator.SetDebugRegister(CgbEmulator::DebugRegister::AF, 0x12FF);
 
 			// Assert: F keeps only its top 4 bits
 			const DebugState state = test.emulator.GetDebugState();

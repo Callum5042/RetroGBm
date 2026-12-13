@@ -6,7 +6,7 @@
 #include <algorithm>
 
 #include <RetroGBm/Logger.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 
 namespace
 {
@@ -428,9 +428,9 @@ void WinNetworkOutput::ReceiveLoop(SOCKET peer)
 			received = 0;
 			m_BytesExchanged++;
 
-			if (Emulator::Instance != nullptr)
+			if (CgbEmulator::Instance != nullptr)
 			{
-				Emulator::Instance->LinkCableData(message[1]);
+				CgbEmulator::Instance->LinkCableData(message[1]);
 			}
 		}
 	}

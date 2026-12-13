@@ -61,18 +61,18 @@ public:
 	virtual void WriteBus(uint16_t address, uint8_t value) = 0;
 };
 
-class Emulator : public IBus
+class CgbEmulator : public IBus
 {
 	IDisplayOutput* m_DisplayOutput = nullptr;
 	ISoundOutput* m_SoundOutput = nullptr;
 	INetworkOutput* m_NetworkOutput = nullptr;
 
 public:
-	Emulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output);
-	Emulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* soundOutput);
-	virtual ~Emulator();
+	CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output);
+	CgbEmulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* soundOutput);
+	virtual ~CgbEmulator();
 
-	static Emulator* Instance;
+	static CgbEmulator* Instance;
 	bool LoadRom(const std::string& path);
 	bool LoadRom(const std::vector<uint8_t>& filedata);
 

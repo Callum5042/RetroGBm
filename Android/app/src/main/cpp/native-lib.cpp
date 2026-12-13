@@ -2,7 +2,7 @@
 #include <string>
 #include <fstream>
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cartridge/BaseCartridge.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/Joypad.h>
@@ -25,13 +25,13 @@ extern "C"
         ISoundOutput* sound_output = reinterpret_cast<ISoundOutput*>(soundOutputPtr);
         INetworkOutput* network_output = reinterpret_cast<INetworkOutput*>(networkOutputPtr);
 
-        return reinterpret_cast<jlong>(new Emulator(display_output, sound_output, network_output));
+        return reinterpret_cast<jlong>(new CgbEmulator(display_output, sound_output, network_output));
     }
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_loadRom(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->LoadRom(env->GetStringUTFChars(path, nullptr));
@@ -41,7 +41,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_tick(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->Tick();
@@ -51,7 +51,7 @@ extern "C"
     JNIEXPORT jintArray JNICALL
     Java_com_retrogbm_EmulatorWrapper_getVideoBuffer(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator == nullptr)
         {
             // Fill with red
@@ -75,7 +75,7 @@ extern "C"
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_pressButton(JNIEnv *env, jobject thiz, jlong emulator_ptr, jint button, jboolean state) {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->GetJoypad()->SetJoypad(static_cast<JoypadButton>(button), state);
@@ -85,7 +85,7 @@ extern "C"
     JNIEXPORT jstring JNICALL
     Java_com_retrogbm_EmulatorWrapper_cartridgeGetTitle(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator == nullptr)
         {
             return env->NewStringUTF("Emulator not loaded");
@@ -98,7 +98,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_stop(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->Stop();
@@ -108,7 +108,7 @@ extern "C"
     JNIEXPORT jboolean JNICALL
     Java_com_retrogbm_EmulatorWrapper_isRunning(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             return emulator->IsRunning();
@@ -120,7 +120,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_loadRomFromByteArray(JNIEnv *env, jobject thiz, jlong emulator_ptr, jbyteArray data)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             jsize length = env->GetArrayLength(data);
@@ -136,7 +136,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_saveState(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->SaveState(env->GetStringUTFChars(path, nullptr));
@@ -146,7 +146,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_loadState(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             try
@@ -163,7 +163,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setBatteryPath(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->SetBatteryPath(env->GetStringUTFChars(path, nullptr));
@@ -173,7 +173,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_pause(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->Pause(true);
@@ -183,7 +183,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_resume(JNIEnv *env, jobject thiz, jlong emulator_ptr)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->Pause(false);
@@ -193,7 +193,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setEmulationSpeedMultiplier(JNIEnv *env, jobject thiz, jlong emulator_ptr, jfloat speed)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->SetEmulationSpeedMultipler(speed);
@@ -203,7 +203,7 @@ extern "C"
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setRewinding(JNIEnv *env, jobject thiz, jlong emulator_ptr, jboolean rewinding)
     {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
             emulator->SetRewinding(rewinding);
@@ -238,7 +238,7 @@ extern "C"
     JNIEXPORT jobjectArray JNICALL
     Java_com_retrogbm_EmulatorWrapper_getCheatCodes(JNIEnv* env, jobject thiz, jlong emulator_ptr) {
 
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
 
         // Get C++ vector
         std::vector<CheatCode> codes = emulator->GetGamesharkCodes();
@@ -332,24 +332,24 @@ extern "C"
             env->DeleteLocalRef(cheatObj);
         }
 
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         emulator->SetGamesharkCodes(cppCodes);
     }
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setBootRom(JNIEnv *env, jobject thiz, jlong emulator_ptr, jboolean enabled) {
-        Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+        CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         emulator->SetBootRom(enabled);
     }
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setDmgColourisation(JNIEnv*, jobject, jlong emulator_ptr, jboolean enabled) {
-        if (auto emulator = reinterpret_cast<Emulator*>(emulator_ptr)) emulator->SetDmgColourisation(enabled);
+        if (auto emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr)) emulator->SetDmgColourisation(enabled);
     }
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_setSgbBorderEnabled(JNIEnv*, jobject, jlong emulator_ptr, jboolean enabled) {
-        if (auto emulator = reinterpret_cast<Emulator*>(emulator_ptr)) emulator->SetSgbBorderEnabled(enabled);
+        if (auto emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr)) emulator->SetSgbBorderEnabled(enabled);
     }
 }
 
@@ -375,13 +375,13 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_com_retrogbm_EmulatorWrapper_linkCableData(JNIEnv *env, jobject thiz, jlong emulator_ptr,
                                                 jbyte data) {
-    Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+    CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
     emulator->LinkCableData(data);
 }
 extern "C"
 JNIEXPORT void JNICALL
 Java_com_retrogbm_EmulatorWrapper_restart(JNIEnv *env, jobject thiz, jlong emulator_ptr) {
-    Emulator* emulator = reinterpret_cast<Emulator*>(emulator_ptr);
+    CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
     if (emulator->IsRunning()) {
         emulator->Restart();
     }

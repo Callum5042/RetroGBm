@@ -4,7 +4,7 @@
 #include "NullNetworkOutput.h"
 
 #include <RetroGBm/Cheats.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Ram.h>
 
 #include <vector>
@@ -209,7 +209,7 @@ namespace CheatsTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator(&display_output, &sound_output, &network_output);
+			CgbEmulator emulator(&display_output, &sound_output, &network_output);
 			emulator.LoadRom(rom);
 
 			// Act
@@ -231,7 +231,7 @@ namespace CheatsTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator(&display_output, &sound_output, &network_output);
+			CgbEmulator emulator(&display_output, &sound_output, &network_output);
 			const std::vector<CheatCode> codes = { { "Test", { "00A-17B-C49" }, true } };
 
 			// Act
@@ -257,7 +257,7 @@ namespace CheatsTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator(&display_output, &sound_output, &network_output);
+			CgbEmulator emulator(&display_output, &sound_output, &network_output);
 			emulator.LoadRom(rom);
 			emulator.SetGamesharkCodes({ { "Test", { "3E1-23F" }, true } });
 
@@ -276,7 +276,7 @@ namespace CheatsTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator(&display_output, &sound_output, &network_output);
+			CgbEmulator emulator(&display_output, &sound_output, &network_output);
 			emulator.SetFramePacingEnabled(false);
 			emulator.LoadRom(rom);
 
@@ -300,7 +300,7 @@ namespace CheatsTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator(&display_output, &sound_output, &network_output);
+			CgbEmulator emulator(&display_output, &sound_output, &network_output);
 			emulator.SetFramePacingEnabled(false);
 			emulator.LoadRom(rom);
 

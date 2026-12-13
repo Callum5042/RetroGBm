@@ -2,7 +2,7 @@
 #include "VideoTestFixture.h"
 #include "NullSoundOutput.h"
 #include "NullNetworkOutput.h"
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Dma.h>
 #include <RetroGBm/SaveStateHeader.h>
 #include <sstream>
@@ -136,7 +136,7 @@ public:
     }
     TEST_METHOD(HdmaTransfersOncePerHblankToSelectedBank)
     {
-        NullSoundOutput sound; Emulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound); emulator.SetFramePacingEnabled(false);
+        NullSoundOutput sound; CgbEmulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound); emulator.SetFramePacingEnabled(false);
         emulator.WriteBus(0xC000, 42); emulator.WriteBus(0xC010, 84); emulator.WriteIO(0xFF4F, 1);
         emulator.WriteIO(0xFF51, 0xC0); emulator.WriteIO(0xFF52, 0); emulator.WriteIO(0xFF53, 0); emulator.WriteIO(0xFF54, 0); emulator.WriteIO(0xFF55, 0x81);
         emulator.Cycle(63); Assert::AreEqual(42, int(emulator.GetPpu()->ReadVideoRam(0x8000, 1)));
@@ -145,14 +145,14 @@ public:
     }
     TEST_METHOD(DoubleSpeedPreparationDoesNotChangePpuClock)
     {
-        NullSoundOutput sound; Emulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound); emulator.SetFramePacingEnabled(false);
+        NullSoundOutput sound; CgbEmulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound); emulator.SetFramePacingEnabled(false);
         emulator.WriteIO(0xFF4D, 1); Assert::IsFalse(emulator.IsDoubleSpeedMode()); emulator.Cycle(10);
         Assert::AreEqual(40, int(emulator.GetPpu()->GetDot())); emulator.SetSpeedMode(); Assert::IsTrue(emulator.IsDoubleSpeedMode());
         emulator.Cycle(10); Assert::AreEqual(60, int(emulator.GetPpu()->GetDot()));
     }
     TEST_METHOD(LegacyStatesRejectedBeforeMutation)
     {
-        NullSoundOutput sound; Emulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound);
+        NullSoundOutput sound; CgbEmulator emulator(std::make_unique<VideoTests::Cartridge>(), &sound);
         auto path = std::filesystem::temp_directory_path() / "RetroGBm-old-video.state";
         SaveStateHeader header; header.version = 1;
         { std::ofstream file(path, std::ios::binary); file.write(reinterpret_cast<const char*>(&header), sizeof(header)); }
@@ -162,7 +162,7 @@ public:
     }
     TEST_METHOD(SaveStateRestoresSpeedAndDmgColourPreference)
     {
-        Output output; NullSoundOutput sound; NullNetworkOutput network; Emulator emulator(&output, &sound, &network);
+        Output output; NullSoundOutput sound; NullNetworkOutput network; CgbEmulator emulator(&output, &sound, &network);
         emulator.SetFramePacingEnabled(false); emulator.LoadRom((RomRoot() / "cgb-acid2.gbc").string());
         emulator.SetDmgColourisation(false); emulator.WriteIO(0xFF4D, 1); emulator.SetSpeedMode(); emulator.Cycle(49);
         auto path = std::filesystem::temp_directory_path() / "RetroGBm-video-full.state";
@@ -183,7 +183,7 @@ public:
         {
             if (entry.path().extension() != ".gb") continue;
             ++tested;
-            Output output; NullSoundOutput sound; NullNetworkOutput network; Emulator emulator(&output, &sound, &network);
+            Output output; NullSoundOutput sound; NullNetworkOutput network; CgbEmulator emulator(&output, &sound, &network);
             emulator.SetFramePacingEnabled(false); emulator.LoadRom(entry.path().string());
             bool passed = false;
             for (int i = 0; i < 3000000; ++i)
@@ -213,7 +213,7 @@ public:
     {
         for (const auto* name : { "dmg-acid2.gb", "cgb-acid2.gbc" })
         {
-            Output output; NullSoundOutput sound; NullNetworkOutput network; Emulator emulator(&output, &sound, &network);
+            Output output; NullSoundOutput sound; NullNetworkOutput network; CgbEmulator emulator(&output, &sound, &network);
             emulator.SetFramePacingEnabled(false); Assert::IsTrue(emulator.LoadRom((RomRoot() / name).string()));
             for (int i = 0; i < 3000000 && output.frames < 60; ++i) emulator.Tick();
             Assert::IsTrue(output.frames >= 60);

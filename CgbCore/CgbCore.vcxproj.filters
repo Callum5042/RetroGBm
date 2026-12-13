@@ -30,7 +30,7 @@
     <ClInclude Include="Include\RetroGBm\Dma.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="Include\RetroGBm\Emulator.h">
+    <ClInclude Include="Include\RetroGBm\CgbEmulator.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="Include\RetroGBm\ExtendedInstructions.h">
@@ -527,7 +527,7 @@
     <ClCompile Include="Source\Disassembler.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Source\Emulator.cpp">
+    <ClCompile Include="Source\CgbEmulator.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Instructions.cpp">

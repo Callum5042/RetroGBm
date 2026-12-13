@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-class Emulator;
+class CgbEmulator;
 
 // The debugger's code listing: the instructions around PC, decoded from the bus as it is mapped now.
 // A child window that paints itself. Clicking the margin or pressing F9 asks the parent to toggle a
@@ -24,7 +24,7 @@ public:
 	inline HWND GetHwnd() const { return m_Hwnd; }
 
 	// What to show: the game paused at state, running since its last pause, or nothing loaded (null emulator)
-	void SetState(Emulator* emulator, const DebugState* state, bool running, const std::vector<Breakpoint>& breakpoints);
+	void SetState(CgbEmulator* emulator, const DebugState* state, bool running, const std::vector<Breakpoint>& breakpoints);
 
 	// Shows an address with the cursor on it
 	void GoTo(uint16_t address);
@@ -38,7 +38,7 @@ public:
 	std::wstring GetCursorText() const;
 
 	// Bank for an execute breakpoint at an address: the ROM bank mapped there now, or any bank elsewhere
-	static int BreakpointBank(Emulator* emulator, uint16_t address);
+	static int BreakpointBank(CgbEmulator* emulator, uint16_t address);
 
 	// WM_COMMAND notification codes sent to the parent
 	static const int NotifyToggleBreakpoint = 0x100;
@@ -53,7 +53,7 @@ private:
 	int m_RowHeight = 20;
 
 	// From the debugger window
-	Emulator* m_Emulator = nullptr;
+	CgbEmulator* m_Emulator = nullptr;
 	bool m_Running = false;
 	bool m_HasState = false;
 	uint16_t m_Pc = 0;

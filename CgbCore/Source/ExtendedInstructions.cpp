@@ -1,6 +1,6 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/ExtendedInstructions.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cpu.h"
 
 void CB::ShiftRightLogically(EmulatorContext* context, RegisterType8 reg)
@@ -23,12 +23,12 @@ void CB::ShiftRightLogicallyIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t bit0 = (data & 0x1);
 	uint8_t result = data >> 1;
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -61,7 +61,7 @@ void CB::RotateRightIndirectHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = data >> 1;
 	uint8_t bit0 = (data & 0x1);
@@ -69,7 +69,7 @@ void CB::RotateRightIndirectHL(EmulatorContext* context)
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);
 	result |= (carry_flag ? 0b10000000 : 0);
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -101,14 +101,14 @@ void CB::RotateLeftIndirectHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);
 
 	uint8_t result = data << 1;
 	result |= (carry_flag ? 1 : 0);
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -137,11 +137,11 @@ void CB::SwapIndirectHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = ((value & 0x0F) << 4) | ((value & 0xF0) >> 4);
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -179,7 +179,7 @@ void CB::RotateRightCarryIndirectHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = value >> 1;
 	if ((value & 1) == 1)
@@ -193,7 +193,7 @@ void CB::RotateRightCarryIndirectHL(EmulatorContext* context)
 	}
 
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -230,7 +230,7 @@ void CB::RotateLeftCarryIndirectHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = (value << 1) & 0xff;
 	if ((value & (1 << 7)) != 0)
@@ -244,7 +244,7 @@ void CB::RotateLeftCarryIndirectHL(EmulatorContext* context)
 	}
 
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -269,7 +269,7 @@ void CB::BitIndirectHL(EmulatorContext* context, uint8_t bit)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool set = (value >> bit) & 0x1;
 
@@ -294,11 +294,11 @@ void CB::SetIndirectHL(EmulatorContext* context, uint8_t bit)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = value | (1 << bit);
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 2;
 }
@@ -317,11 +317,11 @@ void CB::ResetIndirectHL(EmulatorContext* context, uint8_t bit)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = value & ~(1 << bit);
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 2;
 }
@@ -345,11 +345,11 @@ void CB::ShiftLeftArithmeticallyIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = (value << 1) & 0xff;
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
@@ -378,12 +378,12 @@ void CB::ShiftRightArithmeticallyIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = (value >> 1) | (value & (1 << 7));
 
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);

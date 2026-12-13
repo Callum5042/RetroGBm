@@ -4,7 +4,7 @@
 #include "NullSoundOutput.h"
 #include "VideoTestFixture.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/RewindBuffer.h>
 #include <RetroGBm/SaveStateHeader.h>
 
@@ -35,7 +35,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator{ &display_output, &sound_output, &network_output };
+			CgbEmulator emulator{ &display_output, &sound_output, &network_output };
 
 			TestEmulator()
 			{
@@ -150,7 +150,7 @@ namespace CgbCoreTests
 		{
 			// Arrange - save as soon as a rewind state is taken, so both hold the same moment
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			test.TickUntilStateCount(20);
 
 			auto expected = std::filesystem::temp_directory_path() / "RetroGBm-rewind-expected.state";
@@ -180,7 +180,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			test.TickUntilStateCount(3);
 
 			// Act
@@ -201,7 +201,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			test.TickUntilStateCount(3);
 
 			// Act

@@ -6,7 +6,7 @@
 
 #include <RetroGBm/Cartridge/CartridgeMBC2.h>
 #include <RetroGBm/Cpu.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -234,7 +234,7 @@ namespace CgbCoreTests
 				NullDisplayOutput display;
 				NullSoundOutput sound;
 				NullNetworkOutput network;
-				Emulator emulator(&display, &sound, &network);
+				CgbEmulator emulator(&display, &sound, &network);
 				emulator.SetFramePacingEnabled(false);
 				emulator.SetBatteryPath(battery_path.string());
 

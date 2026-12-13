@@ -2,11 +2,11 @@
 #include "RetroGBm/Joypad.h"
 #include "RetroGBm/VideoState.h"
 #include "RetroGBm/Cpu.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 
 Joypad::Joypad()
 {
-	m_Cpu = Emulator::Instance->GetCpu();
+	m_Cpu = CgbEmulator::Instance->GetCpu();
 }
 
 Joypad::Joypad(Cpu* cpu) : m_Cpu(cpu)

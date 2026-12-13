@@ -2,7 +2,7 @@
 
 #include <windowsx.h>
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Disassembler.h>
 
 #include <algorithm>
@@ -217,13 +217,13 @@ void DisassemblyView::Create(HWND parent, int id, HFONT mono_font)
 	UpdateScrollBar();
 }
 
-int DisassemblyView::BreakpointBank(Emulator* emulator, uint16_t address)
+int DisassemblyView::BreakpointBank(CgbEmulator* emulator, uint16_t address)
 {
 	// ROM is the code that moves between banks. Code run from RAM stops in any bank.
 	return address < 0x8000 ? emulator->GetBankAt(address) : -1;
 }
 
-void DisassemblyView::SetState(Emulator* emulator, const DebugState* state, bool running, const std::vector<Breakpoint>& breakpoints)
+void DisassemblyView::SetState(CgbEmulator* emulator, const DebugState* state, bool running, const std::vector<Breakpoint>& breakpoints)
 {
 	const bool new_game = emulator != m_Emulator;
 	const bool was_running = m_Running;

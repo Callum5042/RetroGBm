@@ -1,13 +1,13 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Dma.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Display.h"
 #include "RetroGBm/Ppu.h"
 #include "RetroGBm/VideoState.h"
 
 Dma::Dma()
 {
-	m_Ppu = Emulator::Instance->GetPpu();
+	m_Ppu = CgbEmulator::Instance->GetPpu();
 
 	Reset();
 }
@@ -73,7 +73,7 @@ void Dma::Tick()
 		return;
 	}
 
-	uint8_t data = Emulator::Instance->ReadBusDirect((context.value * 0x100) + context.byte);
+	uint8_t data = CgbEmulator::Instance->ReadBusDirect((context.value * 0x100) + context.byte);
 	m_Ppu->WriteOamDma(context.byte, data);
 
 	context.byte++;
@@ -93,14 +93,14 @@ void Dma::TransferBlock()
 {
 	for (int i = 0; i < 16; ++i)
 	{
-		m_Ppu->WriteVideoRamDma(0x8000 | (m_DmaDest & 0x1FFF), Emulator::Instance->ReadBusWithoutBreakpoints(m_DmaSrc++));
+		m_Ppu->WriteVideoRamDma(0x8000 | (m_DmaDest & 0x1FFF), CgbEmulator::Instance->ReadBusWithoutBreakpoints(m_DmaSrc++));
 		m_DmaDest = (m_DmaDest + 1) & 0x1FFF;
 	}
 
 	m_Length -= 16;
 	m_Source = m_DmaSrc;
 	m_Destination = m_DmaDest;
-	m_StallCycles += Emulator::Instance->IsDoubleSpeedMode() ? 16 : 8;
+	m_StallCycles += CgbEmulator::Instance->IsDoubleSpeedMode() ? 16 : 8;
 
 	if (!m_Length)
 	{
@@ -116,11 +116,11 @@ void Dma::RunGDMA(bool previous_active)
 		m_DmaDest = m_Destination;
 
 		// Peform a general purpose DMA right now
-		if (!m_HBlankMode || !Emulator::Instance->GetDisplay()->IsLcdEnabled())
+		if (!m_HBlankMode || !CgbEmulator::Instance->GetDisplay()->IsLcdEnabled())
 		{
 			while (m_Active) TransferBlock();
 		}
-		else if (Emulator::Instance->GetDisplay()->GetLcdMode() == LcdMode::HBlank && Emulator::Instance->GetDisplay()->Read(0xFF44) < 144)
+		else if (CgbEmulator::Instance->GetDisplay()->GetLcdMode() == LcdMode::HBlank && CgbEmulator::Instance->GetDisplay()->Read(0xFF44) < 144)
 		{
 			RunHDMA();
 		}

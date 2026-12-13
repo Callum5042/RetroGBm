@@ -1,7 +1,7 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Instructions.h"
 #include "RetroGBm/ExtendedInstructions.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cpu.h"
 #include <exception>
 using namespace Op;
@@ -14,7 +14,7 @@ void Op::Nop(EmulatorContext* context)
 void Op::Stop(EmulatorContext* context)
 {
 	context->cpu->ProgramCounter += 2;
-	Emulator::Instance->SetSpeedMode();
+	CgbEmulator::Instance->SetSpeedMode();
 }
 
 void Op::Halt(EmulatorContext* context)
@@ -24,7 +24,7 @@ void Op::Halt(EmulatorContext* context)
 	Cpu* cpu = context->cpu;
 	if (cpu->GetInterruptMasterFlag())
 	{
-		Emulator::Instance->SetHalt(true);
+		CgbEmulator::Instance->SetHalt(true);
 	}
 	else
 	{
@@ -33,12 +33,12 @@ void Op::Halt(EmulatorContext* context)
 
 		if ((interrupt_enables & interrupt_flags & 0x1F) == 0)
 		{
-			Emulator::Instance->SetHalt(true);
-			Emulator::Instance->m_HaltNoJump = true;
+			CgbEmulator::Instance->SetHalt(true);
+			CgbEmulator::Instance->m_HaltNoJump = true;
 		}
 		else
 		{
-			Emulator::Instance->m_HaltBug = true;
+			CgbEmulator::Instance->m_HaltBug = true;
 		}
 	}
 }
@@ -58,30 +58,30 @@ void Op::DisableInterrupts(EmulatorContext* context)
 void Op::JumpN16(EmulatorContext* context)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 	uint16_t data = low | (high << 8);
 
 	context->cpu->ProgramCounter = data;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::JumpFlagN16(EmulatorContext* context, CpuFlag flag, bool condition)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 	uint16_t data = low | (high << 8);
 
 	bool enabled = context->cpu->GetFlag(flag);
 	if (enabled == condition)
 	{
 		context->cpu->ProgramCounter = data;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 	}
 	else
 	{
@@ -98,12 +98,12 @@ void Op::JumpHL(EmulatorContext* context)
 void Op::JumpRelativeN8(EmulatorContext* context)
 {
 	int8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = static_cast<int16_t>(context->cpu->ProgramCounter + data + 2);
 
 	context->cpu->ProgramCounter = address;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::XorR8(EmulatorContext* context, RegisterType8 type)
@@ -124,7 +124,7 @@ void Op::XorR8(EmulatorContext* context, RegisterType8 type)
 void Op::XorN8(EmulatorContext* context)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t reg_a = context->cpu->GetRegister(RegisterType8::REG_A);
 
@@ -142,7 +142,7 @@ void Op::XorR16(EmulatorContext* context, RegisterType16 type)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t reg_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = reg_a ^ data;
@@ -166,7 +166,7 @@ void Op::LoadR8(EmulatorContext* context, RegisterType8 reg1, RegisterType8 reg2
 void Op::LoadN8(EmulatorContext* context, RegisterType8 type)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(type, data);
 	context->cpu->ProgramCounter += 2;
@@ -175,10 +175,10 @@ void Op::LoadN8(EmulatorContext* context, RegisterType8 type)
 void Op::LoadN16(EmulatorContext* context, RegisterType16 type)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t result = (high << 8) | low;
 
@@ -189,10 +189,10 @@ void Op::LoadN16(EmulatorContext* context, RegisterType16 type)
 void Op::LoadIndirectSP(EmulatorContext* context)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = (high << 8) | low;
 
@@ -201,10 +201,10 @@ void Op::LoadIndirectSP(EmulatorContext* context)
 	uint8_t data_high = (data >> 8) & 0xFF;
 
 	context->bus->WriteBus(address + 0, data_low);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->bus->WriteBus(address + 1, data_high);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 3;
 }
@@ -212,7 +212,7 @@ void Op::LoadIndirectSP(EmulatorContext* context)
 void Op::LoadHLFromSP(EmulatorContext* context)
 {
 	uint16_t data = context->cpu->GetRegister(RegisterType16::REG_HL);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType16::REG_SP, data);
 
@@ -224,7 +224,7 @@ void Op::LoadHLFromSPRelative(EmulatorContext* context)
 	uint16_t reg_data = context->cpu->GetRegister(RegisterType16::REG_SP);
 
 	int8_t data = static_cast<int8_t>(context->bus->ReadBus(context->cpu->ProgramCounter + 1));
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t result = data + reg_data;
 	context->cpu->SetRegister(RegisterType16::REG_HL, result);
@@ -235,7 +235,7 @@ void Op::LoadHLFromSPRelative(EmulatorContext* context)
 	context->cpu->SetFlag(CpuFlag::Carry, (((reg_data & 0xff) + (data & 0xff)) & 0x100) != 0);
 
 	context->cpu->ProgramCounter += 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::StoreIncrementHL(EmulatorContext* context)
@@ -243,7 +243,7 @@ void Op::StoreIncrementHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->cpu->GetRegister(RegisterType8::REG_A);
 	context->bus->WriteBus(address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType16::REG_HL, address + 1);
 	context->cpu->ProgramCounter += 1;
@@ -254,7 +254,7 @@ void Op::StoreDecrementHL(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->cpu->GetRegister(RegisterType8::REG_A);
 	context->bus->WriteBus(address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType16::REG_HL, address - 1);
 	context->cpu->ProgramCounter += 1;
@@ -264,7 +264,7 @@ void Op::LoadIncrementHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType8::REG_A, data);
 	context->cpu->SetRegister(RegisterType16::REG_HL, address + 1);
@@ -275,7 +275,7 @@ void Op::LoadDecrementHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType8::REG_A, data);
 	context->cpu->SetRegister(RegisterType16::REG_HL, address - 1);
@@ -285,15 +285,15 @@ void Op::LoadDecrementHL(EmulatorContext* context)
 void Op::StoreIndirectR8(EmulatorContext* context, RegisterType8 reg)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
 	uint8_t data = context->cpu->GetRegister(reg);
 	context->bus->WriteBus(address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 3;
 }
@@ -301,14 +301,14 @@ void Op::StoreIndirectR8(EmulatorContext* context, RegisterType8 reg)
 void Op::LoadIndirectR8(EmulatorContext* context, RegisterType8 reg)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(reg, data);
 	context->cpu->ProgramCounter += 3;
@@ -318,12 +318,12 @@ void Op::StoreIO(EmulatorContext* context)
 {
 	// 0xFF00 is the start of the hardware registers
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t reg_data = context->cpu->GetRegister(RegisterType8::REG_A);
 
 	context->bus->WriteBus(0xFF00 + data, reg_data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 2;
 }
@@ -332,10 +332,10 @@ void Op::LoadIO(EmulatorContext* context)
 {
 	// 0xFF00 is the start of the hardware registers
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = context->bus->ReadBus(0xFF00 + data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(RegisterType8::REG_A, result);
 	context->cpu->ProgramCounter += 2;
@@ -346,7 +346,7 @@ void Op::StoreR8(EmulatorContext* context, RegisterType8 reg, RegisterType16 reg
 	uint8_t data = context->cpu->GetRegister(reg);
 	uint16_t address = context->cpu->GetRegister(reg_pointer);
 	context->bus->WriteBus(address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 1;
 }
@@ -354,11 +354,11 @@ void Op::StoreR8(EmulatorContext* context, RegisterType8 reg, RegisterType16 reg
 void Op::StoreN8(EmulatorContext* context, RegisterType16 reg_pointer)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = context->cpu->GetRegister(reg_pointer);
 	context->bus->WriteBus(address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 2;
 }
@@ -367,7 +367,7 @@ void Op::LoadIndirectR16(EmulatorContext* context, RegisterType8 reg, RegisterTy
 {
 	uint16_t address = context->cpu->GetRegister(reg_pointer);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetRegister(reg, data);
 	context->cpu->ProgramCounter += 1;
@@ -378,7 +378,7 @@ void Op::StoreIndirectAC(EmulatorContext* context)
 	uint8_t data = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint16_t address = context->cpu->GetRegister(RegisterType8::REG_C);
 	context->bus->WriteBus(0xFF00 + address, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 1;
 }
@@ -388,7 +388,7 @@ void Op::LoadIndirectAC(EmulatorContext* context)
 	uint16_t address = context->cpu->GetRegister(RegisterType8::REG_C);
 	uint8_t data = context->bus->ReadBus(0xFF00 + address);
 	context->cpu->SetRegister(RegisterType8::REG_A, data);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 1;
 }
@@ -412,7 +412,7 @@ void Op::AddR8(EmulatorContext* context, RegisterType8 reg)
 void Op::AddN8(EmulatorContext* context)
 {
 	uint8_t result_b = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint16_t result = result_a + result_b;
@@ -446,7 +446,7 @@ void Op::SubIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_b = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint16_t result = result_a - result_b;
@@ -462,7 +462,7 @@ void Op::SubIndirectHL(EmulatorContext* context)
 void Op::SubN8(EmulatorContext* context)
 {
 	uint8_t result_b = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint16_t result = result_a - result_b;
@@ -479,7 +479,7 @@ void Op::AddIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_b = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint16_t result = result_a + result_b;
@@ -496,10 +496,10 @@ void Op::AddIndirectHL(EmulatorContext* context)
 void Op::AddSP(EmulatorContext* context)
 {
 	int8_t data = static_cast<int8_t>(context->bus->ReadBus(context->cpu->ProgramCounter + 1));
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t reg_sp = context->cpu->GetRegister(RegisterType16::REG_SP);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t result = reg_sp + data;
 	context->cpu->SetRegister(RegisterType16::REG_SP, result);
@@ -510,7 +510,7 @@ void Op::AddSP(EmulatorContext* context)
 	context->cpu->SetFlag(CpuFlag::Carry, (((reg_sp & 0xff) + (data & 0xff)) & 0x100) != 0);
 
 	context->cpu->ProgramCounter += 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::AddR16(EmulatorContext* context, RegisterType16 reg)
@@ -526,7 +526,7 @@ void Op::AddR16(EmulatorContext* context, RegisterType16 reg)
 	context->cpu->SetFlag(CpuFlag::HalfCarry, (result_a & 0xFFF) + (result_b & 0xFFF) > 0xFFF);
 
 	context->cpu->ProgramCounter += 1;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::IncR8(EmulatorContext* context, RegisterType8 reg)
@@ -560,22 +560,22 @@ void Op::CallN16(EmulatorContext* context)
 	context->cpu->StackPointer -= 2;
 
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t pc_high = (context->cpu->ProgramCounter + 3) >> 8;
 	uint8_t pc_low = (context->cpu->ProgramCounter + 3) & 0xFF;
 
 	context->bus->WriteBus(context->cpu->StackPointer + 1, pc_high);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->bus->WriteBus(context->cpu->StackPointer + 0, pc_low);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter = address;
 }
@@ -583,27 +583,27 @@ void Op::CallN16(EmulatorContext* context)
 void Op::CallN16FlagNotSet(EmulatorContext* context, CpuFlag flag)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
 
 	bool flag_result = context->cpu->GetFlag(flag);
 	if (!flag_result)
 	{
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 		context->cpu->StackPointer -= 2;
 
 		uint8_t pc_high = (context->cpu->ProgramCounter + 3) >> 8;
 		uint8_t pc_low = (context->cpu->ProgramCounter + 3) & 0xFF;
 
 		context->bus->WriteBus(context->cpu->StackPointer + 1, pc_high);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		context->bus->WriteBus(context->cpu->StackPointer + 0, pc_low);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		context->cpu->ProgramCounter = address;
 	}
@@ -616,25 +616,25 @@ void Op::CallN16FlagNotSet(EmulatorContext* context, CpuFlag flag)
 void Op::CallN16FlagSet(EmulatorContext* context, CpuFlag flag)
 {
 	uint8_t low = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->ProgramCounter + 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool flag_result = context->cpu->GetFlag(flag);
 	if (flag_result)
 	{
 		context->cpu->StackPointer -= 2;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint8_t pc_high = (context->cpu->ProgramCounter + 3) >> 8;
 		uint8_t pc_low = (context->cpu->ProgramCounter + 3) & 0xFF;
 
 		context->bus->WriteBus(context->cpu->StackPointer + 1, pc_high);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		context->bus->WriteBus(context->cpu->StackPointer + 0, pc_low);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint16_t address = low | (high << 8);
 		context->cpu->ProgramCounter = address;
@@ -648,13 +648,13 @@ void Op::CallN16FlagSet(EmulatorContext* context, CpuFlag flag)
 void Op::Return(EmulatorContext* context)
 {
 	context->cpu->StackPointer += 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->StackPointer - 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t low = context->bus->ReadBus(context->cpu->StackPointer - 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
 	context->cpu->ProgramCounter = address;
@@ -663,13 +663,13 @@ void Op::Return(EmulatorContext* context)
 void Op::ReturnInterrupt(EmulatorContext* context)
 {
 	context->cpu->StackPointer += 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->StackPointer - 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t low = context->bus->ReadBus(context->cpu->StackPointer - 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = low | (high << 8);
 	context->cpu->m_InterruptMasterFlag = true;
@@ -694,7 +694,7 @@ void Op::CompareR8(EmulatorContext* context, RegisterType8 reg)
 void Op::CompareN8(EmulatorContext* context)
 {
 	uint8_t value = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t data = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = data - value;
@@ -711,7 +711,7 @@ void Op::CompareIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t value = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t data = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = data - value;
@@ -727,17 +727,17 @@ void Op::CompareIndirectHL(EmulatorContext* context)
 void Op::PushR16(EmulatorContext* context, RegisterType16 reg)
 {
 	context->cpu->StackPointer -= 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t address = context->cpu->GetRegister(reg);
 	uint8_t high = address >> 8;
 	uint8_t low = address & 0xFF;
 
 	context->bus->WriteBus(context->cpu->StackPointer + 1, high);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->bus->WriteBus(context->cpu->StackPointer + 0, low);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter += 1;
 }
@@ -747,10 +747,10 @@ void Op::PopR16(EmulatorContext* context, RegisterType16 reg)
 	context->cpu->StackPointer += 2;
 
 	uint8_t low = context->bus->ReadBus(context->cpu->StackPointer - 2);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t high = context->bus->ReadBus(context->cpu->StackPointer - 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint16_t data = high << 8 | low;
 	context->cpu->SetRegister(reg, data);
@@ -763,7 +763,7 @@ void Op::IncR16(EmulatorContext* context, RegisterType16 reg)
 	context->cpu->SetRegister(reg, data + 1);
 
 	context->cpu->ProgramCounter += 1;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::DecR16(EmulatorContext* context, RegisterType16 reg)
@@ -772,19 +772,19 @@ void Op::DecR16(EmulatorContext* context, RegisterType16 reg)
 	context->cpu->SetRegister(reg, data - 1);
 
 	context->cpu->ProgramCounter += 1;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 }
 
 void Op::DecIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = data - 1;
 
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Subtraction, true);
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
@@ -797,11 +797,11 @@ void Op::IncIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t data = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result = data + 1;
 	context->bus->WriteBus(address, result);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->SetFlag(CpuFlag::Subtraction, false);
 	context->cpu->SetFlag(CpuFlag::Zero, result == 0);
@@ -813,14 +813,14 @@ void Op::IncIndirectHL(EmulatorContext* context)
 void Op::JumpRelativeFlagNotSet(EmulatorContext* context, CpuFlag flag)
 {
 	int8_t data = static_cast<int8_t>(context->bus->ReadBus(context->cpu->ProgramCounter + 1));
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool flag_result = context->cpu->GetFlag(flag);
 	if (!flag_result)
 	{
 		uint16_t address = static_cast<int16_t>(context->cpu->ProgramCounter + data + 2);
 		context->cpu->ProgramCounter = address;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 	}
 	else
 	{
@@ -831,14 +831,14 @@ void Op::JumpRelativeFlagNotSet(EmulatorContext* context, CpuFlag flag)
 void Op::JumpRelativeFlagSet(EmulatorContext* context, CpuFlag flag)
 {
 	int8_t data = static_cast<int8_t>(context->bus->ReadBus(context->cpu->ProgramCounter + 1));
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool flag_result = context->cpu->GetFlag(flag);
 	if (flag_result)
 	{
 		uint16_t address = static_cast<int16_t>(context->cpu->ProgramCounter + data + 2);
 		context->cpu->ProgramCounter = address;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 	}
 	else
 	{
@@ -865,7 +865,7 @@ void Op::OrR8(EmulatorContext* context, RegisterType8 reg)
 void Op::OrN8(EmulatorContext* context)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = result_a | data;
@@ -883,7 +883,7 @@ void Op::OrHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_r = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = result_a | result_r;
@@ -916,7 +916,7 @@ void Op::AndIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_r = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = result_a & result_r;
@@ -933,7 +933,7 @@ void Op::AndIndirectHL(EmulatorContext* context)
 void Op::AndN8(EmulatorContext* context)
 {
 	uint8_t result_r = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	uint8_t result = result_a & result_r;
@@ -986,7 +986,7 @@ void Op::RotateRegisterLeftA(EmulatorContext* context)
 void Op::ExtendedPrefix(EmulatorContext* context)
 {
 	uint8_t extended_op = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	switch (extended_op)
 	{
@@ -1830,7 +1830,7 @@ void Op::ExtendedPrefix(EmulatorContext* context)
 void Op::AddCarryN8(EmulatorContext* context)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);
 	uint8_t reg = context->cpu->GetRegister(RegisterType8::REG_A);
@@ -1851,7 +1851,7 @@ void Op::AddCarryN8(EmulatorContext* context)
 void Op::SubCarryN8(EmulatorContext* context)
 {
 	uint8_t data = context->bus->ReadBus(context->cpu->ProgramCounter + 1);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);
 	uint8_t reg = context->cpu->GetRegister(RegisterType8::REG_A);
@@ -1871,18 +1871,18 @@ void Op::SubCarryN8(EmulatorContext* context)
 void Op::ReturnFlagNotSet(EmulatorContext* context, CpuFlag flag)
 {
 	bool flag_result = context->cpu->GetFlag(flag);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	if (!flag_result)
 	{
 		context->cpu->StackPointer += 2;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint8_t high = context->bus->ReadBus(context->cpu->StackPointer - 1);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint8_t low = context->bus->ReadBus(context->cpu->StackPointer - 2);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint16_t address = high << 8 | low;
 		context->cpu->ProgramCounter = address;
@@ -1896,18 +1896,18 @@ void Op::ReturnFlagNotSet(EmulatorContext* context, CpuFlag flag)
 void Op::ReturnFlagSet(EmulatorContext* context, CpuFlag flag)
 {
 	bool flag_result = context->cpu->GetFlag(flag);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	if (flag_result)
 	{
 		context->cpu->StackPointer += 2;
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint8_t high = context->bus->ReadBus(context->cpu->StackPointer - 1);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint8_t low = context->bus->ReadBus(context->cpu->StackPointer - 2);
-		Emulator::Instance->Cycle(1);
+		CgbEmulator::Instance->Cycle(1);
 
 		uint16_t address = high << 8 | low;
 		context->cpu->ProgramCounter = address;
@@ -1985,16 +1985,16 @@ void Op::SetCarryFlag(EmulatorContext* context)
 void Op::Rst(EmulatorContext* context, uint8_t offset)
 {
 	context->cpu->StackPointer -= 2;
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t pc_high = (context->cpu->ProgramCounter + 1) >> 8;
 	uint8_t pc_low = (context->cpu->ProgramCounter + 1) & 0xFF;
 
 	context->bus->WriteBus(context->cpu->StackPointer + 1, pc_high);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->bus->WriteBus(context->cpu->StackPointer + 0, pc_low);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	context->cpu->ProgramCounter = offset;
 }
@@ -2031,7 +2031,7 @@ void Op::AddCarryIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_b = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);
@@ -2069,7 +2069,7 @@ void Op::SubCarryIndirectHL(EmulatorContext* context)
 {
 	uint16_t address = context->cpu->GetRegister(RegisterType16::REG_HL);
 	uint8_t result_b = context->bus->ReadBus(address);
-	Emulator::Instance->Cycle(1);
+	CgbEmulator::Instance->Cycle(1);
 
 	uint8_t result_a = context->cpu->GetRegister(RegisterType8::REG_A);
 	bool carry_flag = context->cpu->GetFlag(CpuFlag::Carry);

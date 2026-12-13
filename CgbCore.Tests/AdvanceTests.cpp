@@ -3,7 +3,7 @@
 #include "NullNetworkOutput.h"
 #include "NullSoundOutput.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cpu.h>
 
 #include <vector>
@@ -20,7 +20,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator{ &display_output, &sound_output, &network_output };
+			CgbEmulator emulator{ &display_output, &sound_output, &network_output };
 
 			TestEmulator()
 			{
@@ -37,7 +37,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.Pause(true);
 			const uint16_t pc = emulator.GetCpu()->ProgramCounter;
 
@@ -55,7 +55,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 
 			// Act
 			emulator.StepAdvance();
@@ -71,7 +71,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.Pause(true);
 
 			// Act - each Tick is one instruction; a frame is well under 20000 NOPs
@@ -101,7 +101,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.Pause(true);
 
 			auto advance_frame = [&emulator]

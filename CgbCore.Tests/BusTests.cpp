@@ -3,7 +3,7 @@
 #include "NullNetworkOutput.h"
 #include "NullSoundOutput.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/Ram.h>
 
@@ -36,7 +36,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator{ &display_output, &sound_output, &network_output };
+			CgbEmulator emulator{ &display_output, &sound_output, &network_output };
 
 			explicit TestEmulator(bool cgb)
 			{
@@ -53,7 +53,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test(true);
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 
 			// Assert - initial values
 			Assert::AreEqual(0x00, static_cast<int>(emulator.ReadIO(0xFF72)));
@@ -81,7 +81,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test(false);
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 
 			// Act
 			emulator.WriteIO(0xFF72, 0x12);
@@ -100,7 +100,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test(true);
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			auto path = std::filesystem::temp_directory_path() / "RetroGBm-undocumented-registers.state";
 			emulator.WriteIO(0xFF72, 0x12);
 			emulator.WriteIO(0xFF75, 0x30);
@@ -121,7 +121,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test(true);
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.WriteBus(0xC000, 0x42);
 			emulator.WriteBus(0xFF80, 0x24);
 
@@ -152,7 +152,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test(true);
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.WriteBus(0xC005, 0x77);
 			emulator.WriteBus(0xD123, 0x11);
 

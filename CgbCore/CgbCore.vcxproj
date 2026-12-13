@@ -171,7 +171,7 @@
     <ClInclude Include="Include\RetroGBm\Disassembler.h" />
     <ClInclude Include="Include\RetroGBm\Display.h" />
     <ClInclude Include="Include\RetroGBm\Dma.h" />
-    <ClInclude Include="Include\RetroGBm\Emulator.h" />
+    <ClInclude Include="Include\RetroGBm\CgbEmulator.h" />
     <ClInclude Include="Include\RetroGBm\ExtendedInstructions.h" />
     <ClInclude Include="Include\RetroGBm\HighTimer.h" />
     <ClInclude Include="Include\RetroGBm\Instructions.h" />
@@ -216,7 +216,7 @@
     <ClCompile Include="Source\Cpu.cpp" />
     <ClCompile Include="Source\Debugger.cpp" />
     <ClCompile Include="Source\Disassembler.cpp" />
-    <ClCompile Include="Source\Emulator.cpp" />
+    <ClCompile Include="Source\CgbEmulator.cpp" />
     <ClCompile Include="Source\Instructions.cpp" />
     <ClCompile Include="Source\HighTimer.cpp" />
     <ClCompile Include="Source\Logger.cpp" />

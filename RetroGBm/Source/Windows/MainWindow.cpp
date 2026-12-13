@@ -7,7 +7,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "stb_image_write.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
 #include <RetroGBm/SaveStateHeader.h>
 #include <RetroGBm/Cpu.h>
@@ -106,7 +106,7 @@ void MainWindow::Update()
 		m_TimeElapsed += 1.0f;
 
 		// Update stats FPS
-		Emulator* emulator = m_Application->GetEmulator();
+		CgbEmulator* emulator = m_Application->GetEmulator();
 		if (emulator->IsRunning())
 		{
 			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
@@ -115,7 +115,7 @@ void MainWindow::Update()
 
 	// The debugger pauses and resumes the game too
 	{
-		Emulator* emulator = m_Application->GetEmulator();
+		CgbEmulator* emulator = m_Application->GetEmulator();
 		if (emulator->IsRunning() && emulator->IsPaused() != m_StatusPaused)
 		{
 			m_StatusPaused = emulator->IsPaused();
@@ -252,7 +252,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// Frame/step advance only work while the game is paused
 			if (reinterpret_cast<HMENU>(wParam) == m_ToolsMenuItem)
 			{
-				Emulator* emulator = m_Application->GetEmulator();
+				CgbEmulator* emulator = m_Application->GetEmulator();
 				UINT state = (emulator->IsRunning() && emulator->IsPaused()) ? MF_ENABLED : MF_DISABLED;
 				EnableMenuItem(m_ToolsMenuItem, m_MenuToolsFrameAdvance, MF_BYCOMMAND | state);
 				EnableMenuItem(m_ToolsMenuItem, m_MenuToolsStepAdvance, MF_BYCOMMAND | state);
@@ -261,7 +261,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// The debugger can pause the game too
 			if (reinterpret_cast<HMENU>(wParam) == m_EmulationMenuItem)
 			{
-				Emulator* emulator = m_Application->GetEmulator();
+				CgbEmulator* emulator = m_Application->GetEmulator();
 				const bool paused = emulator->IsRunning() && emulator->IsPaused();
 				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
 			}
@@ -664,7 +664,7 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 void MainWindow::ToggleEmulationPaused()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (!emulator->IsRunning())
 	{
 		return;
@@ -687,7 +687,7 @@ void MainWindow::ToggleEmulationPaused()
 
 void MainWindow::ToggleEmulationDoubleSpeed()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (!emulator->IsRunning())
 	{
 		return;
@@ -1151,7 +1151,7 @@ void MainWindow::OnKeyPressed(UINT virtual_key_code)
 
 void MainWindow::RunHotkey(Hotkey hotkey)
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 
 	switch (hotkey)
 	{
@@ -1655,7 +1655,7 @@ void MainWindow::OnLinkChanged()
 
 void MainWindow::ExportAssembly()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (emulator == nullptr || emulator->GetCartridge() == nullptr)
 	{
 		return;

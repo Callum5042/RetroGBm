@@ -4,7 +4,7 @@
 #include "NullSoundOutput.h"
 #include "VideoTestFixture.h"
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/SaveStateHeader.h>
 
 #include <cstring>
@@ -24,7 +24,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display_output;
 			NullSoundOutput sound_output;
 			NullNetworkOutput network_output;
-			Emulator emulator{ &display_output, &sound_output, &network_output };
+			CgbEmulator emulator{ &display_output, &sound_output, &network_output };
 
 			TestEmulator()
 			{
@@ -130,7 +130,7 @@ namespace CgbCoreTests
 		{
 			// Arrange - the sound tests keep the APU busy
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.LoadRom((VideoTests::RomRoot() / "Blargg" / "dmg_sound" / "dmg_sound.gb").string());
 			test.Run(300000);
 			Assert::AreEqual(0x80, emulator.ReadIO(0xFF26) & 0x80, L"APU powered on");
@@ -160,7 +160,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.LoadRom(MakeRom());
 			emulator.WriteIO(0xFF00, 0x20);
 			emulator.WriteIO(0xFF01, 0x37);
@@ -185,7 +185,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.LoadRom(MakeRom());
 			emulator.WriteIO(0xFF72, 0x12);
 			test.Run(5000);
@@ -220,7 +220,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			TestEmulator test;
-			Emulator& emulator = test.emulator;
+			CgbEmulator& emulator = test.emulator;
 			emulator.LoadRom(MakeRom());
 
 			auto v3 = std::filesystem::temp_directory_path() / "RetroGBm-v3-undocumented.state";

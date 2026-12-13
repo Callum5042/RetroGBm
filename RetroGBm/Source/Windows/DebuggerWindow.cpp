@@ -7,7 +7,7 @@
 #include <windowsx.h>
 #pragma comment(lib, "comctl32.lib")
 
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cartridge/BaseCartridge.h>
 
 #include <algorithm>
@@ -401,7 +401,7 @@ void DebuggerWindow::Update()
 		return;
 	}
 
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool loaded = emulator != nullptr && emulator->IsRunning();
 	const bool running = loaded && emulator->IsDebugRunning();
 
@@ -430,7 +430,7 @@ void DebuggerWindow::Update()
 
 void DebuggerWindow::Refresh()
 {
-	Emulator* emulator = m_Application->GetEmulator();
+	CgbEmulator* emulator = m_Application->GetEmulator();
 	const bool loaded = emulator != nullptr && emulator->IsRunning();
 	const bool running = loaded && emulator->IsDebugRunning();
 
@@ -625,7 +625,7 @@ void DebuggerWindow::SetPcAtCursor()
 {
 	if (CanStep() && m_Disassembly.HasCursor())
 	{
-		m_Emulator->SetDebugRegister(Emulator::DebugRegister::PC, m_Disassembly.GetCursorAddress());
+		m_Emulator->SetDebugRegister(CgbEmulator::DebugRegister::PC, m_Disassembly.GetCursorAddress());
 		Refresh();
 	}
 }
@@ -1082,7 +1082,7 @@ void DebuggerWindow::CommitRegister(int index)
 		return;
 	}
 
-	m_Emulator->SetDebugRegister(static_cast<Emulator::DebugRegister>(index), value);
+	m_Emulator->SetDebugRegister(static_cast<CgbEmulator::DebugRegister>(index), value);
 	SetStatusMessage(L"");
 	Refresh();
 }
@@ -1103,7 +1103,7 @@ void DebuggerWindow::CommitFlags()
 		}
 	}
 
-	m_Emulator->SetDebugRegister(Emulator::DebugRegister::AF, static_cast<uint16_t>((m_State.af & 0xFF00) | flags));
+	m_Emulator->SetDebugRegister(CgbEmulator::DebugRegister::AF, static_cast<uint16_t>((m_State.af & 0xFF00) | flags));
 	Refresh();
 }
 

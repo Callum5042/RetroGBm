@@ -4,7 +4,7 @@
 #include "NullSoundOutput.h"
 
 #include <RetroGBm/Cpu.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 
@@ -24,7 +24,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display;
 			NullSoundOutput sound;
 			NullNetworkOutput network;
-			Emulator emulator(&display, &sound, &network);
+			CgbEmulator emulator(&display, &sound, &network);
 			Cpu* cpu = emulator.GetCpu();
 
 			cpu->ProgramCounter = 0x1234;
@@ -53,7 +53,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display;
 			NullSoundOutput sound;
 			NullNetworkOutput network;
-			Emulator emulator(&display, &sound, &network);
+			CgbEmulator emulator(&display, &sound, &network);
 			Cpu* cpu = emulator.GetCpu();
 
 			cpu->ProgramCounter = 0x1F34;
@@ -77,7 +77,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display;
 			NullSoundOutput sound;
 			NullNetworkOutput network;
-			Emulator emulator(&display, &sound, &network);
+			CgbEmulator emulator(&display, &sound, &network);
 			Cpu* cpu = emulator.GetCpu();
 
 			cpu->ProgramCounter = 0x0200;
@@ -106,7 +106,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display;
 			NullSoundOutput sound;
 			NullNetworkOutput network;
-			Emulator emulator(&display, &sound, &network);
+			CgbEmulator emulator(&display, &sound, &network);
 			Cpu* cpu = emulator.GetCpu();
 
 			cpu->ProgramCounter = 0x0200;

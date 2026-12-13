@@ -13,7 +13,7 @@
 #include <vector>
 
 class Application;
-class Emulator;
+class CgbEmulator;
 
 // Tools > Debugger: runs the game an instruction, a routine or a frame at a time, and shows the
 // CPU's registers and the hardware state around it while paused
@@ -51,7 +51,7 @@ private:
 	void ReleaseResources();
 
 	// What is shown: a copy of the debugger's state taken while paused, kept while the game runs
-	Emulator* m_Emulator = nullptr;
+	CgbEmulator* m_Emulator = nullptr;
 	uint64_t m_GameNumber = 0;
 	bool m_Loaded = false;
 	bool m_Running = false;

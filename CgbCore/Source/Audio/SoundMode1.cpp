@@ -3,7 +3,7 @@
 #include "RetroGBm/VideoState.h"
 #include <exception>
 
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cartridge/BaseCartridge.h"
 
 #include "RetroGBm/Apu.h"
@@ -19,7 +19,7 @@ void SoundMode1::Start()
 {
     m_Tick = 0;
 
-    bool Gbc = !Emulator::Instance->GetCartridge()->IsColourModeDMG();
+    bool Gbc = !CgbEmulator::Instance->GetCartridge()->IsColourModeDMG();
     if (Gbc)
     {
         Length->Reset();

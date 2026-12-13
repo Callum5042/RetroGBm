@@ -6,7 +6,7 @@
 
 #include <RetroGBm/Timer.h>
 #include <RetroGBm/Cpu.h>
-#include <RetroGBm/Emulator.h>
+#include <RetroGBm/CgbEmulator.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -67,7 +67,7 @@ namespace CgbCoreTests
 			NullDisplayOutput display;
 			NullSoundOutput sound;
 			NullNetworkOutput network;
-			Emulator emulator(&display, &sound, &network);
+			CgbEmulator emulator(&display, &sound, &network);
 			emulator.SetFramePacingEnabled(false);
 
 			if (!emulator.LoadRom(romPath.string()))
@@ -130,7 +130,7 @@ namespace CgbCoreTests
 				NullDisplayOutput display_output;
 				NullSoundOutput sound_output;
 				NullNetworkOutput network_output;
-				Emulator emulator(&display_output, &sound_output, &network_output);
+				CgbEmulator emulator(&display_output, &sound_output, &network_output);
 				emulator.SetFramePacingEnabled(false);
 
 				// Act

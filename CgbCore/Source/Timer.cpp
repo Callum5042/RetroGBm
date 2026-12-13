@@ -1,12 +1,12 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Timer.h"
 #include "RetroGBm/VideoState.h"
-#include "RetroGBm/Emulator.h"
+#include "RetroGBm/CgbEmulator.h"
 #include "RetroGBm/Cpu.h"
 
 Timer::Timer()
 {
-	m_Cpu = Emulator::Instance->GetCpu();
+	m_Cpu = CgbEmulator::Instance->GetCpu();
 }
 
 Timer::Timer(Cpu* cpu) : m_Cpu(cpu)
