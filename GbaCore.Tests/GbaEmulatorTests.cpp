@@ -3378,6 +3378,177 @@ namespace GbaCoreTests
 			Assert::IsFalse(std::filesystem::exists(path));
 		}
 
+		static void SendEepromBits(Bus& bus, uint64_t bits, int count, uint32_t address = 0x0D000000)
+		{
+			for (int i = count - 1; i >= 0; --i)
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>((bits >> i) & 1)));
+			}
+		}
+
+		static void WriteEepromBlock(Bus& bus, int addressBits, uint32_t block, uint64_t data, uint32_t address = 0x0D000000)
+		{
+			SendEepromBits(bus, 0b10, 2, address);
+			SendEepromBits(bus, block, addressBits, address);
+			SendEepromBits(bus, data, 64, address);
+			SendEepromBits(bus, 0, 1, address);
+		}
+
+		static uint64_t ReadEepromBlock(Bus& bus, int addressBits, uint32_t block, uint32_t address = 0x0D000000)
+		{
+			SendEepromBits(bus, 0b11, 2, address);
+			SendEepromBits(bus, block, addressBits, address);
+			SendEepromBits(bus, 0, 1, address);
+			// 4 unused bits come first, then the block's 64 bits.
+			for (int i = 0; i < 4; ++i) Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(address).value()));
+			uint64_t data = 0;
+			for (int i = 0; i < 64; ++i) data = (data << 1) | bus.ReadHalfword(address).value();
+			return data;
+		}
+
+		TEST_METHOD(Eeprom_512BytesWritesAndReadsBlocksBitByBit)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			Assert::IsTrue(bus.Save.Type() == SaveType::Eeprom);
+			// The size is unknown until a request's length shows it.
+			Assert::IsTrue(bus.Save.Data().empty());
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Capacity());
+			bus.Save.BeginEepromTransfer(73);
+			Assert::AreEqual(size_t(512), bus.Save.Data().size());
+
+			// Idle zeros before a request are ignored.
+			SendEepromBits(bus, 0, 3);
+			WriteEepromBlock(bus, 6, 5, 0x0123456789ABCDEF);
+			Assert::IsTrue(bus.Save.Changed());
+			// Writes finish at once: the status reads ready.
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			const auto data = bus.Save.Data();
+			Assert::AreEqual(uint8_t(0x01), data[5 * 8]);
+			Assert::AreEqual(uint8_t(0xEF), data[5 * 8 + 7]);
+			Assert::AreEqual(uint8_t(0xFF), data[4 * 8 + 7]);
+
+			// Anywhere in 0x0D reaches it, and the reply ends in ready bits.
+			Assert::AreEqual(0x0123456789ABCDEFull, ReadEepromBlock(bus, 6, 5, 0x0DABCDE0));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			Assert::AreEqual(0xFFFFFFFFFFFFFFFFull, ReadEepromBlock(bus, 6, 63));
+
+			// Bytes don't reach it. A restart drops a half-sent request and keeps the data.
+			Assert::IsTrue(bus.WriteByte(0x0D000000, 1));
+			SendEepromBits(bus, 0b10, 2);
+			bus.Reset();
+			Assert::AreEqual(0x0123456789ABCDEFull, ReadEepromBlock(bus, 6, 5));
+		}
+
+		TEST_METHOD(Eeprom_8KBUsesTheLow10Of14AddressBits)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			bus.Save.BeginEepromTransfer(17);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+			// Once known, later lengths don't change the size.
+			bus.Save.BeginEepromTransfer(9);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+
+			WriteEepromBlock(bus, 14, 0x3FFF, 0xFEDCBA9876543210);
+			Assert::AreEqual(uint8_t(0xFE), bus.Save.Data()[0x3FF * 8]);
+			Assert::AreEqual(0xFEDCBA9876543210ull, ReadEepromBlock(bus, 14, 0x03FF));
+		}
+
+		TEST_METHOD(Eeprom_WithoutAnyLengthToGoByAssumes512Bytes)
+		{
+			Bus bus = FlashBus("EEPROM_V122");
+			WriteEepromBlock(bus, 6, 1, 0x1122334455667788);
+			Assert::AreEqual(size_t(512), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0x11), bus.Save.Data()[8]);
+		}
+
+		TEST_METHOD(Eeprom_Dma3RequestLengthSetsTheSize)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			// A write request for block 2 as DMA3 sends it, one halfword per bit.
+			std::vector<uint16_t> request = { 1, 0 };
+			for (int i = 13; i >= 0; --i) request.push_back((2 >> i) & 1);
+			for (int i = 63; i >= 0; --i) request.push_back(static_cast<uint16_t>((0xA5A5A5A55A5A5A5Aull >> i) & 1));
+			request.push_back(0);
+			Assert::AreEqual(size_t(81), request.size());
+			for (size_t i = 0; i < request.size(); ++i) Assert::IsTrue(bus.WriteHalfword(0x02000000 + 2 * uint32_t(i), request[i]));
+
+			const auto dma3 = [&bus](uint32_t source, uint32_t destination, uint16_t count)
+			{
+				Assert::IsTrue(bus.WriteWord(0x040000D4, source));
+				Assert::IsTrue(bus.WriteWord(0x040000D8, destination));
+				Assert::IsTrue(bus.WriteHalfword(0x040000DC, count));
+				Assert::IsTrue(bus.WriteHalfword(0x040000DE, 0x8000)); // Now, halfwords, both incrementing
+			};
+			dma3(0x02000000, 0x0D000000, 81);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0xA5), bus.Save.Data()[2 * 8]);
+
+			// Read it back the same way: a 17-bit request, then 68 halfwords.
+			std::vector<uint16_t> read = { 1, 1 };
+			for (int i = 13; i >= 0; --i) read.push_back((2 >> i) & 1);
+			read.push_back(0);
+			for (size_t i = 0; i < read.size(); ++i) Assert::IsTrue(bus.WriteHalfword(0x02001000 + 2 * uint32_t(i), read[i]));
+			dma3(0x02001000, 0x0D000000, 17);
+			dma3(0x0D000000, 0x02002000, 68);
+			uint64_t data = 0;
+			for (uint32_t i = 4; i < 68; ++i) data = (data << 1) | bus.ReadHalfword(0x02002000 + 2 * i).value();
+			Assert::AreEqual(0xA5A5A5A55A5A5A5Aull, data);
+		}
+
+		TEST_METHOD(Eeprom_LargeRomsLeaveOnlyTheTop256BytesOf0x0D)
+		{
+			std::vector<uint8_t> rom(16 * 1024 * 1024 + 0x200);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, "EEPROM_V124", 11);
+			rom[16 * 1024 * 1024] = 0x34;
+			Bus bus;
+			bus.LoadRom(rom);
+			Assert::AreEqual(0x34u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			WriteEepromBlock(bus, 6, 0, 0x8000000000000001, 0x0DFFFF00);
+			Assert::AreEqual(0x8000000000000001ull, ReadEepromBlock(bus, 6, 0, 0x0DFFFFFE));
+		}
+
+		TEST_METHOD(Eeprom_SaveFileSetsTheSize)
+		{
+			Bus small = FlashBus("EEPROM_V124");
+			std::vector<uint8_t> data(512, 0x00);
+			data[8] = 0x80;
+			small.Save.Load(data);
+			Assert::AreEqual(size_t(512), small.Save.Data().size());
+			Assert::AreEqual(0x8000000000000000ull, ReadEepromBlock(small, 6, 1));
+
+			Bus large = FlashBus("EEPROM_V124");
+			data.resize(8 * 1024, 0x11);
+			large.Save.Load(data);
+			Assert::AreEqual(size_t(8 * 1024), large.Save.Data().size());
+			Assert::AreEqual(0x1111111111111111ull, ReadEepromBlock(large, 14, 1023));
+
+			// No file data leaves the size to the game.
+			Bus none = FlashBus("EEPROM_V124");
+			none.Save.Load({});
+			Assert::IsTrue(none.Save.Data().empty());
+		}
+
+		TEST_METHOD(GbaEmulator_EepromSaveFileKeepsItsSize)
+		{
+			const auto path = TemporarySavePath(L"Eeprom");
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("EEPROM_V124")));
+			// Nothing to write until the size is known.
+			Assert::IsFalse(emulator.WriteSaveFile(path));
+			Assert::IsFalse(std::filesystem::exists(path));
+
+			std::vector<uint8_t> data(8 * 1024, 0x5A);
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(8 * 1024), std::filesystem::file_size(path));
+
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(RomWithLibrary("EEPROM_V124")));
+			Assert::IsTrue(next.LoadSaveFile(path));
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			std::filesystem::remove(path);
+		}
+
 		TEST_METHOD(Bus_SaveTypeComesFromTheRomAndEmptySaveMemoryReadsErased)
 		{
 			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);

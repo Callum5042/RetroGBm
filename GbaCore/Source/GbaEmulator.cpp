@@ -34,12 +34,14 @@ namespace Gba
 
 	bool GbaEmulator::LoadSaveFile(const std::filesystem::path& path)
 	{
-		if (SaveData().empty()) return false;
+		const size_t capacity = m_Bus.Save.Capacity();
+		if (!capacity) return false;
 
-		// Read up to the memory's size. Anything after it is ignored.
+		// Read up to the memory's size. Anything after it is ignored. EEPROM
+		// takes its size from how much the file holds.
 		std::ifstream file(path, std::ios::binary);
 		if (!file) return false;
-		std::vector<uint8_t> data(SaveData().size());
+		std::vector<uint8_t> data(capacity);
 		file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
 		if (file.bad()) return false;
 		data.resize(static_cast<size_t>(file.gcount()));

@@ -97,6 +97,8 @@ namespace Gba
 		// The halfword at this offset into the ROM, or past its end, the
 		// halfword offset itself (GBATEK "GBA Cart Unused Memory").
 		uint16_t RomHalfword(uint32_t offset) const;
+		// Whether an address, before mirroring, reaches the cartridge's EEPROM.
+		bool IsEeprom(uint32_t address) const;
 		// What reads of unused addresses see: the prefetched opcodes.
 		uint32_t OpenBus() const;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);
