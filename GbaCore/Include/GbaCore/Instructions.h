@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace Gba
 {
@@ -20,9 +21,14 @@ namespace Gba::Op
 	bool Multiply(Cpu& cpu, uint32_t opcode);
 	bool MultiplyLong(Cpu& cpu, uint32_t opcode);
 	void BranchExchange(Cpu& cpu, uint8_t source);
-	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode);
-	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode);
 	void ThumbLoadAddress(Cpu& cpu, uint16_t opcode);
+	// The ARM encoding of a Thumb ALU instruction, if it has one.
+	std::optional<uint32_t> ThumbToArm(uint16_t opcode);
+	void ThumbAdjustStack(Cpu& cpu, uint16_t opcode);
+	bool ThumbLoadPCRelative(Cpu& cpu, Bus& bus, uint16_t opcode);
+	bool ThumbConditionalBranch(Cpu& cpu, uint16_t opcode);
+	void ThumbBranch(Cpu& cpu, uint16_t opcode);
+	void ThumbBranchWithLink(Cpu& cpu, uint16_t opcode);
 	bool SingleDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool HalfwordTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool Swap(Cpu& cpu, Bus& bus, uint32_t opcode);

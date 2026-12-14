@@ -24,25 +24,6 @@ namespace Gba::Op
 		cpu.SetRegister(15, target);
 	}
 
-	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode)
-	{
-		const uint32_t value = opcode & 0xFF;
-		cpu.SetRegister((opcode >> 8) & 7, value);
-		cpu.SetFlag(CpuFlag::Negative, false);
-		cpu.SetFlag(CpuFlag::Zero, value == 0);
-		cpu.ProgramCounter += 2;
-	}
-
-	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode)
-	{
-		const uint8_t destination = ((opcode >> 4) & 8) | (opcode & 7);
-		cpu.SetRegister(destination, Operand(cpu, (opcode >> 3) & 15));
-		if (destination != 15)
-		{
-			cpu.ProgramCounter += 2;
-		}
-	}
-
 	void ThumbLoadAddress(Cpu& cpu, uint16_t opcode)
 	{
 		// PC-relative Thumb addresses use the word-aligned visible PC.
@@ -61,7 +42,7 @@ namespace Gba::Op
 		cpu.Registers[0] = static_cast<uint32_t>(quotient);
 		cpu.Registers[1] = static_cast<uint32_t>(numerator % denominator);
 		cpu.Registers[3] = static_cast<uint32_t>(quotient < 0 ? -quotient : quotient);
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -71,7 +52,7 @@ namespace Gba::Op
 		const uint8_t destination = (opcode >> 12) & 15;
 		if (destination == 15 || (saved && !cpu.HasSpsr())) return false;
 		cpu.SetRegister(destination, saved ? cpu.GetSpsr() : cpu.GetCpsr());
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -82,7 +63,7 @@ namespace Gba::Op
 		if (!immediate && (opcode & 15) == 15) return false;
 		const uint32_t value = immediate ? Immediate(opcode) : cpu.GetRegister(opcode & 15);
 		if (!cpu.WriteStatus(saved, (opcode >> 16) & 15, value)) return false;
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -99,7 +80,7 @@ namespace Gba::Op
 		cpu.SetRegister(destination, value);
 		if (destination != 15)
 		{
-			cpu.ProgramCounter += 4;
+			cpu.ProgramCounter += cpu.InstructionSize();
 		}
 	}
 
@@ -193,6 +174,8 @@ namespace Gba::Op
 		// status when available, but never write an ALU result to PC.
 		if (testOnly && restoreStatus)
 		{
+			// Only ARM can encode this, so advance by an ARM word even if
+			// the restored status selects Thumb.
 			if (cpu.HasSpsr() && !cpu.RestoreStatus()) return false;
 			cpu.ProgramCounter += 4;
 			return true;
@@ -234,7 +217,7 @@ namespace Gba::Op
 
 		if (testOnly)
 		{
-			cpu.ProgramCounter += 4;
+			cpu.ProgramCounter += cpu.InstructionSize();
 		}
 		else
 		{
@@ -269,7 +252,7 @@ namespace Gba::Op
 			cpu.SetFlag(CpuFlag::Negative, (result >> 31) != 0);
 			cpu.SetFlag(CpuFlag::Zero, result == 0);
 		}
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -308,7 +291,7 @@ namespace Gba::Op
 			cpu.SetFlag(CpuFlag::Negative, (result >> 63) != 0);
 			cpu.SetFlag(CpuFlag::Zero, result == 0);
 		}
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -350,7 +333,7 @@ namespace Gba::Op
 
 		// On ARM7 the loaded value wins when Rd and Rn are the same.
 		if (writeBack && !(load && rd == rn)) cpu.SetRegister(rn, updated);
-		if (!(load && rd == 15)) cpu.ProgramCounter += 4;
+		if (!(load && rd == 15)) cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -371,7 +354,7 @@ namespace Gba::Op
 			: bus.WriteWord(address & ~3u, source);
 		if (!written) return false;
 		cpu.SetRegister(rd, *original);
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -417,7 +400,7 @@ namespace Gba::Op
 			cpu.SetRegister(rd, result);
 		}
 		if (writeBack && !(load && rd == rn)) cpu.SetRegister(rn, updated);
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 
@@ -461,7 +444,7 @@ namespace Gba::Op
 				else next.SetRegister(reg, *value);
 				address += 4;
 			}
-			if (!loadPC) next.ProgramCounter += 4;
+			if (!loadPC) next.ProgramCounter += cpu.InstructionSize();
 			cpu = next;
 			return true;
 		}
@@ -472,14 +455,15 @@ namespace Gba::Op
 		{
 			if (!(list & (1u << reg))) continue;
 			uint32_t value = userBank ? cpu.GetUserRegister(reg) : cpu.GetRegister(reg);
-			if (reg == 15) value = cpu.ProgramCounter + 12;
+			// Stored PC is three instructions ahead: +12 in ARM, +6 in Thumb.
+			if (reg == 15) value = cpu.ProgramCounter + 3 * cpu.InstructionSize();
 			// Writeback is visible to stores after the first transfer.
 			if (writeBack && reg == rn && reg != first) value = updated;
 			bus.WriteWord(address, value);
 			address += 4;
 		}
 		if (writeBack) cpu.SetRegister(rn, updated);
-		cpu.ProgramCounter += 4;
+		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
 	}
 

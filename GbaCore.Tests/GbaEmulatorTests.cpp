@@ -21,6 +21,11 @@ namespace GbaCoreTests
 			return root / "RetroGBm/Resources/testroms/GBA/jsmolka/arm/arm.gba";
 		}
 
+		static std::filesystem::path ThumbRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path() / "thumb/thumb.gba";
+		}
+
 		static void LoadArmRom(GbaEmulator& emulator)
 		{
 			Assert::IsTrue(emulator.LoadRom(ArmRomPath()));
@@ -64,7 +69,16 @@ namespace GbaCoreTests
 			return 0xFFFFFFFFu;
 		}
 
-		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text)
+		// Where each test ROM idles after drawing its result, and its 8x8 font.
+		struct ResultLayout
+		{
+			uint32_t idle;
+			uint32_t glyphs;
+		};
+		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
+		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
+
+		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
 			// The ROM waits for VBlank before writing its characters. The following
 			// visible frame must contain the exact 8x8 glyphs from its font.
@@ -76,7 +90,7 @@ namespace GbaCoreTests
 						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
 				}
 			}
-			Assert::AreEqual(RomBase + 0x1EC4, emulator.GetPC());
+			Assert::AreEqual(layout.idle, emulator.GetPC());
 			const auto& pixels = emulator.GetDisplay().pixels;
 			const int left = (Display::Width - static_cast<int>(text.size()) * 8) / 2;
 			for (int y = 0; y < Display::Height; ++y)
@@ -87,7 +101,7 @@ namespace GbaCoreTests
 					if (y >= 76 && y < 84 && x >= left && x < Display::Width - left)
 					{
 						const char ch = text[(x - left) / 8];
-						const uint32_t glyph = RomBase + 0x1F78 + (ch - ' ') * 8;
+						const uint32_t glyph = layout.glyphs + (ch - ' ') * 8;
 						const auto bits = emulator.ReadWord(glyph + ((y - 76) / 4) * 4).value();
 						ink = (bits >> (((y - 76) % 4) * 8 + (x - left) % 8)) & 1;
 					}
@@ -105,6 +119,27 @@ namespace GbaCoreTests
 			GbaEmulator emulator;
 			LoadArmRom(emulator);
 			VerifyResultFrame(emulator, "All tests passed");
+		}
+
+		TEST_METHOD(ThumbGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ThumbRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", ThumbResult);
+		}
+
+		TEST_METHOD(ThumbGba_InvertingFinalConditionReportsFailure233)
+		{
+			std::ifstream file(ThumbRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 233 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x925) == 0xD1);
+			rom[0x925] = 0xD0;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 233", ThumbResult);
+			Assert::AreEqual(233u, emulator.GetRegister(7));
 		}
 
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
@@ -285,7 +320,250 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
 		}
 
+		TEST_METHOD(ThumbGba_PassesLogicalChecks1Through13)
+		{
+			VerifyThumbSection(L"logical", 0x1D4);
+		}
+
+		TEST_METHOD(ThumbGba_PassesShiftChecks50Through69)
+		{
+			VerifyThumbSection(L"shift", 0x38A);
+		}
+
+		TEST_METHOD(ThumbGba_PassesArithmeticChecks100Through121)
+		{
+			VerifyThumbSection(L"arithmetic", 0x53C);
+		}
+
+		TEST_METHOD(ThumbGba_PassesBranchChecks150Through169)
+		{
+			// The branch checks record progress in R7. The last one leaves 169
+			// and the memory section clears it at 5E0.
+			VerifyThumbSection(L"branch", 0x5E0, 169);
+		}
+
+		TEST_METHOD(Execute_ThumbBranchWithLinkCombinesBothHalvesAndSetsThumbReturn)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 0x100;
+			Assert::IsTrue(cpu.Execute(bus, 0xF000)); // BL +4, first half
+			Assert::AreEqual(RomBase + 0x104, cpu.LinkRegister);
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xF802));
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 0x105, cpu.LinkRegister);
+
+			// BL to its own first half uses the largest negative offsets.
+			cpu.ProgramCounter = RomBase + 0x2000;
+			Assert::IsTrue(cpu.Execute(bus, 0xF7FF));
+			Assert::AreEqual(RomBase + 0x2004 - 0x1000, cpu.LinkRegister);
+			Assert::IsTrue(cpu.Execute(bus, 0xFFFE));
+			Assert::AreEqual(RomBase + 0x2000, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 0x2005, cpu.LinkRegister);
+			Assert::IsTrue(cpu.IsThumb());
+		}
+
+		TEST_METHOD(ThumbGba_PassesMemoryChecks200Through221)
+		{
+			VerifyThumbSection(L"single transfer", 0x816);
+		}
+
+		TEST_METHOD(ThumbGba_PassesStackAndBlockChecks222Through233)
+		{
+			// The memory section ends at tmain_end, which shows the result.
+			VerifyThumbSection(L"stack and block transfer", 0x930);
+		}
+
+		TEST_METHOD(Execute_ThumbPopPCStaysInThumbAndEmptyStoreWritesPCPlusSix)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.StackPointer = 0x03007F00;
+			cpu.Registers[0] = 0x11;
+			cpu.LinkRegister = RomBase + 0x201;
+			Assert::IsTrue(cpu.Execute(bus, 0xB501)); // PUSH {r0, lr}
+			Assert::AreEqual(0x03007EF8u, cpu.StackPointer);
+			Assert::AreEqual(0x11u, bus.ReadWord(0x03007EF8).value());
+			Assert::AreEqual(RomBase + 0x201, bus.ReadWord(0x03007EFC).value());
+			Assert::IsTrue(cpu.Execute(bus, 0xBD02)); // POP {r1, pc}
+			Assert::AreEqual(0x11u, cpu.Registers[1]);
+			Assert::AreEqual(RomBase + 0x200, cpu.ProgramCounter);
+			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
+			Assert::IsTrue(cpu.IsThumb());
+
+			cpu.Registers[2] = 0x02000000;
+			Assert::IsTrue(cpu.Execute(bus, 0xC200)); // STMIA r2!, {}
+			Assert::AreEqual(RomBase + 0x206, bus.ReadWord(0x02000000).value());
+			Assert::AreEqual(0x02000040u, cpu.Registers[2]);
+			Assert::AreEqual(RomBase + 0x202, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Bus_EwramHoldsDataUntilResetAndEndsAt256KB)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x02000000, 0x12345678));
+			Assert::IsTrue(bus.WriteByte(0x0203FFFF, 0xAB));
+			Assert::AreEqual(0x5678u, uint32_t(bus.ReadHalfword(0x02000000).value()));
+			Assert::AreEqual(0xAB000000u, bus.ReadWord(0x0203FFFC).value());
+			Assert::IsFalse(bus.ReadWord(0x0203FFFE).has_value());
+			Assert::IsFalse(bus.WriteWord(0x02040000, 0));
+			Assert::IsFalse(bus.ReadByte(0x02040000).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
+		}
+
+		TEST_METHOD(Execute_ThumbTransfersUseAlignedPCAndArmMisalignment)
+		{
+			Cpu cpu;
+			Bus bus;
+			std::vector<uint8_t> rom(0x100);
+			rom[8] = 0x78;
+			rom[9] = 0x86;
+			rom[10] = 0x34;
+			rom[11] = 0x12;
+			bus.LoadRom(rom);
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 2;
+			cpu.Registers[1] = 0x02000000;
+			cpu.Registers[2] = 1;
+			cpu.StackPointer = 0x02000010;
+			Assert::IsTrue(cpu.Execute(bus, 0x4801)); // LDR r0, [pc, #4] from (PC + 4) & ~3
+			Assert::AreEqual(0x12348678u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.Execute(bus, 0x6008)); // STR r0, [r1]
+			Assert::IsTrue(cpu.Execute(bus, 0x588B)); // LDR r3, [r1, r2] rotates
+			Assert::AreEqual(0x78123486u, cpu.Registers[3]);
+			Assert::IsTrue(cpu.Execute(bus, 0x5E8C)); // LDSH r4, [r1, r2] reads a signed byte
+			Assert::AreEqual(0xFFFFFF86u, cpu.Registers[4]);
+			Assert::IsTrue(cpu.Execute(bus, 0x8048)); // STRH r0, [r1, #2]
+			Assert::IsTrue(cpu.Execute(bus, 0x680D)); // LDR r5, [r1]
+			Assert::AreEqual(0x86788678u, cpu.Registers[5]);
+			Assert::IsTrue(cpu.Execute(bus, 0x9001)); // STR r0, [sp, #4]
+			Assert::IsTrue(cpu.Execute(bus, 0x9E01)); // LDR r6, [sp, #4]
+			Assert::AreEqual(0x12348678u, cpu.Registers[6]);
+			Assert::AreEqual(0x12348678u, bus.ReadWord(0x02000014).value());
+			Assert::AreEqual(RomBase + 18, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbStackAdjustAndMultiplyKeepOrSetFlags)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.StackPointer = 0x03007F00;
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xB001)); // ADD sp, #4
+			Assert::AreEqual(0x03007F04u, cpu.StackPointer);
+			Assert::IsTrue(cpu.Execute(bus, 0xB0FF)); // SUB sp, #508
+			Assert::AreEqual(0x03007F04u - 508, cpu.StackPointer);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 7;
+			cpu.Registers[1] = static_cast<uint32_t>(-3);
+			Assert::IsTrue(cpu.Execute(bus, 0x4348)); // MUL r0, r1
+			Assert::AreEqual(static_cast<uint32_t>(-21), cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbAluUsesShifterCarryAndSignedOverflow)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsTrue(cpu.Execute(bus, 0x2080)); // MOV r0, #0x80
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x0600)); // LSL r0, r0, #24
+			Assert::AreEqual(0x80000000u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x4241)); // NEG r1, r0
+			Assert::AreEqual(0x80000000u, cpu.Registers[1]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x1002)); // ASR r2, r0, #32
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[2]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::AreEqual(RomBase + 8, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbHighRegisterOperationsAlignPCAndOnlyCompareSetsFlags)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = 5;
+			cpu.Registers[8] = 5;
+			Assert::IsTrue(cpu.Execute(bus, 0x4580)); // CMP r8, r0
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x4440)); // ADD r0, r8
+			Assert::AreEqual(10u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 3;
+			Assert::IsTrue(cpu.Execute(bus, 0x4487)); // ADD pc, r0
+			Assert::AreEqual(RomBase + 4 + 4 + 2, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0x4401)); // ADD with two low registers
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbBranchesUseHalfwordOffsetsFromPCPlusFour)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 0x100;
+			Assert::IsTrue(cpu.Execute(bus, 0xD001)); // BEQ +2, not taken
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xD0FE)); // BEQ -4
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE400)); // B -2048
+			Assert::AreEqual(RomBase + 0x106 - 0x800, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE3FF)); // B +2046
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0xDE00)); // Undefined condition
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+		}
+
 	private:
+		// Run thumb.gba (jsmolka/gba-tests a7113b67) from reset to the end of a
+		// test section. A failed check sets R7 to its number and calls
+		// tmain_end at 930, which switches to ARM to show the result.
+		static void VerifyThumbSection(std::wstring_view section, uint32_t end, uint32_t expectedR7 = 0)
+		{
+			constexpr uint32_t tmainEnd = RomBase + 0x930;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ThumbRomPath()));
+			for (int steps = 0; steps < 20000; ++steps)
+			{
+				const uint32_t pc = emulator.GetPC();
+				if (pc == RomBase + end)
+				{
+					Assert::IsTrue(emulator.IsThumb());
+					Assert::AreEqual(expectedR7, emulator.GetRegister(7), std::format(L"thumb.gba {} checks", section).c_str());
+					return;
+				}
+				if (pc == tmainEnd)
+				{
+					Assert::Fail(std::format(L"thumb.gba failed test {}", emulator.GetRegister(7)).c_str());
+				}
+				if (!emulator.Tick())
+				{
+					Assert::Fail(std::format(L"INCOMPLETE - thumb.gba stopped in the {} checks after {} instructions at PC 0x{:08X}, opcode 0x{:04X}, R7 = {}",
+						section, steps, pc, emulator.FetchOpcode().value_or(0), emulator.GetRegister(7)).c_str());
+				}
+			}
+			Assert::Fail(std::format(L"thumb.gba exceeded the instruction budget at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
 		static void VerifyArmChecks(int check, std::initializer_list<uint32_t> branches)
 		{
 			GbaEmulator emulator;

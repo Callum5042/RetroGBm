@@ -24,6 +24,7 @@ namespace Gba
 		uint32_t ProgramCounter = 0;
 		uint32_t LinkRegister = 0; // R14
 		bool IsThumb() const { return (m_Cpsr & 0x20) != 0; }
+		uint32_t InstructionSize() const { return IsThumb() ? 2 : 4; }
 		void SetThumb(bool thumb);
 		uint32_t GetCpsr() const { return m_Cpsr; }
 		bool HasSpsr() const { return m_Bank != 0; }
@@ -37,6 +38,7 @@ namespace Gba
 		void SetUserRegister(uint8_t index, uint32_t value);
 		bool GetFlag(CpuFlag flag) const;
 		void SetFlag(CpuFlag flag, bool value);
+		bool ConditionPassed(uint8_t condition) const;
 
 		// False leaves PC on the instruction we couldn't execute.
 		bool Execute(Bus& bus, uint32_t opcode);
@@ -53,7 +55,7 @@ namespace Gba
 		std::array<RegisterBank, 6> m_Banks = {};
 		std::array<uint32_t, 5> m_AlternateHigh = {}; // R8-R12 across FIQ transitions
 		bool SetCpsr(uint32_t value);
-		bool ConditionPassed(uint8_t condition) const;
-		bool ExecuteThumb(uint16_t opcode);
+		bool ExecuteArm(Bus& bus, uint32_t opcode);
+		bool ExecuteThumb(Bus& bus, uint16_t opcode);
 	};
 }

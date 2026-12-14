@@ -144,18 +144,8 @@ namespace Gba
 		}
 	}
 
-	bool Cpu::ExecuteThumb(uint16_t opcode)
+	bool Cpu::ExecuteThumb(Bus& bus, uint16_t opcode)
 	{
-		if ((opcode & 0xF800) == 0x2000)
-		{
-			Op::ThumbMoveImmediate(*this, opcode);
-			return true;
-		}
-		if ((opcode & 0xFF00) == 0x4600 && (opcode & 0xC0) != 0)
-		{
-			Op::ThumbMoveHigh(*this, opcode);
-			return true;
-		}
 		if ((opcode & 0xFF87) == 0x4700)
 		{
 			Op::BranchExchange(*this, (opcode >> 3) & 15);
@@ -166,14 +156,39 @@ namespace Gba
 			Op::ThumbLoadAddress(*this, opcode);
 			return true;
 		}
-		return false;
+		if ((opcode & 0xF800) == 0x4800)
+		{
+			return Op::ThumbLoadPCRelative(*this, bus, opcode);
+		}
+		if ((opcode & 0xFF00) == 0xB000)
+		{
+			Op::ThumbAdjustStack(*this, opcode);
+			return true;
+		}
+		if ((opcode & 0xF000) == 0xD000)
+		{
+			return Op::ThumbConditionalBranch(*this, opcode);
+		}
+		if ((opcode & 0xF800) == 0xE000)
+		{
+			Op::ThumbBranch(*this, opcode);
+			return true;
+		}
+		if ((opcode & 0xF000) == 0xF000)
+		{
+			Op::ThumbBranchWithLink(*this, opcode);
+			return true;
+		}
+
+		const auto arm = Op::ThumbToArm(opcode);
+		return arm && ExecuteArm(bus, *arm);
 	}
 
 	bool Cpu::Execute(Bus& bus, uint32_t opcode)
 	{
 		if (IsThumb())
 		{
-			return ExecuteThumb(static_cast<uint16_t>(opcode));
+			return ExecuteThumb(bus, static_cast<uint16_t>(opcode));
 		}
 
 		const uint8_t condition = static_cast<uint8_t>(opcode >> 28);
@@ -186,7 +201,11 @@ namespace Gba
 			ProgramCounter += 4;
 			return true;
 		}
+		return ExecuteArm(bus, opcode);
+	}
 
+	bool Cpu::ExecuteArm(Bus& bus, uint32_t opcode)
+	{
 		opcode &= 0x0FFFFFFF;
 		if (opcode == 0x0F060000) // BIOS SWI 06h (Div), ARM encoding
 		{
