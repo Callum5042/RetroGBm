@@ -10,6 +10,14 @@ namespace Gba
 		switch (address & (BiosSize - 4))
 		{
 			case BiosStartupExit + 8: return 0xE129F000; // MSR CPSR_fc, R0
+			case IrqVector: return 0xEA000042; // B 0x128
+			case 0x128: return 0xE92D500F; // STMDB SP!, {R0-R3, R12, LR}
+			case 0x12C: return 0xE3A00301; // MOV R0, #0x04000000
+			case 0x130: return 0xE28FE000; // ADD LR, PC, #0
+			case 0x134: return 0xE510F004; // LDR PC, [R0, #-4]
+			case 0x138: return 0xE8BD500F; // LDMIA SP!, {R0-R3, R12, LR}
+			case 0x13C: return 0xE25EF004; // SUBS PC, LR, #4
+			case 0x144: return 0xE55EC002; // LDRB R12, [LR, #-2], prefetched by the IRQ return
 			case BiosSwiExit + 8: return 0xE3A02004; // MOV R2, #4
 			default: return 0;
 		}

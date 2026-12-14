@@ -19,6 +19,8 @@ namespace Gba
 		void Reset();
 		// Advance the hardware clocked alongside the CPU.
 		void Tick(unsigned cycles);
+		// IME is set and an enabled interrupt has been requested.
+		bool InterruptPending() const { return m_InterruptMasterEnable && (m_InterruptEnable & m_InterruptFlags); }
 		// Call before each instruction. Only the BIOS can read the BIOS.
 		void BeginInstruction(uint32_t pc, uint32_t size);
 		// Instruction fetches read the BIOS wherever the CPU is running.

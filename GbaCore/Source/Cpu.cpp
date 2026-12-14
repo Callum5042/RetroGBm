@@ -1,4 +1,5 @@
 #include "GbaCore/Cpu.h"
+#include "GbaCore/Bios.h"
 #include "GbaCore/Instructions.h"
 
 #include <utility>
@@ -115,6 +116,23 @@ namespace Gba
 	bool Cpu::RestoreStatus()
 	{
 		return HasSpsr() && SetCpsr(GetSpsr());
+	}
+
+	void Cpu::SkipBios()
+	{
+		*this = {};
+		m_Banks[2].sp = 0x03007FA0; // IRQ
+		m_Banks[3].sp = 0x03007FE0; // Supervisor
+		StackPointer = 0x03007F00; // System
+	}
+
+	void Cpu::EnterIrq()
+	{
+		const uint32_t status = m_Cpsr;
+		SetCpsr((status & ~0x3Fu) | 0x80u | 0x12u);
+		m_Banks[m_Bank].savedStatus = status;
+		LinkRegister = ProgramCounter + 4;
+		ProgramCounter = IrqVector;
 	}
 
 	bool Cpu::ConditionPassed(uint8_t condition) const

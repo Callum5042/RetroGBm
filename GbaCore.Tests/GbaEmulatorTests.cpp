@@ -368,14 +368,71 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 14, cpu.ProgramCounter);
 		}
 
-		TEST_METHOD(BiosGba_WithoutIrqsReportsFailure3)
+		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
 		{
-			// The interrupt registers work, but nothing takes the IRQ yet, so
-			// the handler never stores the BIOS word for check 3.
+			VerifyBiosChecksBefore(0x21C, L"IRQ open bus");
+		}
+
+		TEST_METHOD(BiosGba_DisplaysAllTestsPassed)
+		{
 			GbaEmulator emulator;
 			Assert::IsTrue(emulator.LoadRom(BiosRomPath()));
-			VerifyResultFrame(emulator, "Failed test 003", BiosResult);
-			Assert::AreEqual(3u, emulator.GetRegister(12));
+			VerifyResultFrame(emulator, "All tests passed", BiosResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(BiosGba_InvertingFinalConditionReportsFailure4)
+		{
+			std::ifstream file(BiosRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 4 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x23B) == 0x1A);
+			rom[0x23B] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 004", BiosResult);
+			Assert::AreEqual(4u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Execute_IrqEntryBanksStateAndSubsReturnRestoresThumb)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.SkipBios();
+			cpu.ProgramCounter = RomBase + 0x102;
+			cpu.SetThumb(true);
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsFalse(cpu.IrqDisabled());
+
+			// IRQ mode in ARM state with IRQs off, on the stack the BIOS set up.
+			cpu.EnterIrq();
+			Assert::AreEqual(0x20000092u, cpu.GetCpsr());
+			Assert::AreEqual(0x2000003Fu, cpu.GetSpsr());
+			Assert::AreEqual(RomBase + 0x106, cpu.LinkRegister);
+			Assert::AreEqual(0x03007FA0u, cpu.StackPointer);
+			Assert::AreEqual(0x18u, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.IrqDisabled());
+
+			cpu.ProgramCounter = 0x13C;
+			Assert::IsTrue(cpu.Execute(bus, 0xE25EF004)); // SUBS PC, LR, #4
+			Assert::AreEqual(0x2000003Fu, cpu.GetCpsr());
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
+		}
+
+		TEST_METHOD(Bus_InterruptPendingNeedsImeAndAnEnabledRequest)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(Display::Height * Ppu::CyclesPerLine);
+			Assert::IsFalse(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsFalse(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+			Assert::IsTrue(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 1));
+			Assert::IsFalse(bus.InterruptPending());
 		}
 
 		TEST_METHOD(Bus_InterruptRegistersRequestVBlankAndAcknowledgeWithOnes)
