@@ -224,6 +224,84 @@ namespace GbaCoreTests
 			});
 		}
 
+		TEST_METHOD(ArmGba_PassesDataProcessingChecks200Through221)
+		{
+			VerifyArmChecks(200, {
+				0x7C8, 0x7E4, 0x804, 0x824, 0x844, 0x864, 0x884, 0x8BC, 0x8DC, 0x8FC,
+				0x934, 0x96C, 0x988, 0x9A4, 0x9C0, 0x9DC, 0xA00, 0xA20, 0xA50, 0xA78,
+				0xAA0, 0xABC
+			});
+		}
+
+		TEST_METHOD(ArmGba_Check222MovesIntoPC)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+			for (int i = 0; i < 512 && emulator.GetPC() != RomBase + 0xAD0; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			Assert::AreEqual(RomBase + 0xAD0, emulator.GetPC());
+			Assert::AreEqual(0xE1A0F000u, emulator.Tick().value());
+			Assert::AreEqual(RomBase + 0xAE0, emulator.GetPC());
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Execute_TestOperationsUpdateFlagsWithoutWritingRegisters)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.Registers[0] = 0x12345678;
+			cpu.Registers[1] = 0x80000000;
+			cpu.Registers[2] = 1;
+			Assert::IsTrue(cpu.Execute(bus, 0xE1710001)); // CMN r1, r1
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsTrue(cpu.Execute(bus, 0xE1110F82)); // TST r1, r2, LSL #31
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsTrue(cpu.Execute(bus, 0xE3310102)); // TEQ r1, #0x80000000
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::AreEqual(0x12345678u, cpu.Registers[0]);
+			Assert::AreEqual(0x80000000u, cpu.Registers[1]);
+			Assert::AreEqual(12u, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ReverseSubtractUsesCorrectBorrowAndOverflow)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.Registers[1] = 0x80000000;
+			Assert::IsTrue(cpu.Execute(bus, 0xE2710000)); // RSBS r0, r1, #0
+			Assert::AreEqual(0x80000000u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE0F10001)); // RSCS r0, r1, r1 with borrow
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xE0F10001));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+		}
+
+		TEST_METHOD(Execute_DataProcessingRejectsOverlappingEncodings)
+		{
+			Cpu cpu;
+			Bus bus;
+			Assert::IsFalse(cpu.Execute(bus, 0xE329F011)); // MSR CPSR_fc, #0x11
+			Assert::IsFalse(cpu.Execute(bus, 0xE369F01F)); // MSR SPSR_fc, #0x1F
+			Assert::IsFalse(cpu.Execute(bus, 0xE0000291)); // MUL r0, r1, r2
+			Assert::IsFalse(cpu.Execute(bus, 0xE25FF004)); // SUBS pc, pc, #4
+			Assert::AreEqual(0u, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Execute_RegisterShiftsHandleWordBoundariesAndUseOnlyLowByte)
 		{
 			Bus bus;

@@ -14,20 +14,11 @@ namespace Gba::Op
 	constexpr uint8_t BranchAlways = 0xEA;
 
 	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode);
-	void AddImmediate(Cpu& cpu, uint32_t opcode);
-	void AddWithCarryImmediate(Cpu& cpu, uint32_t opcode);
-	void SubtractImmediate(Cpu& cpu, uint32_t opcode);
-	void SubtractWithCarryImmediate(Cpu& cpu, uint32_t opcode);
-	void CompareImmediate(Cpu& cpu, uint32_t opcode);
+	bool DataProcessing(Cpu& cpu, uint32_t opcode);
 	void BranchExchange(Cpu& cpu, uint8_t source);
 	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode);
 	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode);
 	void ThumbLoadAddress(Cpu& cpu, uint16_t opcode);
-	void MoveImmediate(Cpu& cpu, uint32_t opcode);
-	void MoveNotImmediate(Cpu& cpu, uint32_t opcode);
-	void OrImmediate(Cpu& cpu, uint32_t opcode);
-	void MoveRegister(Cpu& cpu, uint32_t opcode);
-	void CompareRegister(Cpu& cpu, uint32_t opcode);
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool Push(Cpu& cpu, Bus& bus, uint16_t registers);
 	bool Pop(Cpu& cpu, Bus& bus, uint16_t registers);

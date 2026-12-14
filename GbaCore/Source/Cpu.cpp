@@ -118,48 +118,13 @@ namespace Gba
 			return true;
 		}
 
-		const bool restoreStatus = (opcode & 0x0010F000) == 0x0010F000;
-		// Immediate data processing. S with destination PC requires an SPSR.
-		if ((opcode >> 25) == 1 && !restoreStatus)
+		// Bits 7 and 4 both set in the register form select other instruction
+		// families (including halfword transfers and multiplies).
+		const bool immediate = (opcode >> 25) == 1;
+		const bool shiftedRegister = (opcode >> 25) == 0 && (opcode & 0x90) != 0x90;
+		if (immediate || shiftedRegister)
 		{
-			const uint32_t operation = (opcode >> 21) & 15;
-			if ((operation == 0xD || operation == 0xF) && (opcode & 0x000F0000))
-			{
-				return false; // MOV and MVN require Rn = 0.
-			}
-			switch (operation)
-			{
-				case 0x2: Op::SubtractImmediate(*this, opcode); break;
-				case 0x4: Op::AddImmediate(*this, opcode); break;
-				case 0x5: Op::AddWithCarryImmediate(*this, opcode); break;
-				case 0x6: Op::SubtractWithCarryImmediate(*this, opcode); break;
-				case 0xA:
-					if ((opcode & 0x0010F000) != 0x00100000)
-					{
-						return false; // CMP requires S = 1 and Rd = 0.
-					}
-					Op::CompareImmediate(*this, opcode);
-					break;
-				case 0xC: Op::OrImmediate(*this, opcode); break;
-				case 0xD: Op::MoveImmediate(*this, opcode); break;
-				case 0xF: Op::MoveNotImmediate(*this, opcode); break;
-				default: return false;
-			}
-			return true;
-		}
-
-		// Register operand with an immediate shift, or a register shift
-		// with bit 7 clear and a non-PC shift count register.
-		const bool validShift = !(opcode & 0x10) || (!(opcode & 0x80) && ((opcode >> 8) & 15) != 15);
-		if ((opcode & 0x0FEF0000) == 0x01A00000 && !restoreStatus && validShift)
-		{
-			Op::MoveRegister(*this, opcode);
-			return true;
-		}
-		if ((opcode & 0x0FF0F000) == 0x01500000 && validShift)
-		{
-			Op::CompareRegister(*this, opcode);
-			return true;
+			return Op::DataProcessing(*this, opcode);
 		}
 
 		// STRH with a positive immediate or register offset, no writeback.
