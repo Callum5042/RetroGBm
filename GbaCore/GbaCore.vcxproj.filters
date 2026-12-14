@@ -76,6 +76,9 @@
     <ClCompile Include="Source\MgbaDebug.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\MultiplyCarry.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\GbaEmulator.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

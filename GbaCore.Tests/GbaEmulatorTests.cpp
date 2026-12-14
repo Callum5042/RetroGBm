@@ -2698,10 +2698,42 @@ namespace GbaCoreTests
 			VerifySuite(6, L"carry", 93, 93);
 		}
 
-		TEST_METHOD(SuiteGba_MultiplyLongTestsPassAtLeast52Of72)
+		TEST_METHOD(SuiteGba_MultiplyLongTestsPass72Of72)
 		{
-			// The carry flag after a long multiply is not modelled yet.
-			VerifySuite(7, L"multiply long", 52, 72);
+			VerifySuite(7, L"multiply long", 72, 72);
+		}
+
+		TEST_METHOD(Execute_LongMultiplyCarryFollowsTheMultiplierArray)
+		{
+			// Hardware results from the mGBA suite. UMULLS R0, R1, R2, R3 and
+			// SMULLS, with R2 the multiplicand and R3 the multiplier.
+			struct Case { uint32_t multiplicand, multiplier; bool signedCarry, unsignedCarry; };
+			const Case cases[] = {
+				{ 0xFFFFFFFF, 0xFFFFFFFF, false, true }, // Signed stops after 1 cycle
+				{ 0x7FFFFFFF, 0xFFFFFFFF, false, true },
+				{ 0x80000000, 0xFFFFFFFF, false, false },
+				{ 0xFFFFFFFF, 0x7FFFFFFF, true, true },
+				{ 0x7FFFFFFF, 0x7FFFFFFF, false, false },
+				{ 0x00000000, 0x80000000, true, false },
+				{ 0x80000000, 0x80000000, false, true },
+				{ 0x00000001, 0x00000001, false, false },
+			};
+			for (const auto& test : cases)
+			{
+				for (bool isSigned : { true, false })
+				{
+					Bus bus;
+					Cpu cpu;
+					cpu.ProgramCounter = RomBase;
+					cpu.Registers[2] = test.multiplicand;
+					cpu.Registers[3] = test.multiplier;
+					// The flag is replaced, not combined with the old one.
+					cpu.SetFlag(CpuFlag::Carry, !(isSigned ? test.signedCarry : test.unsignedCarry));
+					Assert::IsTrue(cpu.Execute(bus, isSigned ? 0xE0D10392 : 0xE0910392));
+					const auto message = std::format(L"{} 0x{:08X} * 0x{:08X}", isSigned ? L"SMULLS" : L"UMULLS", test.multiplicand, test.multiplier);
+					Assert::AreEqual(isSigned ? test.signedCarry : test.unsignedCarry, cpu.GetFlag(CpuFlag::Carry), message.c_str());
+				}
+			}
 		}
 
 		TEST_METHOD(Bus_MgbaDebugRegistersLogMessagesOnceTurnedOn)
@@ -2751,5 +2783,6 @@ namespace GbaCoreTests
 			bus.Reset();
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000130).value()));
 		}
+
 	};
 }

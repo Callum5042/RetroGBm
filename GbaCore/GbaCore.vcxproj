@@ -184,6 +184,7 @@
     <ClCompile Include="Source\Cpu.cpp" />
     <ClCompile Include="Source\Dma.cpp" />
     <ClCompile Include="Source\MgbaDebug.cpp" />
+    <ClCompile Include="Source\MultiplyCarry.cpp" />
     <ClCompile Include="Source\Instructions.cpp" />
     <ClCompile Include="Source\Thumb.cpp" />
     <ClCompile Include="Source\GbaEmulator.cpp" />
