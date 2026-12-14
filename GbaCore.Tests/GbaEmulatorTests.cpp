@@ -3101,6 +3101,18 @@ namespace GbaCoreTests
 			VerifySuite(7, L"multiply long", 72, 72);
 		}
 
+		// Most timer checks count cycles exactly, which needs instruction and
+		// bus timing. Until then they finish with a partial score.
+		TEST_METHOD(SuiteGba_TimerCountUpTestsPassAtLeast183Of936)
+		{
+			VerifySuite(3, L"timer count-up", 183, 936);
+		}
+
+		TEST_METHOD(SuiteGba_TimerIrqTestsRunToTheirResult)
+		{
+			VerifySuite(4, L"timer IRQ", 0, 90);
+		}
+
 		TEST_METHOD(Execute_LongMultiplyCarryFollowsTheMultiplierArray)
 		{
 			// Hardware results from the mGBA suite. UMULLS R0, R1, R2, R3 and
@@ -3249,6 +3261,71 @@ namespace GbaCoreTests
 			bus.Reset();
 			Assert::AreEqual(1u, uint32_t(bus.ReadByte(0x04000300).value()));
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000204).value()));
+		}
+
+		TEST_METHOD(Bus_TimersCountAtTheirPrescalerAndReloadOnOverflow)
+		{
+			Bus bus;
+			// Timer 0 counts every cycle from its reload value and requests IRQ 3.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFF0));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0xC0));
+			Assert::AreEqual(0xFFF0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0xC0u, uint32_t(bus.ReadHalfword(0x04000102).value()));
+			bus.Tick(15);
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			// A new reload value waits for the overflow.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFF00));
+			bus.Tick(1);
+			Assert::AreEqual(0xFF00u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0x08u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// Stopping keeps the counter, and starting again reloads it.
+			bus.Tick(5);
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0));
+			bus.Tick(5);
+			Assert::AreEqual(0xFF05u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000101, 0xEE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			Assert::AreEqual(0xEE00u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+
+			// Timer 1 counts every 64 cycles.
+			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0x81));
+			bus.Tick(63);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			bus.Tick(1);
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			bus.Tick(64 * 3);
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+		}
+
+		TEST_METHOD(Bus_CountUpTimersCountTheTimerBeforeOverflowing)
+		{
+			Bus bus;
+			// Timer 0 overflows every 2 cycles. Timer 0 ignores count-up.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x84));
+			// Timer 1 counts its overflows, and overflows itself on the second.
+			Assert::IsTrue(bus.WriteHalfword(0x04000104, 0xFFFE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0xC4));
+			// Timer 2 counts timer 1's overflows but is stopped.
+			Assert::IsTrue(bus.WriteHalfword(0x0400010A, 0x44));
+			bus.Tick(2);
+			Assert::AreEqual(0xFFFEu, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			bus.Tick(2);
+			Assert::AreEqual(0xFFFEu, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			Assert::AreEqual(0x10u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000108).value()));
+
+			// Several overflows in one step all count.
+			Assert::IsTrue(bus.WriteHalfword(0x04000108, 0));
+			Assert::IsTrue(bus.WriteHalfword(0x0400010A, 0x84));
+			// Timer 0 overflows 8 times and timer 1, from 0xFFFE, 4 times.
+			bus.Tick(16);
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000108).value()));
 		}
 
 		TEST_METHOD(Bus_SerialRegistersReadBackAndANormalTransferFinishesAlone)

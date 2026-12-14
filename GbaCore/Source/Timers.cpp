@@ -1,0 +1,76 @@
+#include "GbaCore/Timers.h"
+
+namespace Gba
+{
+	namespace
+	{
+		constexpr uint16_t CountUp = 0x04;
+		constexpr uint16_t Interrupt = 0x40;
+		constexpr uint16_t Enable = 0x80;
+		// The prescaler counts 1, 64, 256 or 1024 cycles per tick.
+		constexpr unsigned PrescalerShift[] = { 0, 6, 8, 10 };
+	}
+
+	void Timers::WriteHalfword(uint32_t address, uint16_t value)
+	{
+		Timer& timer = m_Timers[(address - Base) / 4];
+		if (!(address & 2))
+		{
+			timer.reload = value;
+			return;
+		}
+		// Starting a timer reloads the counter.
+		if (!(timer.control & Enable) && (value & Enable))
+		{
+			timer.counter = timer.reload;
+			timer.prescaler = 0;
+		}
+		timer.control = value & 0xC7;
+	}
+
+	uint16_t Timers::ReadHalfword(uint32_t address) const
+	{
+		const Timer& timer = m_Timers[(address - Base) / 4];
+		return (address & 2) ? timer.control : timer.counter;
+	}
+
+	uint16_t Timers::Tick(unsigned cycles)
+	{
+		uint16_t requests = 0;
+		// Overflows of the timer before, for a count-up timer.
+		unsigned cascade = 0;
+		for (size_t index = 0; index < m_Timers.size(); ++index)
+		{
+			Timer& timer = m_Timers[index];
+			// Timer 0 has nothing before it, so it ignores count-up.
+			const bool countUp = index && (timer.control & CountUp);
+			unsigned counts;
+			if (!(timer.control & Enable)) counts = 0;
+			else if (countUp) counts = cascade;
+			else
+			{
+				const unsigned shift = PrescalerShift[timer.control & 3];
+				timer.prescaler += cycles;
+				counts = timer.prescaler >> shift;
+				timer.prescaler &= (1u << shift) - 1;
+			}
+
+			unsigned overflows = 0;
+			while (counts)
+			{
+				const unsigned room = 0x10000u - timer.counter;
+				if (counts < room)
+				{
+					timer.counter = static_cast<uint16_t>(timer.counter + counts);
+					break;
+				}
+				counts -= room;
+				timer.counter = timer.reload;
+				++overflows;
+			}
+			if (overflows && (timer.control & Interrupt)) requests |= static_cast<uint16_t>(0x08 << index);
+			cascade = overflows;
+		}
+		return requests;
+	}
+}

@@ -171,6 +171,7 @@
     <ClInclude Include="Include\GbaCore\Bus.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />
     <ClInclude Include="Include\GbaCore\Dma.h" />
+    <ClInclude Include="Include\GbaCore\Timers.h" />
     <ClInclude Include="Include\GbaCore\Keypad.h" />
     <ClInclude Include="Include\GbaCore\MgbaDebug.h" />
     <ClInclude Include="Include\GbaCore\Instructions.h" />
@@ -185,6 +186,7 @@
     <ClCompile Include="Source\Bus.cpp" />
     <ClCompile Include="Source\Cpu.cpp" />
     <ClCompile Include="Source\Dma.cpp" />
+    <ClCompile Include="Source\Timers.cpp" />
     <ClCompile Include="Source\MgbaDebug.cpp" />
     <ClCompile Include="Source\MultiplyCarry.cpp" />
     <ClCompile Include="Source\Instructions.cpp" />

@@ -32,6 +32,9 @@
     <ClInclude Include="Include\GbaCore\Dma.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Include\GbaCore\Timers.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Include\GbaCore\Keypad.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -74,6 +77,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Dma.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Timers.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Apu.cpp">

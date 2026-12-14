@@ -6,6 +6,7 @@
 #include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
 #include "GbaCore/SaveMemory.h"
+#include "GbaCore/Timers.h"
 
 #include <array>
 #include <cstdint>
@@ -20,6 +21,7 @@ namespace Gba
 		Ppu Video;
 		Apu Sound;
 		SaveMemory Save;
+		Timers Timer;
 		MgbaDebug Debug;
 		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
 		void SetKeys(uint16_t keys) { m_Keys = keys & 0x3FF; }

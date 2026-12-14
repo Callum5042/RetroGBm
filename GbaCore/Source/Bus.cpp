@@ -64,6 +64,7 @@ namespace Gba
 		const uint32_t offset = address - DisplayControl;
 		// Video, sound and DMA, with the unused halfwords between them.
 		if (offset < 0x100) return true;
+		if (Timers::Contains(address)) return true;
 		if (offset - 0x120 < 0x0C) return true; // Serial data and SIOCNT
 		if (offset - 0x150 < 0x0A) return true; // JOY_RECV, JOY_TRANS and JOYSTAT
 		switch (offset)
@@ -135,6 +136,7 @@ namespace Gba
 		m_KeyControl = m_WaitControl = 0;
 		// The BIOS sets POSTFLG once it has booted.
 		m_PostBoot = 1;
+		Timer.Reset();
 		Debug.Reset();
 		m_Halted = false;
 		IntrWaitMask = 0;
@@ -188,7 +190,7 @@ namespace Gba
 
 	void Bus::Tick(unsigned cycles)
 	{
-		m_InterruptFlags |= Video.Tick(cycles);
+		m_InterruptFlags |= Video.Tick(cycles) | Timer.Tick(cycles);
 		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
 	}
 
@@ -439,6 +441,10 @@ namespace Gba
 				StartDma(static_cast<int>(offset / DmaChannel::Size));
 			}
 		}
+		else if (Timers::Contains(address))
+		{
+			Timer.WriteHalfword(address, value);
+		}
 		else if (address - Serial < 2 * m_Serial.size())
 		{
 			// No link cable is connected. A normal mode transfer that the GBA
@@ -528,6 +534,8 @@ namespace Gba
 		if (address == Mosaic) return Video.Mosaic;
 		if (address == BlendBrightness) return Video.BlendBrightness;
 		if (Apu::Contains(address)) return Sound.Written(address);
+		// The low half of a timer reads its counter, not the reload value.
+		if (Timers::Contains(address) && !(address & 2)) return Timer.Reload(address);
 		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
 		{
 			const uint32_t offset = address - DmaChannel::Base;
@@ -565,6 +573,7 @@ namespace Gba
 			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
 		}
 		if (address - DisplayControl < 0x100) return std::nullopt; // Unused after DMA3
+		if (Timers::Contains(address)) return Timer.ReadHalfword(address);
 		if (address - Serial < 2 * m_Serial.size()) return m_Serial[(address - Serial) / 2];
 		if (address == JoyControl) return m_JoyControl;
 		if (address - Joybus < 2 * m_Joybus.size()) return m_Joybus[(address - Joybus) / 2];
