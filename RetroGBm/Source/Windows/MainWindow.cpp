@@ -115,7 +115,6 @@ void MainWindow::Update()
 		}
 		else if (gba)
 		{
-			SetStatusBarStats(std::format("PC: 0x{:08X}", gba->pc));
 			SetStatusBarState(gba->blocked ? "Unsupported" : gba->running ? "Running" : "End of ROM");
 		}
 	}
