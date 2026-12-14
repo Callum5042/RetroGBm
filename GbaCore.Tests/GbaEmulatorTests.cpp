@@ -199,6 +199,27 @@ namespace GbaCoreTests
 			Assert::IsFalse(bus.CanWriteWords(0x03007FFE, 4));
 		}
 
+		TEST_METHOD(MemoryGba_PassesOamMirrorCheck6)
+		{
+			VerifyMemoryChecksBefore(0x204, L"OAM mirror");
+		}
+
+		TEST_METHOD(Bus_OamMirrorsEvery1KBIgnoresByteStoresAndClearsOnReset)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x07000400, 0x11223344));
+			Assert::AreEqual(0x11223344u, bus.ReadWord(0x07FFFC00).value());
+			Assert::IsTrue(bus.WriteHalfword(0x070003FE, 0xABCD));
+			Assert::AreEqual(uint8_t(0xAB), bus.ReadByte(0x070007FF).value());
+			Assert::IsTrue(bus.CanWriteWords(0x070003FC, 8));
+			// The store succeeds but leaves OAM unchanged.
+			Assert::IsTrue(bus.WriteByte(0x07000001, 0xFF));
+			Assert::AreEqual(0x11223344u, bus.ReadWord(0x07000000).value());
+			Assert::IsFalse(bus.ReadWord(0x070003FE).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x07000000).value());
+		}
+
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
 		{
 			Bus bus;

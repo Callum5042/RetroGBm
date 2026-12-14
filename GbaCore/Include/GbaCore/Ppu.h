@@ -24,6 +24,7 @@ namespace Gba
 		uint16_t StatusControl = 0;
 		std::array<uint16_t, 512> Palette = {};
 		std::vector<uint8_t> Vram = std::vector<uint8_t>(96 * 1024);
+		std::array<uint8_t, 1024> Oam = {};
 
 	private:
 		void DrawLine();

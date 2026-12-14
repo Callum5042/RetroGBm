@@ -14,6 +14,7 @@ namespace Gba
 	constexpr uint32_t VerticalCount = 0x04000006;
 	constexpr uint32_t PaletteBase = 0x05000000;
 	constexpr uint32_t VramBase = 0x06000000;
+	constexpr uint32_t OamBase = 0x07000000;
 
 	// Fold an address in a mirrored region onto the region's first copy.
 	static uint32_t Mirror(uint32_t address)
@@ -29,6 +30,7 @@ namespace Gba
 			const uint32_t offset = address & 0x1FFFF;
 			return VramBase | (offset >= 0x18000 ? offset - 0x8000 : offset);
 		}
+		case 0x07: return OamBase | (address & 0x3FF);
 		default: return address;
 		}
 	}
@@ -45,16 +47,21 @@ namespace Gba
 		Video.Reset();
 	}
 
-	const uint8_t* Bus::WorkRam(uint32_t address, uint32_t size) const
+	const uint8_t* Bus::Ram(uint32_t address, uint32_t size) const
 	{
-		if (size <= m_Ewram.size() && address - EwramBase <= m_Ewram.size() - size) return &m_Ewram[address - EwramBase];
-		if (size <= m_Iwram.size() && address - IwramBase <= m_Iwram.size() - size) return &m_Iwram[address - IwramBase];
-		return nullptr;
+		const auto find = [=](uint32_t base, const uint8_t* data, size_t length) -> const uint8_t*
+		{
+			return size <= length && address - base <= length - size ? data + (address - base) : nullptr;
+		};
+		if (auto data = find(EwramBase, m_Ewram.data(), m_Ewram.size())) return data;
+		if (auto data = find(IwramBase, m_Iwram.data(), m_Iwram.size())) return data;
+		if (auto data = find(VramBase, Video.Vram.data(), Video.Vram.size())) return data;
+		return find(OamBase, Video.Oam.data(), Video.Oam.size());
 	}
 
-	uint8_t* Bus::WorkRam(uint32_t address, uint32_t size)
+	uint8_t* Bus::Ram(uint32_t address, uint32_t size)
 	{
-		return const_cast<uint8_t*>(std::as_const(*this).WorkRam(address, size));
+		return const_cast<uint8_t*>(std::as_const(*this).Ram(address, size));
 	}
 
 	bool Bus::CanWriteWords(uint32_t address, uint32_t size) const
@@ -70,8 +77,7 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return (!(address & 3) && address - PaletteBase <= 1020) || WorkRam(address, 4) ||
-			address - VramBase <= Video.Vram.size() - 4;
+		return (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
@@ -82,7 +88,10 @@ namespace Gba
 		{
 			return WriteHalfword(address & ~1u, static_cast<uint16_t>(value * 0x101));
 		}
-		uint8_t* ram = WorkRam(address, 1);
+		// OAM ignores byte stores.
+		if (address - OamBase < Video.Oam.size()) return true;
+		if (address - VramBase < Video.Vram.size()) return false;
+		uint8_t* ram = Ram(address, 1);
 		if (!ram) return false;
 		*ram = value;
 		return true;
@@ -91,8 +100,7 @@ namespace Gba
 	std::optional<uint8_t> Bus::ReadByte(uint32_t address) const
 	{
 		address = Mirror(address);
-		if (const uint8_t* ram = WorkRam(address, 1)) return *ram;
-		if (address - VramBase < Video.Vram.size()) return Video.Vram[address - VramBase];
+		if (const uint8_t* ram = Ram(address, 1)) return *ram;
 		if (address - PaletteBase < 1024 || address - DisplayControl < 8)
 		{
 			const auto value = ReadHalfword(address & ~1u);
@@ -121,12 +129,7 @@ namespace Gba
 		{
 			Video.Palette[(address - PaletteBase) / 2] = value;
 		}
-		else if (address - VramBase <= Video.Vram.size() - 2)
-		{
-			Video.Vram[address - VramBase] = static_cast<uint8_t>(value);
-			Video.Vram[address - VramBase + 1] = static_cast<uint8_t>(value >> 8);
-		}
-		else if (uint8_t* ram = WorkRam(address, 2))
+		else if (uint8_t* ram = Ram(address, 2))
 		{
 			ram[0] = static_cast<uint8_t>(value);
 			ram[1] = static_cast<uint8_t>(value >> 8);
@@ -160,11 +163,7 @@ namespace Gba
 		{
 			return Video.Palette[(address - PaletteBase) / 2];
 		}
-		if (address - VramBase <= Video.Vram.size() - 2)
-		{
-			return static_cast<uint16_t>(Video.Vram[address - VramBase] | (Video.Vram[address - VramBase + 1] << 8));
-		}
-		if (const uint8_t* ram = WorkRam(address, 2))
+		if (const uint8_t* ram = Ram(address, 2))
 		{
 			return static_cast<uint16_t>(ram[0] | (ram[1] << 8));
 		}
@@ -174,9 +173,8 @@ namespace Gba
 	bool Bus::CanReadWord(uint32_t address) const
 	{
 		address = Mirror(address);
-		if (address == DisplayStatus || address - VramBase <= Video.Vram.size() - 4 ||
-			(address - PaletteBase <= 1020 && !(address & 3))) return true;
-		if (WorkRam(address, 4))
+		if (address == DisplayStatus || (address - PaletteBase <= 1020 && !(address & 3))) return true;
+		if (Ram(address, 4))
 		{
 			return true;
 		}
@@ -197,10 +195,8 @@ namespace Gba
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
-		const uint8_t* data;
-		if (address >= RomBase) data = &m_Rom[address - RomBase];
-		else if (address >= VramBase) data = &Video.Vram[address - VramBase];
-		else data = WorkRam(address, 4);
+		const uint8_t* data = Ram(address, 4);
+		if (!data) data = &m_Rom[address - RomBase];
 		return uint32_t(data[0])
 			| (uint32_t(data[1]) << 8)
 			| (uint32_t(data[2]) << 16)
@@ -233,8 +229,7 @@ namespace Gba
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
 		}
-		uint8_t* data = WorkRam(address, 4);
-		if (!data) data = &Video.Vram[address - VramBase];
+		uint8_t* data = Ram(address, 4);
 
 		for (size_t i = 0; i < 4; ++i)
 		{
