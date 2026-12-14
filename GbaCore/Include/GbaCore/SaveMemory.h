@@ -3,6 +3,7 @@
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace Gba
 {
@@ -23,5 +24,6 @@ namespace Gba
 
 	private:
 		SaveType m_Type = SaveType::None;
+		std::vector<uint8_t> m_Data;
 	};
 }

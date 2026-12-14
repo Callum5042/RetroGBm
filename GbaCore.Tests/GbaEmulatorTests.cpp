@@ -2014,13 +2014,52 @@ namespace GbaCoreTests
 			VerifySaveRom(NoneSave, true);
 		}
 
-		TEST_METHOD(SramGba_WithoutSramFailsMirrorCheck2)
+		TEST_METHOD(SramGba_DisplaysAllTestsPassed)
 		{
-			// Save memory reads as erased but keeps nothing written to it yet.
-			VerifyChecksBefore(SaveRomPath("sram"), 0x2F8, 0x110, L"uninitialized SRAM");
+			VerifySaveRom(SramSave, false);
+		}
+
+		TEST_METHOD(SramGba_InvertingFinalConditionReportsFailure9)
+		{
+			VerifySaveRom(SramSave, true);
+		}
+
+		TEST_METHOD(Flash64Gba_WithoutFlashFailsMirrorCheck2)
+		{
+			// Flash reads as erased but keeps nothing written to it yet.
 			GbaEmulator emulator;
-			Assert::IsTrue(emulator.LoadRom(SaveRomPath("sram")));
-			VerifyResultFrame(emulator, "Failed test 002", { RomBase + SramSave.idle, RomBase + SramSave.idle + 0xB4 });
+			Assert::IsTrue(emulator.LoadRom(SaveRomPath("flash64")));
+			VerifyResultFrame(emulator, "Failed test 002", { RomBase + Flash64Save.idle, RomBase + Flash64Save.idle + 0xB4 });
+		}
+
+		TEST_METHOD(Bus_SramHolds32KBOnAnEightBitBusAndKeepsItOnRestart)
+		{
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, "SRAM_V113", 9);
+			Bus bus;
+			bus.LoadRom(rom);
+			Assert::IsTrue(bus.Save.Type() == SaveType::Sram);
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000000).value());
+
+			// Stores write the byte that lines up with the address.
+			Assert::IsTrue(bus.StoreWord(0x0E000001, 0xAABBCCDD));
+			Assert::IsTrue(bus.StoreHalfword(0x0E000003, 0xAABB));
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000000).value());
+			Assert::AreEqual(uint8_t(0xCC), bus.ReadByte(0x0E000001).value());
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000002).value());
+			Assert::AreEqual(uint8_t(0xAA), bus.ReadByte(0x0E000003).value());
+
+			// 32 KB repeats every 32 KB and in 0x0F. Loads repeat the byte.
+			Assert::AreEqual(0xCCCCCCCCu, bus.ReadArmData(0x0E008001, false, RomBase).value());
+			Assert::AreEqual(0xAAAAu, uint32_t(bus.LoadHalfword(0x0F010003).value()));
+			Assert::IsTrue(bus.WriteByte(0x0FFFFFFF, 0x42));
+			Assert::AreEqual(uint8_t(0x42), bus.ReadByte(0x0E007FFF).value());
+
+			// SRAM is battery backed: a restart keeps it, a new ROM starts erased.
+			bus.Reset();
+			Assert::AreEqual(uint8_t(0x42), bus.ReadByte(0x0E007FFF).value());
+			bus.LoadRom(rom);
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E007FFF).value());
 		}
 
 		TEST_METHOD(Bus_SaveTypeComesFromTheRomAndEmptySaveMemoryReadsErased)
