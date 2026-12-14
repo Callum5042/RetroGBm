@@ -25,13 +25,20 @@ namespace Gba
 		const Display& GetDisplay() const { return m_Display; }
 
 		uint16_t Control = 0;
+		uint16_t GreenSwap = 0; // Stored, not yet drawn
 		uint16_t StatusControl = 0;
+		std::array<uint16_t, 4> BackgroundControl = {};
+		std::array<uint16_t, 4> HorizontalOffset = {};
+		std::array<uint16_t, 4> VerticalOffset = {};
 		std::array<uint16_t, 512> Palette = {};
 		std::vector<uint8_t> Vram = std::vector<uint8_t>(96 * 1024);
 		std::array<uint8_t, 1024> Oam = {};
 
 	private:
 		void DrawLine();
+		// Draw a mode 0 text background over the colours already in line.
+		// Colour 0 of each tile is transparent.
+		void DrawTextBackground(int background, std::array<uint16_t, Display::Width>& line) const;
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;

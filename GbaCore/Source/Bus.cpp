@@ -12,6 +12,8 @@ namespace Gba
 	constexpr uint32_t DisplayControl = 0x04000000;
 	constexpr uint32_t DisplayStatus = 0x04000004;
 	constexpr uint32_t VerticalCount = 0x04000006;
+	constexpr uint32_t BackgroundControl = 0x04000008; // BG0CNT-BG3CNT
+	constexpr uint32_t BackgroundOffsets = 0x04000010; // BG0HOFS-BG3VOFS, write-only
 	constexpr uint32_t InterruptEnable = 0x04000200;
 	constexpr uint32_t InterruptFlags = 0x04000202;
 	constexpr uint32_t InterruptMasterEnable = 0x04000208;
@@ -20,9 +22,11 @@ namespace Gba
 	constexpr uint32_t OamBase = 0x07000000;
 
 	// Word accesses to these registers act as two halfword accesses.
-	static bool IsRegisterPair(uint32_t address)
+	static bool IsRegisterPair(uint32_t address, bool write)
 	{
-		return address == DisplayStatus || address == InterruptEnable || address == InterruptMasterEnable;
+		if (address == InterruptEnable || address == InterruptMasterEnable) return true;
+		if (address - DisplayControl >= 0x20 || (address & 3)) return false;
+		return write || address < BackgroundOffsets;
 	}
 
 	// Fold an address in a mirrored region onto the region's first copy.
@@ -125,7 +129,7 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return IsRegisterPair(address) || (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
+		return IsRegisterPair(address, true) || (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
@@ -150,7 +154,7 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 8 ||
+		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 ||
 			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
 		{
 			const auto value = ReadHalfword(address & ~1u);
@@ -170,6 +174,22 @@ namespace Gba
 		if (address == DisplayControl)
 		{
 			Video.Control = value;
+		}
+		else if (address == DisplayControl + 2)
+		{
+			Video.GreenSwap = value & 1;
+		}
+		else if (address - BackgroundControl < 8)
+		{
+			// Bit 13 selects affine wraparound, so only BG2 and BG3 keep it.
+			const size_t background = (address - BackgroundControl) / 2;
+			Video.BackgroundControl[background] = value & (background < 2 ? 0xDFFF : 0xFFFF);
+		}
+		else if (address - BackgroundOffsets < 16)
+		{
+			const size_t background = (address - BackgroundOffsets) / 4;
+			auto& offsets = (address & 2) ? Video.VerticalOffset : Video.HorizontalOffset;
+			offsets[background] = value & 0x1FF;
 		}
 		else if (address == DisplayStatus)
 		{
@@ -225,6 +245,8 @@ namespace Gba
 		{
 			return Video.Control;
 		}
+		if (address == DisplayControl + 2) return Video.GreenSwap;
+		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
 		if (address == DisplayStatus) return Video.Status();
 		if (address == VerticalCount) return Video.Line();
 		if (address == InterruptEnable) return m_InterruptEnable;
@@ -246,7 +268,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (address < BiosSize) return !(address & 3);
-		if (IsRegisterPair(address) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
+		if (IsRegisterPair(address, false) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
 			return true;
@@ -265,7 +287,7 @@ namespace Gba
 		}
 
 		if (address < BiosSize) return BiosData(address);
-		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address, false) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
@@ -298,7 +320,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
-		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address, true) || address - PaletteBase <= 1020)
 		{
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
