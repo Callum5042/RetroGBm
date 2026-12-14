@@ -160,16 +160,7 @@ namespace Gba
 		}
 		else if (mode == 4 && (Control & 0x400))
 		{
-			// BG2, identity transform. Each page holds 240 x 160 palette indices.
-			const unsigned page = (Control & 0x10) ? 0xA000 : 0;
-			const uint8_t priority = BackgroundControl[2] & 3;
-			for (int x = 0; x < Display::Width; ++x)
-			{
-				// Index 0 is transparent and shows the backdrop, which is the same colour.
-				const uint8_t index = Vram[page + row + x];
-				line.colours[x] = Palette[index];
-				if (index) line.priorities[x] = priority;
-			}
+			DrawBitmapBackground(line);
 		}
 
 		if (Control & 0x1000)
@@ -335,6 +326,36 @@ namespace Gba
 				index = (Vram[address] >> ((tileX & 1) * 4)) & 15;
 				if (index) index |= (entry >> 12) << 4;
 			}
+			if (index)
+			{
+				line.colours[x] = Palette[index];
+				line.priorities[x] = priority;
+			}
+		}
+	}
+
+	void Ppu::DrawBitmapBackground(Layer& line) const
+	{
+		// Mode 4: each page holds 240 x 160 palette indices.
+		const uint32_t page = (Control & 0x10) ? 0xA000 : 0;
+		const uint8_t priority = BackgroundControl[2] & 3;
+
+		// BG2's transform picks each pixel, as for an affine background.
+		const int32_t pa = static_cast<int16_t>(Affine[0]);
+		const int32_t pc = static_cast<int16_t>(Affine[2]);
+		int32_t pointX = m_ReferenceX[0];
+		int32_t pointY = m_ReferenceY[0];
+
+		for (unsigned x = 0; x < Display::Width; ++x, pointX += pa, pointY += pc)
+		{
+			// Bitmaps never repeat: pixels outside are transparent, whatever
+			// BG2CNT bit 13 says.
+			const int bitmapX = pointX >> 8;
+			const int bitmapY = pointY >> 8;
+			if (bitmapX < 0 || bitmapY < 0 || bitmapX >= Display::Width || bitmapY >= Display::Height) continue;
+
+			// Index 0 is transparent.
+			const uint8_t index = Vram[page + bitmapY * Display::Width + bitmapX];
 			if (index)
 			{
 				line.colours[x] = Palette[index];

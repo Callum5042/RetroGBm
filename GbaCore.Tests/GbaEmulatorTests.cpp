@@ -1796,6 +1796,64 @@ namespace GbaCoreTests
 			Assert::AreEqual(0u, bus.ReadWord(0x0600A000).value());
 		}
 
+		TEST_METHOD(Ppu_Mode4FollowsTheBg2TransformAndClipsToTheBitmap)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x404);
+			for (unsigned n = 0; n < 256; ++n) bus.Video.Palette[n] = static_cast<uint16_t>(n);
+			const auto setPixel = [&](uint32_t page, int x, int y, uint8_t index) { bus.Video.Vram[page + y * Display::Width + x] = index; };
+			setPixel(0, 0, 0, 1);
+			setPixel(0, 1, 0, 2);
+			setPixel(0, 239, 0, 3);
+			setPixel(0, 0, 159, 4);
+			setPixel(0, 10, 5, 5);
+			setPixel(0, 0, 1, 6);
+			// Just past the bitmap, before the second page.
+			bus.Video.Vram[160 * Display::Width] = 7;
+			setPixel(0xA000, 10, 5, 8);
+
+			// PA -1 from X 239 mirrors each line.
+			bus.WriteHalfword(0x04000020, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 239 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(3), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 238, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 239, 0));
+
+			// PD -1 from Y 159 flips the picture upside down.
+			bus.WriteHalfword(0x04000020, 0x100);
+			bus.WriteHalfword(0x04000026, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 0);
+			WriteReferencePoint(bus, 0x0400002C, 159 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(4), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 159));
+
+			// Pixels past the right and bottom edges are transparent, even
+			// with BG2CNT bit 13 set, rather than reading the next row.
+			bus.WriteHalfword(0x0400000C, 0x2000);
+			bus.WriteHalfword(0x04000026, 0x100);
+			WriteReferencePoint(bus, 0x04000028, 1 << 8);
+			WriteReferencePoint(bus, 0x0400002C, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 239, 0));
+			WriteReferencePoint(bus, 0x04000028, 0);
+			WriteReferencePoint(bus, 0x0400002C, 1 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(6), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 159));
+
+			// The reference point moves both pages.
+			WriteReferencePoint(bus, 0x04000028, 10 << 8);
+			WriteReferencePoint(bus, 0x0400002C, 5 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(5), PixelAt(bus, 0, 0));
+			bus.WriteHalfword(0x04000000, 0x414);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 0, 0));
+		}
+
 		TEST_METHOD(ArmGba_AllCpuChecksPass)
 		{
 			GbaEmulator emulator;
