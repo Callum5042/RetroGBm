@@ -1,4 +1,5 @@
 #include "GbaCore/Instructions.h"
+#include "GbaCore/Bus.h"
 #include "GbaCore/Cpu.h"
 
 namespace Gba::Op
@@ -87,13 +88,83 @@ namespace Gba::Op
 		}
 	}
 
+	// Thumb single transfers are pre-indexed ARM transfers with an added
+	// offset and no writeback.
+	static uint32_t ArmTransfer(bool load, bool byte, uint8_t rn, uint8_t rd, uint32_t offset)
+	{
+		return 0xE5800000u | (uint32_t(byte) << 22) | (uint32_t(load) << 20) |
+			(uint32_t(rn) << 16) | (uint32_t(rd) << 12) | offset;
+	}
+
+	static uint32_t ArmHalfwordTransfer(bool load, uint32_t type, uint8_t rn, uint8_t rd, uint32_t offset, bool immediate)
+	{
+		const uint32_t split = immediate ? ((offset & 0xF0) << 4) | (offset & 0xF) : offset;
+		return 0xE1800090u | (uint32_t(immediate) << 22) | (uint32_t(load) << 20) |
+			(uint32_t(rn) << 16) | (uint32_t(rd) << 12) | (type << 5) | split;
+	}
+
+	static uint32_t RegisterOffsetTransfer(uint16_t opcode)
+	{
+		const uint8_t rd = opcode & 7;
+		const uint8_t rb = (opcode >> 3) & 7;
+		const uint8_t ro = (opcode >> 6) & 7;
+		if ((opcode & 0x200) == 0)
+		{
+			// THUMB 7: STR/STRB/LDR/LDRB Rd, [Rb, Ro].
+			return ArmTransfer((opcode & 0x800) != 0, (opcode & 0x400) != 0, rb, rd, (1u << 25) | ro);
+		}
+
+		// THUMB 8: STRH, LDSB (LDRSB), LDRH and LDSH (LDRSH) select the same
+		// ARM halfword transfer type as their ARM forms.
+		static constexpr uint32_t types[] = { 1, 2, 1, 3 };
+		const uint32_t operation = (opcode >> 10) & 3;
+		return ArmHalfwordTransfer(operation != 0, types[operation], rb, rd, ro, false);
+	}
+
+	static uint32_t ImmediateOffsetTransfer(uint16_t opcode)
+	{
+		// THUMB 9: STR/LDR scale the 5-bit offset by four, STRB/LDRB do not.
+		const bool byte = (opcode & 0x1000) != 0;
+		const uint32_t offset = ((opcode >> 6) & 31) * (byte ? 1 : 4);
+		return ArmTransfer((opcode & 0x800) != 0, byte, (opcode >> 3) & 7, opcode & 7, offset);
+	}
+
+	static uint32_t HalfwordImmediateTransfer(uint16_t opcode)
+	{
+		// THUMB 10: STRH/LDRH Rd, [Rb, #imm5 << 1].
+		const uint32_t offset = ((opcode >> 6) & 31) * 2;
+		return ArmHalfwordTransfer((opcode & 0x800) != 0, 1, (opcode >> 3) & 7, opcode & 7, offset, true);
+	}
+
+	static uint32_t StackTransfer(uint16_t opcode)
+	{
+		// THUMB 11: STR/LDR Rd, [SP, #imm8 << 2].
+		return ArmTransfer((opcode & 0x800) != 0, false, 13, (opcode >> 8) & 7, (opcode & 0xFF) * 4);
+	}
+
 	std::optional<uint32_t> ThumbToArm(uint16_t opcode)
 	{
 		if ((opcode & 0xE000) == 0x0000) return ShiftOrAddSubtract(opcode);
 		if ((opcode & 0xE000) == 0x2000) return ImmediateOperation(opcode);
 		if ((opcode & 0xFC00) == 0x4000) return AluOperation(opcode);
 		if ((opcode & 0xFC00) == 0x4400) return HighRegisterOperation(opcode);
+		if ((opcode & 0xF000) == 0x5000) return RegisterOffsetTransfer(opcode);
+		if ((opcode & 0xE000) == 0x6000) return ImmediateOffsetTransfer(opcode);
+		if ((opcode & 0xF000) == 0x8000) return HalfwordImmediateTransfer(opcode);
+		if ((opcode & 0xF000) == 0x9000) return StackTransfer(opcode);
 		return std::nullopt;
+	}
+
+	bool ThumbLoadPCRelative(Cpu& cpu, Bus& bus, uint16_t opcode)
+	{
+		// THUMB 6: LDR Rd, [PC, #imm8 << 2] uses the word-aligned visible PC,
+		// which ARM PC-relative loads cannot express.
+		const uint32_t address = ((cpu.ProgramCounter + 4) & ~3u) + (opcode & 0xFF) * 4;
+		const auto value = bus.ReadWord(address);
+		if (!value) return false;
+		cpu.SetRegister((opcode >> 8) & 7, *value);
+		cpu.ProgramCounter += 2;
+		return true;
 	}
 
 	void ThumbAdjustStack(Cpu& cpu, uint16_t opcode)

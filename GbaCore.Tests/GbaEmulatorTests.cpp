@@ -335,6 +335,57 @@ namespace GbaCoreTests
 			Assert::IsTrue(cpu.IsThumb());
 		}
 
+		TEST_METHOD(ThumbGba_PassesMemoryChecks200Through221)
+		{
+			VerifyThumbSection(L"single transfer", 0x816);
+		}
+
+		TEST_METHOD(Bus_EwramHoldsDataUntilResetAndEndsAt256KB)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x02000000, 0x12345678));
+			Assert::IsTrue(bus.WriteByte(0x0203FFFF, 0xAB));
+			Assert::AreEqual(0x5678u, uint32_t(bus.ReadHalfword(0x02000000).value()));
+			Assert::AreEqual(0xAB000000u, bus.ReadWord(0x0203FFFC).value());
+			Assert::IsFalse(bus.ReadWord(0x0203FFFE).has_value());
+			Assert::IsFalse(bus.WriteWord(0x02040000, 0));
+			Assert::IsFalse(bus.ReadByte(0x02040000).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
+		}
+
+		TEST_METHOD(Execute_ThumbTransfersUseAlignedPCAndArmMisalignment)
+		{
+			Cpu cpu;
+			Bus bus;
+			std::vector<uint8_t> rom(0x100);
+			rom[8] = 0x78;
+			rom[9] = 0x86;
+			rom[10] = 0x34;
+			rom[11] = 0x12;
+			bus.LoadRom(rom);
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 2;
+			cpu.Registers[1] = 0x02000000;
+			cpu.Registers[2] = 1;
+			cpu.StackPointer = 0x02000010;
+			Assert::IsTrue(cpu.Execute(bus, 0x4801)); // LDR r0, [pc, #4] from (PC + 4) & ~3
+			Assert::AreEqual(0x12348678u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.Execute(bus, 0x6008)); // STR r0, [r1]
+			Assert::IsTrue(cpu.Execute(bus, 0x588B)); // LDR r3, [r1, r2] rotates
+			Assert::AreEqual(0x78123486u, cpu.Registers[3]);
+			Assert::IsTrue(cpu.Execute(bus, 0x5E8C)); // LDSH r4, [r1, r2] reads a signed byte
+			Assert::AreEqual(0xFFFFFF86u, cpu.Registers[4]);
+			Assert::IsTrue(cpu.Execute(bus, 0x8048)); // STRH r0, [r1, #2]
+			Assert::IsTrue(cpu.Execute(bus, 0x680D)); // LDR r5, [r1]
+			Assert::AreEqual(0x86788678u, cpu.Registers[5]);
+			Assert::IsTrue(cpu.Execute(bus, 0x9001)); // STR r0, [sp, #4]
+			Assert::IsTrue(cpu.Execute(bus, 0x9E01)); // LDR r6, [sp, #4]
+			Assert::AreEqual(0x12348678u, cpu.Registers[6]);
+			Assert::AreEqual(0x12348678u, bus.ReadWord(0x02000014).value());
+			Assert::AreEqual(RomBase + 18, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Execute_ThumbStackAdjustAndMultiplyKeepOrSetFlags)
 		{
 			Cpu cpu;

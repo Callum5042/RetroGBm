@@ -25,6 +25,7 @@ namespace Gba::Op
 	// The ARM encoding of a Thumb ALU instruction, if it has one.
 	std::optional<uint32_t> ThumbToArm(uint16_t opcode);
 	void ThumbAdjustStack(Cpu& cpu, uint16_t opcode);
+	bool ThumbLoadPCRelative(Cpu& cpu, Bus& bus, uint16_t opcode);
 	bool ThumbConditionalBranch(Cpu& cpu, uint16_t opcode);
 	void ThumbBranch(Cpu& cpu, uint16_t opcode);
 	void ThumbBranchWithLink(Cpu& cpu, uint16_t opcode);

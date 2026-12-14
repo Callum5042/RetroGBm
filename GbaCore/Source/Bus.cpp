@@ -1,11 +1,13 @@
 #include "GbaCore/Bus.h"
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
+#include <algorithm>
 #include <bit>
 #include <utility>
 
 namespace Gba
 {
+	constexpr uint32_t EwramBase = 0x02000000;
 	constexpr uint32_t IwramBase = 0x03000000;
 	constexpr uint32_t DisplayControl = 0x04000000;
 	constexpr uint32_t DisplayStatus = 0x04000004;
@@ -20,15 +22,27 @@ namespace Gba
 
 	void Bus::Reset()
 	{
+		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
 		Video.Reset();
 	}
 
+	const uint8_t* Bus::WorkRam(uint32_t address, uint32_t size) const
+	{
+		if (size <= m_Ewram.size() && address - EwramBase <= m_Ewram.size() - size) return &m_Ewram[address - EwramBase];
+		if (size <= m_Iwram.size() && address - IwramBase <= m_Iwram.size() - size) return &m_Iwram[address - IwramBase];
+		return nullptr;
+	}
+
+	uint8_t* Bus::WorkRam(uint32_t address, uint32_t size)
+	{
+		return const_cast<uint8_t*>(std::as_const(*this).WorkRam(address, size));
+	}
+
 	bool Bus::CanWriteWords(uint32_t address, uint32_t size) const
 	{
-		return (address & 3) == 0 &&
-			((size <= m_Iwram.size() && address - IwramBase <= m_Iwram.size() - size) ||
-			 (size <= Video.Vram.size() && address - VramBase <= Video.Vram.size() - size));
+		return (address & 3) == 0 && (WorkRam(address, size) ||
+			(size <= Video.Vram.size() && address - VramBase <= Video.Vram.size() - size));
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
@@ -38,15 +52,15 @@ namespace Gba
 		{
 			return WriteHalfword(address & ~1u, static_cast<uint16_t>(value * 0x101));
 		}
-		const size_t offset = address - IwramBase;
-		if (offset >= m_Iwram.size()) return false;
-		m_Iwram[offset] = value;
+		uint8_t* ram = WorkRam(address, 1);
+		if (!ram) return false;
+		*ram = value;
 		return true;
 	}
 
 	std::optional<uint8_t> Bus::ReadByte(uint32_t address) const
 	{
-		if (address - IwramBase < m_Iwram.size()) return m_Iwram[address - IwramBase];
+		if (const uint8_t* ram = WorkRam(address, 1)) return *ram;
 		if (address - VramBase < Video.Vram.size()) return Video.Vram[address - VramBase];
 		if (address - PaletteBase < 1024 || address - DisplayControl < 8)
 		{
@@ -80,10 +94,10 @@ namespace Gba
 			Video.Vram[address - VramBase] = static_cast<uint8_t>(value);
 			Video.Vram[address - VramBase + 1] = static_cast<uint8_t>(value >> 8);
 		}
-		else if (address - IwramBase <= m_Iwram.size() - 2)
+		else if (uint8_t* ram = WorkRam(address, 2))
 		{
-			m_Iwram[address - IwramBase] = static_cast<uint8_t>(value);
-			m_Iwram[address - IwramBase + 1] = static_cast<uint8_t>(value >> 8);
+			ram[0] = static_cast<uint8_t>(value);
+			ram[1] = static_cast<uint8_t>(value >> 8);
 		}
 		else
 		{
@@ -117,9 +131,9 @@ namespace Gba
 		{
 			return static_cast<uint16_t>(Video.Vram[address - VramBase] | (Video.Vram[address - VramBase + 1] << 8));
 		}
-		if (address - IwramBase <= m_Iwram.size() - 2)
+		if (const uint8_t* ram = WorkRam(address, 2))
 		{
-			return static_cast<uint16_t>(m_Iwram[address - IwramBase] | (m_Iwram[address - IwramBase + 1] << 8));
+			return static_cast<uint16_t>(ram[0] | (ram[1] << 8));
 		}
 		return std::nullopt;
 	}
@@ -128,7 +142,7 @@ namespace Gba
 	{
 		if (address == DisplayStatus || address - VramBase <= Video.Vram.size() - 4 ||
 			(address - PaletteBase <= 1020 && !(address & 3))) return true;
-		if (address - IwramBase <= m_Iwram.size() - 4)
+		if (WorkRam(address, 4))
 		{
 			return true;
 		}
@@ -151,7 +165,7 @@ namespace Gba
 		const uint8_t* data;
 		if (address >= RomBase) data = &m_Rom[address - RomBase];
 		else if (address >= VramBase) data = &Video.Vram[address - VramBase];
-		else data = &m_Iwram[address - IwramBase];
+		else data = WorkRam(address, 4);
 		return uint32_t(data[0])
 			| (uint32_t(data[1]) << 8)
 			| (uint32_t(data[2]) << 16)
@@ -182,10 +196,9 @@ namespace Gba
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
 		}
-		uint8_t* data;
-		if (address - IwramBase <= m_Iwram.size() - 4) data = &m_Iwram[address - IwramBase];
-		else if (address - VramBase <= Video.Vram.size() - 4) data = &Video.Vram[address - VramBase];
-		else return false;
+		uint8_t* data = WorkRam(address, 4);
+		if (!data && address - VramBase <= Video.Vram.size() - 4) data = &Video.Vram[address - VramBase];
+		if (!data) return false;
 
 		for (size_t i = 0; i < 4; ++i)
 		{

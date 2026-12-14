@@ -156,6 +156,10 @@ namespace Gba
 			Op::ThumbLoadAddress(*this, opcode);
 			return true;
 		}
+		if ((opcode & 0xF800) == 0x4800)
+		{
+			return Op::ThumbLoadPCRelative(*this, bus, opcode);
+		}
 		if ((opcode & 0xFF00) == 0xB000)
 		{
 			Op::ThumbAdjustStack(*this, opcode);
