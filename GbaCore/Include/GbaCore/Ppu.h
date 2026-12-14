@@ -17,6 +17,8 @@ namespace Gba
 		void Tick(unsigned cycles);
 		uint16_t Status() const;
 		uint16_t Line() const { return m_Line; }
+		// OBJ tiles start after the BG data, which is larger in the bitmap modes.
+		uint32_t ObjectVramOffset() const { return (Control & 7) >= 3 ? 0x14000 : 0x10000; }
 		uint64_t FrameNumber() const { return m_FrameNumber; }
 		const Display& GetDisplay() const { return m_Display; }
 

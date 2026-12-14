@@ -111,6 +111,7 @@ namespace GbaCoreTests
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
+		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
@@ -247,6 +248,49 @@ namespace GbaCoreTests
 			Assert::IsFalse(bus.ReadWord(0x0B0000BC).has_value());
 			Assert::IsFalse(bus.ReadWord(0x0E0000BC).has_value());
 			Assert::IsFalse(bus.WriteWord(0x0A0000BC, 0));
+		}
+
+		TEST_METHOD(MemoryGba_PassesVideoByteStoreChecks51Through54)
+		{
+			VerifyMemoryChecksBefore(0x350, L"video byte store");
+		}
+
+		TEST_METHOD(MemoryGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(MemoryRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", MemoryResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(MemoryGba_InvertingFinalConditionReportsFailure54)
+		{
+			std::ifstream file(MemoryRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 54 to BEQ. The ROM always prints three digits.
+			Assert::IsTrue(rom.at(0x343) == 0x1A);
+			rom[0x343] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 054", MemoryResult);
+			Assert::AreEqual(54u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)
+		{
+			Bus bus;
+			// Tiled modes: BG data ends at 0x10000.
+			Assert::IsTrue(bus.WriteByte(0x0600FFFF, 0x12));
+			Assert::AreEqual(0x1212u, uint32_t(bus.ReadHalfword(0x0600FFFE).value()));
+			Assert::IsTrue(bus.WriteByte(0x06010000, 0x34));
+			Assert::AreEqual(0u, bus.ReadWord(0x06010000).value());
+			// Bitmap modes: BG data ends at 0x14000, including its mirror above 0x18000.
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 3));
+			Assert::IsTrue(bus.WriteByte(0x06018001, 0x56));
+			Assert::AreEqual(0x5656u, uint32_t(bus.ReadHalfword(0x06010000).value()));
+			Assert::IsTrue(bus.WriteByte(0x06014000, 0x78));
+			Assert::AreEqual(0u, bus.ReadWord(0x06014000).value());
 		}
 
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)

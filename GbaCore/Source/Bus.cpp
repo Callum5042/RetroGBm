@@ -87,13 +87,13 @@ namespace Gba
 	{
 		address = Mirror(address);
 		// Byte stores to BG VRAM and palette RAM drive both byte lanes.
-		if (address - VramBase < 0x14000 || address - PaletteBase < 1024)
+		// OBJ VRAM and OAM ignore them.
+		if (address - OamBase < Video.Oam.size() ||
+			(address - VramBase < Video.Vram.size() && address - VramBase >= Video.ObjectVramOffset())) return true;
+		if (address - VramBase < Video.Vram.size() || address - PaletteBase < 1024)
 		{
 			return WriteHalfword(address & ~1u, static_cast<uint16_t>(value * 0x101));
 		}
-		// OAM ignores byte stores.
-		if (address - OamBase < Video.Oam.size()) return true;
-		if (address - VramBase < Video.Vram.size()) return false;
 		uint8_t* ram = Ram(address, 1);
 		if (!ram) return false;
 		*ram = value;
