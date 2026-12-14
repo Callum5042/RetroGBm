@@ -153,12 +153,66 @@ namespace Gba::Op
 		WriteResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, immediate));
 	}
 
-	void MoveShiftLeft(Cpu& cpu, uint32_t opcode)
+	struct ShiftResult
 	{
-		const uint32_t value = Operand(cpu, opcode & 15);
-		const uint32_t shift = (opcode >> 7) & 31;
-		const bool carry = shift ? ((value >> (32 - shift)) & 1) != 0 : cpu.GetFlag(CpuFlag::Carry);
-		WriteResult(cpu, opcode, value << shift, carry);
+		uint32_t value;
+		bool carry;
+	};
+
+	static ShiftResult ShiftRegister(const Cpu& cpu, uint32_t opcode)
+	{
+		const bool byRegister = (opcode & 0x10) != 0;
+		const uint32_t amount = byRegister
+			? cpu.GetRegister((opcode >> 8) & 15) & 0xFF
+			: (opcode >> 7) & 31;
+		const uint8_t source = opcode & 15;
+		// A register-specified shift reads Rm one cycle later.
+		const uint32_t value = byRegister && source == 15 ? cpu.ProgramCounter + 12 : Operand(cpu, source);
+		const bool carry = cpu.GetFlag(CpuFlag::Carry);
+		if (byRegister && amount == 0)
+		{
+			return { value, carry };
+		}
+
+		switch ((opcode >> 5) & 3)
+		{
+			case 0: // LSL
+				if (amount == 0) return { value, carry };
+				if (amount >= 32) return { 0, amount == 32 && (value & 1) != 0 };
+				return { value << amount, ((value >> (32 - amount)) & 1) != 0 };
+
+			case 1: // LSR #0 encodes LSR #32.
+				if (amount > 32) return { 0, false };
+				if (amount == 0 || amount == 32) return { 0, (value >> 31) != 0 };
+				return { value >> amount, ((value >> (amount - 1)) & 1) != 0 };
+
+			case 2: // ASR #0 encodes ASR #32.
+			{
+				const bool sign = (value >> 31) != 0;
+				if (amount == 0 || amount >= 32) return { sign ? 0xFFFFFFFFu : 0u, sign };
+				const auto shifted = static_cast<int32_t>(value) >> amount;
+				return { static_cast<uint32_t>(shifted), ((value >> (amount - 1)) & 1) != 0 };
+			}
+
+			default: // ROR #0 encodes RRX, rotating through the carry flag.
+			{
+				if (amount == 0) return { (uint32_t(carry) << 31) | (value >> 1), (value & 1) != 0 };
+				const uint32_t rotated = std::rotr(value, static_cast<int>(amount));
+				return { rotated, (rotated >> 31) != 0 };
+			}
+		}
+	}
+
+	void MoveRegister(Cpu& cpu, uint32_t opcode)
+	{
+		const auto shifted = ShiftRegister(cpu, opcode);
+		WriteResult(cpu, opcode, shifted.value, shifted.carry);
+	}
+
+	void CompareRegister(Cpu& cpu, uint32_t opcode)
+	{
+		AddWithCarry(cpu, opcode, ~ShiftRegister(cpu, opcode).value, true);
+		cpu.ProgramCounter += 4;
 	}
 
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode)

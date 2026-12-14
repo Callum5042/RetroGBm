@@ -148,10 +148,17 @@ namespace Gba
 			return true;
 		}
 
-		// MOV register with an immediate logical shift left.
-		if ((opcode & 0x0FEF0070) == 0x01A00000 && !restoreStatus)
+		// Register operand with an immediate shift, or a register shift
+		// with bit 7 clear and a non-PC shift count register.
+		const bool validShift = !(opcode & 0x10) || (!(opcode & 0x80) && ((opcode >> 8) & 15) != 15);
+		if ((opcode & 0x0FEF0000) == 0x01A00000 && !restoreStatus && validShift)
 		{
-			Op::MoveShiftLeft(*this, opcode);
+			Op::MoveRegister(*this, opcode);
+			return true;
+		}
+		if ((opcode & 0x0FF0F000) == 0x01500000 && validShift)
+		{
+			Op::CompareRegister(*this, opcode);
 			return true;
 		}
 

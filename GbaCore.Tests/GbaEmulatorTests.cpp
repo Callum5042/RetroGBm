@@ -3,6 +3,7 @@
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
 #include <format>
+#include <initializer_list>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 using namespace Gba;
@@ -185,20 +186,17 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
 		}
 
-		TEST_METHOD(ArmGba_PassesFlagChecks100Through109)
+	private:
+		static void VerifyArmChecks(int check, std::initializer_list<uint32_t> branches)
 		{
 			GbaEmulator emulator;
 			LoadArmRom(emulator);
 
 			// Each success branch skips the three words that report a failed check.
-			constexpr uint32_t branches[] = {
-				0x2E0, 0x300, 0x328, 0x35C, 0x390, 0x3D0, 0x404, 0x440, 0x468, 0x4A4
-			};
-			int check = 100;
-			int remaining = 256;
+			int remaining = 512;
 			for (uint32_t offset : branches)
 			{
-				const auto message = std::format(L"arm.gba flag check {} at PC 0x{:08X}", check, RomBase + offset);
+				const auto message = std::format(L"arm.gba check {} at PC 0x{:08X}", check, RomBase + offset);
 				while (emulator.GetPC() != RomBase + offset)
 				{
 					Assert::IsTrue(remaining-- > 0 && emulator.Tick().has_value(), message.c_str());
@@ -208,7 +206,77 @@ namespace GbaCoreTests
 				Assert::AreEqual(0u, emulator.GetRegister(12), message.c_str());
 				++check;
 			}
-			Assert::AreEqual(RomBase + 0x4B4, emulator.GetPC());
+		}
+
+	public:
+		TEST_METHOD(ArmGba_PassesFlagChecks100Through109)
+		{
+			VerifyArmChecks(100, {
+				0x2E0, 0x300, 0x328, 0x35C, 0x390, 0x3D0, 0x404, 0x440, 0x468, 0x4A4
+			});
+		}
+
+		TEST_METHOD(ArmGba_PassesShiftChecks150Through168)
+		{
+			VerifyArmChecks(150, {
+				0x4C4, 0x4EC, 0x510, 0x534, 0x554, 0x57C, 0x5AC, 0x5D0, 0x604, 0x62C,
+				0x664, 0x684, 0x6AC, 0x6E4, 0x70C, 0x730, 0x768, 0x78C, 0x7AC
+			});
+		}
+
+		TEST_METHOD(Execute_RegisterShiftsHandleWordBoundariesAndUseOnlyLowByte)
+		{
+			Bus bus;
+			struct ShiftCase
+			{
+				uint32_t opcode, count, result;
+				bool carry;
+			};
+			// MOVS r2, r0, <shift> r1 with both end bits of r0 set.
+			const ShiftCase cases[] = {
+				{ 0xE1B02110, 31, 0x80000000, false },
+				{ 0xE1B02110, 32, 0, true },
+				{ 0xE1B02110, 33, 0, false },
+				{ 0xE1B02130, 32, 0, true },
+				{ 0xE1B02130, 255, 0, false },
+				{ 0xE1B02150, 1, 0xC0000000, true },
+				{ 0xE1B02150, 32, 0xFFFFFFFF, true },
+				{ 0xE1B02150, 255, 0xFFFFFFFF, true },
+				{ 0xE1B02170, 64, 0x80000001, true },
+				{ 0xE1B02170, 256, 0x80000001, false },
+				{ 0xE1B02170, 258, 0x60000000, false }
+			};
+			for (const auto& test : cases)
+			{
+				Cpu cpu;
+				cpu.Registers[0] = 0x80000001;
+				cpu.Registers[1] = test.count;
+				cpu.SetFlag(CpuFlag::Overflow, true);
+				Assert::IsTrue(cpu.Execute(bus, test.opcode));
+				Assert::AreEqual(test.result, cpu.Registers[2]);
+				Assert::AreEqual(test.carry, cpu.GetFlag(CpuFlag::Carry));
+				Assert::AreEqual(test.result == 0, cpu.GetFlag(CpuFlag::Zero));
+				Assert::AreEqual((test.result >> 31) != 0, cpu.GetFlag(CpuFlag::Negative));
+				Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			}
+		}
+
+		TEST_METHOD(Execute_RrxConsumesCarryAndCompareUsesSubtractionCarry)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			cpu.Registers[0] = 2;
+			Assert::IsTrue(cpu.Execute(bus, 0xE1A01060)); // MOV r1, r0, RRX
+			Assert::AreEqual(0x80000001u, cpu.Registers[1]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE1B01060)); // MOVS updates carry from bit 0
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE15000A0)); // CMP r0, r0, LSR #1
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::AreEqual(2u, cpu.Registers[0]);
+			Assert::AreEqual(12u, cpu.ProgramCounter);
 		}
 
 		TEST_METHOD(Execute_AdcAndSbcUseIncomingCarryAtWordBoundaries)

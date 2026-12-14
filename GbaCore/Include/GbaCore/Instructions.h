@@ -26,7 +26,8 @@ namespace Gba::Op
 	void MoveImmediate(Cpu& cpu, uint32_t opcode);
 	void MoveNotImmediate(Cpu& cpu, uint32_t opcode);
 	void OrImmediate(Cpu& cpu, uint32_t opcode);
-	void MoveShiftLeft(Cpu& cpu, uint32_t opcode);
+	void MoveRegister(Cpu& cpu, uint32_t opcode);
+	void CompareRegister(Cpu& cpu, uint32_t opcode);
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool Push(Cpu& cpu, Bus& bus, uint16_t registers);
 	bool Pop(Cpu& cpu, Bus& bus, uint16_t registers);
