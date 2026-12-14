@@ -16,6 +16,8 @@ namespace Gba::Op
 	bool ReadStatus(Cpu& cpu, uint32_t opcode);
 	bool WriteStatus(Cpu& cpu, uint32_t opcode);
 	bool DataProcessing(Cpu& cpu, uint32_t opcode);
+	bool Multiply(Cpu& cpu, uint32_t opcode);
+	bool MultiplyLong(Cpu& cpu, uint32_t opcode);
 	void BranchExchange(Cpu& cpu, uint8_t source);
 	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode);
 	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode);

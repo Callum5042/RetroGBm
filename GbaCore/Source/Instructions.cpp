@@ -231,6 +231,73 @@ namespace Gba::Op
 		return true;
 	}
 
+	bool Multiply(Cpu& cpu, uint32_t opcode)
+	{
+		const bool accumulate = (opcode & (1u << 21)) != 0;
+		const uint8_t rd = (opcode >> 16) & 15;
+		const uint8_t rn = (opcode >> 12) & 15;
+		const uint8_t rs = (opcode >> 8) & 15;
+		const uint8_t rm = opcode & 15;
+		if (rd == 15 || rn == 15 || rs == 15 || rm == 15 || rd == rm || (!accumulate && rn != 0))
+		{
+			return false;
+		}
+
+		// MUL and MLA keep the low word, which is identical for signed and unsigned inputs.
+		uint32_t result = cpu.GetRegister(rm) * cpu.GetRegister(rs);
+		if (accumulate)
+		{
+			result += cpu.GetRegister(rn);
+		}
+		cpu.SetRegister(rd, result);
+		if (opcode & (1u << 20))
+		{
+			cpu.SetFlag(CpuFlag::Negative, (result >> 31) != 0);
+			cpu.SetFlag(CpuFlag::Zero, result == 0);
+		}
+		cpu.ProgramCounter += 4;
+		return true;
+	}
+
+	bool MultiplyLong(Cpu& cpu, uint32_t opcode)
+	{
+		const uint8_t high = (opcode >> 16) & 15;
+		const uint8_t low = (opcode >> 12) & 15;
+		const uint8_t rs = (opcode >> 8) & 15;
+		const uint8_t rm = opcode & 15;
+		if (high == 15 || low == 15 || rs == 15 || rm == 15 || high == low || high == rm || low == rm)
+		{
+			return false;
+		}
+
+		const uint32_t left = cpu.GetRegister(rm);
+		const uint32_t right = cpu.GetRegister(rs);
+		uint64_t result;
+		if (opcode & (1u << 22)) // SMULL / SMLAL
+		{
+			const int64_t product = int64_t(static_cast<int32_t>(left)) * static_cast<int32_t>(right);
+			result = static_cast<uint64_t>(product);
+		}
+		else // UMULL / UMLAL
+		{
+			result = uint64_t(left) * right;
+		}
+		if (opcode & (1u << 21))
+		{
+			// Accumulate modulo 2^64, including for signed products.
+			result += (uint64_t(cpu.GetRegister(high)) << 32) | cpu.GetRegister(low);
+		}
+		cpu.SetRegister(low, static_cast<uint32_t>(result));
+		cpu.SetRegister(high, static_cast<uint32_t>(result >> 32));
+		if (opcode & (1u << 20))
+		{
+			cpu.SetFlag(CpuFlag::Negative, (result >> 63) != 0);
+			cpu.SetFlag(CpuFlag::Zero, result == 0);
+		}
+		cpu.ProgramCounter += 4;
+		return true;
+	}
+
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode)
 	{
 		const uint32_t offset = (opcode & (1u << 22))

@@ -185,6 +185,15 @@ namespace Gba
 			return Op::WriteStatus(*this, opcode);
 		}
 
+		if ((opcode & 0x0FC000F0) == 0x00000090)
+		{
+			return Op::Multiply(*this, opcode);
+		}
+		if ((opcode & 0x0F8000F0) == 0x00800090)
+		{
+			return Op::MultiplyLong(*this, opcode);
+		}
+
 		// Bits 7 and 4 both set in the register form select other instruction
 		// families (including halfword transfers and multiplies).
 		const bool immediate = (opcode >> 25) == 1;

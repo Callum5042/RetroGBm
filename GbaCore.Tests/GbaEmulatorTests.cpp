@@ -304,6 +304,69 @@ namespace GbaCoreTests
 			VerifyArmChecks(250, { 0xD50, 0xD74, 0xD9C, 0xDD4, 0xE00 });
 		}
 
+		TEST_METHOD(ArmGba_PassesMultiplyChecks300Through319)
+		{
+			VerifyArmChecks(300, {
+				0xE24, 0xE48, 0xE6C, 0xE94, 0xEBC, 0xEE8, 0xF14, 0xF40, 0xF74, 0xFA8,
+				0xFD4, 0x1000, 0x102C, 0x1060, 0x1094, 0x10C4, 0x10EC, 0x1114, 0x113C, 0x1164
+			});
+		}
+
+		TEST_METHOD(Execute_MultiplyReadsSourcesBeforeWritebackAndWrapsAt32Bits)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.Registers[0] = 0x80000000;
+			cpu.Registers[1] = 2;
+			cpu.Registers[2] = 0xFFFFFFFF;
+			Assert::IsTrue(cpu.Execute(bus, 0xE0302091)); // MLAS r0, r1, r0, r2
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 0x80000000;
+			Assert::IsTrue(cpu.Execute(bus, 0xE0100091)); // MULS r0, r1, r0
+			Assert::AreEqual(0u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::AreEqual(8u, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_LongMultiplyFlagsUseBothWordsAndAccumulationWraps)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.Registers[0] = 0x80000000;
+			cpu.Registers[1] = 2;
+			Assert::IsTrue(cpu.Execute(bus, 0xE0932190)); // UMULLS r2, r3, r0, r1
+			Assert::AreEqual(0u, cpu.Registers[2]);
+			Assert::AreEqual(1u, cpu.Registers[3]);
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.Execute(bus, 0xE0F32190)); // SMLALS adds -2^32
+			Assert::AreEqual(0u, cpu.Registers[2]);
+			Assert::AreEqual(0u, cpu.Registers[3]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.Execute(bus, 0xE0D32190)); // SMULLS
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[3]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::AreEqual(12u, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_MultiplyHonoursConditionAndRejectsInvalidRegisters)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.Registers[0] = 42;
+			Assert::IsTrue(cpu.Execute(bus, 0x00100291)); // MULSEQ with Z clear
+			Assert::AreEqual(42u, cpu.Registers[0]);
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsFalse(cpu.Execute(bus, 0xE0000290)); // Rd aliases Rm
+			Assert::IsFalse(cpu.Execute(bus, 0xE0833190)); // RdHi aliases RdLo
+			Assert::IsFalse(cpu.Execute(bus, 0xE0832F90)); // PC as multiplier
+			Assert::AreEqual(4u, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Execute_LegacyCompareRestoresStatusAndContinuesSequentially)
 		{
 			Cpu cpu;
@@ -380,7 +443,6 @@ namespace GbaCoreTests
 			Assert::IsFalse(cpu.Execute(bus, 0xE329F000)); // Invalid processor mode
 			Assert::IsFalse(cpu.Execute(bus, 0xE14F0000)); // No SPSR in System mode
 			Assert::IsFalse(cpu.Execute(bus, 0xE369F01F)); // MSR SPSR_fc, #0x1F
-			Assert::IsFalse(cpu.Execute(bus, 0xE0000291)); // MUL r0, r1, r2
 			Assert::IsFalse(cpu.Execute(bus, 0xE25FF004)); // SUBS pc, pc, #4
 			Assert::AreEqual(0u, cpu.ProgramCounter);
 		}
