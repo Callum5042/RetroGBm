@@ -69,7 +69,16 @@ namespace GbaCoreTests
 			return 0xFFFFFFFFu;
 		}
 
-		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text)
+		// Where each test ROM idles after drawing its result, and its 8x8 font.
+		struct ResultLayout
+		{
+			uint32_t idle;
+			uint32_t glyphs;
+		};
+		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
+		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
+
+		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
 			// The ROM waits for VBlank before writing its characters. The following
 			// visible frame must contain the exact 8x8 glyphs from its font.
@@ -81,7 +90,7 @@ namespace GbaCoreTests
 						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
 				}
 			}
-			Assert::AreEqual(RomBase + 0x1EC4, emulator.GetPC());
+			Assert::AreEqual(layout.idle, emulator.GetPC());
 			const auto& pixels = emulator.GetDisplay().pixels;
 			const int left = (Display::Width - static_cast<int>(text.size()) * 8) / 2;
 			for (int y = 0; y < Display::Height; ++y)
@@ -92,7 +101,7 @@ namespace GbaCoreTests
 					if (y >= 76 && y < 84 && x >= left && x < Display::Width - left)
 					{
 						const char ch = text[(x - left) / 8];
-						const uint32_t glyph = RomBase + 0x1F78 + (ch - ' ') * 8;
+						const uint32_t glyph = layout.glyphs + (ch - ' ') * 8;
 						const auto bits = emulator.ReadWord(glyph + ((y - 76) / 4) * 4).value();
 						ink = (bits >> (((y - 76) % 4) * 8 + (x - left) % 8)) & 1;
 					}
@@ -110,6 +119,27 @@ namespace GbaCoreTests
 			GbaEmulator emulator;
 			LoadArmRom(emulator);
 			VerifyResultFrame(emulator, "All tests passed");
+		}
+
+		TEST_METHOD(ThumbGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ThumbRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", ThumbResult);
+		}
+
+		TEST_METHOD(ThumbGba_InvertingFinalConditionReportsFailure233)
+		{
+			std::ifstream file(ThumbRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 233 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x925) == 0xD1);
+			rom[0x925] = 0xD0;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 233", ThumbResult);
+			Assert::AreEqual(233u, emulator.GetRegister(7));
 		}
 
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
