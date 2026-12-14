@@ -3,6 +3,9 @@
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <ctime>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -3546,6 +3549,301 @@ namespace GbaCoreTests
 			Assert::IsTrue(next.LoadRom(RomWithLibrary("EEPROM_V124")));
 			Assert::IsTrue(next.LoadSaveFile(path));
 			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			std::filesystem::remove(path);
+		}
+
+		static std::vector<uint8_t> ClockRom(const char* save = "FLASH1M_V103")
+		{
+			std::vector<uint8_t> rom(0x200);
+			rom[0xC4] = 0xCD;
+			rom[0xC5] = 0xAB;
+			std::memcpy(rom.data() + 0x100, save, std::strlen(save));
+			std::memcpy(rom.data() + 0x120, "SIIRTC_V001", 11);
+			return rom;
+		}
+
+		// 2024-01-15 12:00:00 UTC, away from any daylight saving change.
+		static std::chrono::system_clock::time_point ClockTime(int64_t seconds = 0)
+		{
+			return std::chrono::system_clock::from_time_t(static_cast<std::time_t>(1705320000 + seconds));
+		}
+
+		static Bus ClockBus(int64_t* seconds)
+		{
+			Bus bus;
+			bus.LoadRom(ClockRom());
+			bus.Clock.Now = [seconds] { return ClockTime(*seconds); };
+			return bus;
+		}
+
+		// Drives the clock's pins as games do: SCK is bit 0, SIO bit 1, CS bit 2.
+		struct RtcPins
+		{
+			Bus& bus;
+			void Pins(uint16_t pins) { Assert::IsTrue(bus.WriteHalfword(0x080000C4, pins)); }
+			void Begin()
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x080000C8, 1));
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 7));
+				Pins(1);
+				Pins(5);
+			}
+			void End() { Pins(1); }
+			void Send(uint8_t value)
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					const uint16_t sio = static_cast<uint16_t>(((value >> i) & 1) << 1);
+					Pins(4 | sio);
+					Pins(5 | sio);
+				}
+			}
+			uint8_t Receive()
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 5)); // SIO is the chip's
+				uint8_t value = 0;
+				for (int i = 0; i < 8; ++i)
+				{
+					Pins(4);
+					Pins(5);
+					value |= static_cast<uint8_t>(((bus.ReadHalfword(0x080000C4).value() >> 1) & 1) << i);
+				}
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 7));
+				return value;
+			}
+			std::array<uint8_t, 7> ReadDateTime()
+			{
+				Begin();
+				Send(0xA6);
+				std::array<uint8_t, 7> time = {};
+				for (auto& byte : time) byte = Receive();
+				End();
+				return time;
+			}
+			void Command(uint8_t command, std::initializer_list<uint8_t> bytes = {})
+			{
+				Begin();
+				Send(command);
+				for (uint8_t byte : bytes) Send(byte);
+				End();
+			}
+			uint8_t ReadControl()
+			{
+				Begin();
+				Send(0xC6);
+				const uint8_t value = Receive();
+				End();
+				return value;
+			}
+		};
+
+		static uint8_t Bcd(int value) { return static_cast<uint8_t>((value / 10) << 4 | (value % 10)); }
+
+		TEST_METHOD(Rtc_ReadsTheHostsLocalTimeInBcd)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			Assert::IsTrue(bus.Clock.Present());
+			const std::time_t unix = std::chrono::system_clock::to_time_t(ClockTime());
+			std::tm local = {};
+			localtime_s(&local, &unix);
+			const std::array<uint8_t, 7> expected = {
+				Bcd(local.tm_year - 100), Bcd(local.tm_mon + 1), Bcd(local.tm_mday), Bcd(local.tm_wday),
+				Bcd(local.tm_hour), Bcd(local.tm_min), Bcd(local.tm_sec) };
+
+			RtcPins rtc{ bus };
+			Assert::IsTrue(expected == rtc.ReadDateTime());
+			Assert::AreEqual(0x40u, uint32_t(rtc.ReadControl()));
+
+			// The time command gives the last three.
+			rtc.Begin();
+			rtc.Send(0xE6);
+			for (int i = 4; i < 7; ++i) Assert::AreEqual(uint32_t(expected[i]), uint32_t(rtc.Receive()));
+			rtc.End();
+		}
+
+		TEST_METHOD(Rtc_GameSetsTheTimeAndItKeepsRunning)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			// 2024-02-29 13:45:30. The weekday sent is ignored: it's a Thursday.
+			rtc.Command(0x26, { 0x24, 0x02, 0x29, 0x00, 0x13, 0x45, 0x30 });
+			Assert::IsTrue(bus.Clock.Changed());
+			const std::array<uint8_t, 7> set = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30 };
+			Assert::IsTrue(set == rtc.ReadDateTime());
+
+			seconds = 90;
+			const std::array<uint8_t, 7> later = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x47, 0x00 };
+			Assert::IsTrue(later == rtc.ReadDateTime());
+
+			// The time command keeps the date. Invalid times are ignored.
+			rtc.Command(0x66, { 0x23, 0x59, 0x58 });
+			rtc.Command(0x26, { 0x24, 0x13, 0x01, 0x00, 0x00, 0x00, 0x00 });
+			rtc.Command(0x26, { 0x23, 0x02, 0x29, 0x00, 0x00, 0x00, 0x00 });
+			seconds = 93;
+			const std::array<uint8_t, 7> midnight = { 0x24, 0x03, 0x01, 0x05, 0x00, 0x00, 0x01 };
+			Assert::IsTrue(midnight == rtc.ReadDateTime());
+		}
+
+		TEST_METHOD(Rtc_ControlPicks12Or24HourModeAndResetClearsIt)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			rtc.Command(0x26, { 0x24, 0x01, 0x15, 0x00, 0x13, 0x00, 0x00 });
+
+			// Bit 7 is the chip's power flag, which writes can't set.
+			rtc.Command(0x46, { 0x80 });
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+			Assert::AreEqual(0x01u, uint32_t(rtc.ReadDateTime()[4]));
+			rtc.Command(0x46, { 0x40 });
+			Assert::AreEqual(0x13u, uint32_t(rtc.ReadDateTime()[4]));
+
+			// Reset clears the control register and, as in mGBA, keeps the time.
+			rtc.Command(0x06);
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+			Assert::AreEqual(0x15u, uint32_t(rtc.ReadDateTime()[2]));
+
+			// Bytes that aren't commands do nothing.
+			rtc.Command(0x27, { 0x00 });
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+		}
+
+		TEST_METHOD(Rtc_PortReadsAsRomUntilMadeReadable)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x080000C6, 5));
+			Assert::IsTrue(bus.WriteHalfword(0x080000C4, 0xF));
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// Readable: data shows the driven pins, direction reads back. A word
+			// store sets data and direction together.
+			Assert::IsTrue(bus.WriteWord(0x080000C8, 1));
+			Assert::AreEqual(5u, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+			Assert::AreEqual(5u, uint32_t(bus.ReadHalfword(0x080000C6).value()));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x080000C8).value()));
+			Assert::IsTrue(bus.WriteWord(0x080000C4, 0x00070001));
+			Assert::AreEqual(7u, uint32_t(bus.ReadHalfword(0x080000C6).value()));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// A restart makes it unreadable again.
+			bus.Reset();
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// A cartridge without a clock has no port.
+			std::vector<uint8_t> rom = ClockRom();
+			std::fill_n(rom.begin() + 0x120, 11, uint8_t(0));
+			Bus plain;
+			plain.LoadRom(rom);
+			Assert::IsFalse(plain.Clock.Present());
+			Assert::IsTrue(plain.WriteHalfword(0x080000C8, 1));
+			Assert::AreEqual(0xABCDu, uint32_t(plain.ReadHalfword(0x080000C4).value()));
+		}
+
+		TEST_METHOD(Rtc_SaveKeepsMgbasLayoutAndCatchesUpOnLoad)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			rtc.Command(0x26, { 0x24, 0x02, 0x29, 0x00, 0x13, 0x45, 0x30 });
+			rtc.Command(0x46, { 0x00 });
+			const auto saved = bus.Clock.Save();
+			// The time with a 24-hour hour, the control byte, then the Unix time.
+			const std::array<uint8_t, 8> time = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30, 0x00 };
+			Assert::IsTrue(std::equal(time.begin(), time.end(), saved.begin()));
+			uint64_t unix = 0;
+			for (int i = 0; i < 8; ++i) unix |= uint64_t(saved[8 + i]) << (8 * i);
+			Assert::AreEqual(uint64_t(1705320000), unix);
+
+			// A day and a minute later, the loaded clock has run on.
+			int64_t later = 24 * 60 * 60 + 60;
+			Bus next = ClockBus(&later);
+			next.Clock.Load(saved);
+			Assert::IsFalse(next.Clock.Changed());
+			Assert::AreEqual(0u, uint32_t(next.Clock.Control()));
+			RtcPins{ next }.Command(0x46, { 0x40 });
+			const std::array<uint8_t, 7> expected = { 0x24, 0x03, 0x01, 0x05, 0x13, 0x46, 0x30 };
+			Assert::IsTrue(expected == next.Clock.DateTime());
+		}
+
+		TEST_METHOD(Rtc_IgnoresShortOrInvalidSavesAndFlashGbxControl)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			const auto host = bus.Clock.DateTime();
+			std::array<uint8_t, 16> data = { 0x24, 0x13, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+			bus.Clock.Load(data);
+			Assert::IsTrue(host == bus.Clock.DateTime());
+			bus.Clock.Load(std::span(data).first(15));
+			Assert::IsTrue(host == bus.Clock.DateTime());
+
+			// A control byte of 1 is FlashGBX's filler and keeps 24-hour mode.
+			data = bus.Clock.Save();
+			data[7] = 1;
+			bus.Clock.Load(data);
+			Assert::AreEqual(0x40u, uint32_t(bus.Clock.Control()));
+		}
+
+		TEST_METHOD(GbaEmulator_SaveFileCarriesTheClockAfterTheData)
+		{
+			const auto path = TemporarySavePath(L"Clock");
+			int64_t seconds = 0;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ClockRom()));
+			Assert::IsTrue(emulator.HasClock());
+			emulator.SetClockSource([&seconds] { return ClockTime(seconds); });
+			std::vector<uint8_t> data(128 * 1024, 0x42);
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(128 * 1024 + 16), std::filesystem::file_size(path));
+			{
+				// The clock follows the data: the time now, 24-hour mode, then the Unix time.
+				std::ifstream file(path, std::ios::binary);
+				file.seekg(128 * 1024);
+				std::array<char, 16> clock = {};
+				file.read(clock.data(), clock.size());
+				const auto now = emulator.ClockDateTime();
+				Assert::IsTrue(std::equal(now.begin(), now.end(), clock.begin(), [](uint8_t a, char b) { return a == uint8_t(b); }));
+				Assert::AreEqual(0x40, int(clock[7]));
+			}
+			{
+				// Put 2024-02-29 13:45:30 in it, taken at the test's host time.
+				std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+				file.seekp(128 * 1024);
+				const std::array<char, 7> time = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30 };
+				file.write(time.data(), time.size());
+			}
+
+			// Reopened an hour later, the save loads and the clock has run on an hour.
+			int64_t later = 3600;
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(ClockRom()));
+			next.SetClockSource([&later] { return ClockTime(later); });
+			Assert::IsTrue(next.LoadSaveFile(path));
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			const std::array<uint8_t, 7> expected = { 0x24, 0x02, 0x29, 0x04, 0x14, 0x45, 0x30 };
+			Assert::IsTrue(expected == next.ClockDateTime());
+			Assert::IsFalse(next.SaveChanged());
+
+			// EEPROM keeps its small size with a clock after it.
+			GbaEmulator eeprom;
+			Assert::IsTrue(eeprom.LoadRom(ClockRom("EEPROM_V124")));
+			eeprom.LoadSaveData(std::vector<uint8_t>(512, 0));
+			Assert::IsTrue(eeprom.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(512 + 16), std::filesystem::file_size(path));
+			GbaEmulator eepromNext;
+			Assert::IsTrue(eepromNext.LoadRom(ClockRom("EEPROM_V124")));
+			Assert::IsTrue(eepromNext.LoadSaveFile(path));
+			Assert::AreEqual(size_t(512), eepromNext.SaveData().size());
+
+			// A file with no clock after it still loads, and the clock follows the host.
+			std::filesystem::resize_file(path, 512);
+			GbaEmulator noClock;
+			Assert::IsTrue(noClock.LoadRom(ClockRom("EEPROM_V124")));
+			Assert::IsTrue(noClock.LoadSaveFile(path));
 			std::filesystem::remove(path);
 		}
 

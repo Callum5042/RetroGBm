@@ -127,6 +127,7 @@ namespace Gba
 		m_Rom = std::move(rom);
 		const auto header = ReadCartridgeHeader(m_Rom);
 		Save.Insert(header ? header->save_type : SaveType::None);
+		Clock.Insert(header && header->has_rtc);
 	}
 
 	void Bus::Reset()
@@ -136,6 +137,7 @@ namespace Gba
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		m_DmaLatch = 0;
 		Save.Reset();
+		Clock.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_SerialMode = 0;
 		m_Serial.fill(0);
@@ -262,6 +264,11 @@ namespace Gba
 	uint16_t Bus::RomHalfword(uint32_t offset) const
 	{
 		offset &= ~1u;
+		// A readable GPIO port covers the ROM under it.
+		if (Rtc::Contains(RomBase + offset))
+		{
+			if (const auto port = Clock.ReadPort(RomBase + offset)) return *port;
+		}
 		if (offset + 1 < m_Rom.size()) return static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
 		// Past the end the cartridge bus still holds the address it was sent.
 		return static_cast<uint16_t>(offset >> 1);
@@ -391,6 +398,10 @@ namespace Gba
 		else if (MgbaDebug::Contains(address))
 		{
 			Debug.WriteHalfword(address, value);
+		}
+		else if (Rtc::Contains(address))
+		{
+			Clock.WritePort(address, value);
 		}
 		else if (IsUnused(address) || IsReadOnly(address))
 		{
@@ -745,6 +756,11 @@ namespace Gba
 		}
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
+		if (Rtc::Contains(address))
+		{
+			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
+				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
+		}
 		if (IsReadOnly(address)) return true;
 		if (IsUnused(address))
 		{

@@ -5,6 +5,7 @@
 #include "GbaCore/Dma.h"
 #include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
+#include "GbaCore/Rtc.h"
 #include "GbaCore/SaveMemory.h"
 #include "GbaCore/Timers.h"
 
@@ -21,6 +22,8 @@ namespace Gba
 		Ppu Video;
 		Apu Sound;
 		SaveMemory Save;
+		// The cartridge's clock, on its GPIO port, when it has one.
+		Rtc Clock;
 		Timers Timer;
 		MgbaDebug Debug;
 		// The keys held, as Key bits. KEYINPUT shows them as clear bits.

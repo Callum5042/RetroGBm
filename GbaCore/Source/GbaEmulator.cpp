@@ -37,15 +37,23 @@ namespace Gba
 		const size_t capacity = m_Bus.Save.Capacity();
 		if (!capacity) return false;
 
-		// Read up to the memory's size. Anything after it is ignored. EEPROM
-		// takes its size from how much the file holds.
+		// Read up to the memory's size and a clock after it. Anything further
+		// is ignored. EEPROM takes its size from how much the file holds.
 		std::ifstream file(path, std::ios::binary);
 		if (!file) return false;
-		std::vector<uint8_t> data(capacity);
+		std::vector<uint8_t> data(capacity + Rtc::SaveSize);
 		file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
 		if (file.bad()) return false;
 		data.resize(static_cast<size_t>(file.gcount()));
 		LoadSaveData(data);
+
+		// Every save size is a multiple of 256 bytes, so the clock starts
+		// right after the data, where mGBA puts it.
+		const size_t size = SaveData().size();
+		if (HasClock() && data.size() >= size + Rtc::SaveSize)
+		{
+			m_Bus.Clock.Load(std::span(data).subspan(size, Rtc::SaveSize));
+		}
 		return true;
 	}
 
@@ -58,6 +66,11 @@ namespace Gba
 		temporary += ".tmp";
 		std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
 		file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+		if (HasClock())
+		{
+			const auto clock = m_Bus.Clock.Save();
+			file.write(reinterpret_cast<const char*>(clock.data()), static_cast<std::streamsize>(clock.size()));
+		}
 		file.close();
 		if (!file) return false;
 
@@ -65,6 +78,7 @@ namespace Gba
 		std::filesystem::rename(temporary, path, error);
 		if (error) return false;
 		m_Bus.Save.ClearChanged();
+		m_Bus.Clock.ClearChanged();
 		return true;
 	}
 
