@@ -56,6 +56,8 @@ public:
 		uint32_t pc;
 		bool running;
 		bool blocked;
+		// Frames the core emulated over the last second
+		int vps;
 	};
 	bool HasGbaRom() const { return m_GbaEmulator != nullptr; }
 	std::shared_ptr<GbaFrame> GetGbaFrame() const { return m_GbaFrame.load(); }

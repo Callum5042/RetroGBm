@@ -115,6 +115,7 @@ void MainWindow::Update()
 		}
 		else if (gba)
 		{
+			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
 			SetStatusBarState(gba->blocked ? "Unsupported" : gba->running ? "Running" : "End of ROM");
 		}
 	}
