@@ -131,10 +131,13 @@ namespace Gba
 		const unsigned mode = Control & 7;
 		if (mode <= 2)
 		{
-			// Mode 0 has four text backgrounds and mode 2 two affine ones,
-			// BG2 and BG3.
-			const auto affine = [mode](int background) { return mode == 2 && background >= 2; };
-			const auto present = [mode](int background) { return mode == 0 || background >= 2; };
+			// Mode 0 has four text backgrounds, mode 1 text BG0 and BG1 with
+			// affine BG2, and mode 2 affine BG2 and BG3.
+			const auto affine = [mode](int background) { return background >= 2 && mode != 0; };
+			const auto present = [mode](int background)
+			{
+				return mode == 0 || (mode == 1 && background <= 2) || (mode == 2 && background >= 2);
+			};
 
 			// Draw back to front: priority 3 first, and within a priority the
 			// higher numbered background first.

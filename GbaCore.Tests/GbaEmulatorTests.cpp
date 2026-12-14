@@ -1097,6 +1097,41 @@ namespace GbaCoreTests
 			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
 		}
 
+		TEST_METHOD(Ppu_Mode1DrawsTextBg0AndBg1WithAffineBg2)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus, 0x0105); // BG2 at priority 1
+			bus.WriteHalfword(0x04000000, 0xF01);
+			// Text BG0 at priority 0 with tile 2 in its first map entry.
+			bus.WriteHalfword(0x04000008, 0x0384);
+			bus.Video.Vram[0x1800] = 2;
+			// Text BG1 at priority 2 with tile 1 in its second and third entries.
+			bus.WriteHalfword(0x0400000A, 0x0486);
+			bus.Video.Vram[0x2002] = 1;
+			bus.Video.Vram[0x2004] = 1;
+			// BG3 would draw tile 2 in its fourth entry at priority 0.
+			bus.WriteHalfword(0x0400000E, 0x0584);
+			bus.Video.Vram[0x2806] = 2;
+			// BG2's byte map: as a text map its second entry would be empty.
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 1, 0, 2);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+
+			// BG0 in front of BG2, BG2 in front of BG1, then BG1 alone.
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 16, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 17, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 24, 0));
+
+			// BG2 follows its transform: PA 0.5 stretches tile 1 over 16 pixels.
+			bus.WriteHalfword(0x04000008, 0);
+			bus.WriteHalfword(0x04000020, 0x80);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 15, 0));
+		}
+
 		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)
 		{
 			Bus bus;
