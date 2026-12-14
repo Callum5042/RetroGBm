@@ -17,6 +17,8 @@ namespace Gba
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }
 		void Reset();
+		// Advance the hardware clocked alongside the CPU.
+		void Tick(unsigned cycles);
 		// Call before each instruction. Only the BIOS can read the BIOS.
 		void BeginInstruction(uint32_t pc, uint32_t size);
 		// Instruction fetches read the BIOS wherever the CPU is running.
@@ -37,6 +39,9 @@ namespace Gba
 		std::vector<uint8_t> m_Rom;
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
+		uint16_t m_InterruptEnable = 0;
+		uint16_t m_InterruptFlags = 0;
+		uint16_t m_InterruptMasterEnable = 0;
 		bool m_ExecutingBios = false;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		// The BIOS word containing a data read: its contents while the BIOS

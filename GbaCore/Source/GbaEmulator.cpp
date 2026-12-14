@@ -63,7 +63,7 @@ namespace Gba
 			return std::nullopt;
 		}
 		// Approximate instruction cost until CPU and bus timing are modelled.
-		m_Bus.Video.Tick(4);
+		m_Bus.Tick(4);
 		return opcode;
 	}
 

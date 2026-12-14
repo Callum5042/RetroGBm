@@ -12,9 +12,18 @@ namespace Gba
 	constexpr uint32_t DisplayControl = 0x04000000;
 	constexpr uint32_t DisplayStatus = 0x04000004;
 	constexpr uint32_t VerticalCount = 0x04000006;
+	constexpr uint32_t InterruptEnable = 0x04000200;
+	constexpr uint32_t InterruptFlags = 0x04000202;
+	constexpr uint32_t InterruptMasterEnable = 0x04000208;
 	constexpr uint32_t PaletteBase = 0x05000000;
 	constexpr uint32_t VramBase = 0x06000000;
 	constexpr uint32_t OamBase = 0x07000000;
+
+	// Word accesses to these registers act as two halfword accesses.
+	static bool IsRegisterPair(uint32_t address)
+	{
+		return address == DisplayStatus || address == InterruptEnable || address == InterruptMasterEnable;
+	}
 
 	// Fold an address in a mirrored region onto the region's first copy.
 	static uint32_t Mirror(uint32_t address)
@@ -47,9 +56,15 @@ namespace Gba
 	{
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
+		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
+	}
+
+	void Bus::Tick(unsigned cycles)
+	{
+		m_InterruptFlags |= Video.Tick(cycles);
 	}
 
 	void Bus::BeginInstruction(uint32_t pc, uint32_t size)
@@ -110,7 +125,7 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
+		return IsRegisterPair(address) || (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
@@ -135,7 +150,8 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 8)
+		if (address - PaletteBase < 1024 || address - DisplayControl < 8 ||
+			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
 		{
 			const auto value = ReadHalfword(address & ~1u);
 			if (value) return static_cast<uint8_t>(*value >> ((address & 1) * 8));
@@ -158,6 +174,23 @@ namespace Gba
 		else if (address == DisplayStatus)
 		{
 			Video.StatusControl = value & 0xFF38;
+		}
+		else if (address == InterruptEnable)
+		{
+			m_InterruptEnable = value & 0x3FFF;
+		}
+		else if (address == InterruptFlags)
+		{
+			// Writing a 1 acknowledges that request.
+			m_InterruptFlags &= ~value;
+		}
+		else if (address == InterruptMasterEnable)
+		{
+			m_InterruptMasterEnable = value & 1;
+		}
+		else if (address == VerticalCount || address == InterruptMasterEnable + 2)
+		{
+			// VCOUNT is read-only and the halfword after IME is unused.
 		}
 		else if ((address - PaletteBase) / 2 < Video.Palette.size())
 		{
@@ -194,6 +227,10 @@ namespace Gba
 		}
 		if (address == DisplayStatus) return Video.Status();
 		if (address == VerticalCount) return Video.Line();
+		if (address == InterruptEnable) return m_InterruptEnable;
+		if (address == InterruptFlags) return m_InterruptFlags;
+		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
+		if (address == InterruptMasterEnable + 2) return uint16_t(0);
 		if ((address - PaletteBase) / 2 < Video.Palette.size())
 		{
 			return Video.Palette[(address - PaletteBase) / 2];
@@ -209,7 +246,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (address < BiosSize) return !(address & 3);
-		if (address == DisplayStatus || (address - PaletteBase <= 1020 && !(address & 3))) return true;
+		if (IsRegisterPair(address) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
 			return true;
@@ -228,7 +265,7 @@ namespace Gba
 		}
 
 		if (address < BiosSize) return BiosData(address);
-		if (address == DisplayStatus || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
@@ -261,7 +298,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
-		if (address - PaletteBase <= 1020)
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));

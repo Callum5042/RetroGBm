@@ -119,22 +119,25 @@ namespace GbaCoreTests
 			return 0xFFFFFFFFu;
 		}
 
-		// Where each test ROM idles after drawing its result, and its 8x8 font.
+		// Where each test ROM idles after drawing its result, its 8x8 font,
+		// and how many VBlanks pass before it draws.
 		struct ResultLayout
 		{
 			uint32_t idle;
 			uint32_t glyphs;
+			int vblanks = 1;
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
-		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474 };
+		// bios.gba also waits for a VBlank in check 3.
+		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
 			// The ROM waits for VBlank before writing its characters. The following
 			// visible frame must contain the exact 8x8 glyphs from its font.
-			for (int i = 0; i < 2; ++i)
+			for (int i = 0; i <= layout.vblanks; ++i)
 			{
 				if (!emulator.RunUntilVBlank())
 				{
@@ -363,6 +366,48 @@ namespace GbaCoreTests
 			cpu.SetFlag(CpuFlag::Zero, true);
 			Assert::IsTrue(cpu.Execute(bus, 0x1F000000)); // SWINE is skipped
 			Assert::AreEqual(RomBase + 14, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(BiosGba_WithoutIrqsReportsFailure3)
+		{
+			// The interrupt registers work, but nothing takes the IRQ yet, so
+			// the handler never stores the BIOS word for check 3.
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(BiosRomPath()));
+			VerifyResultFrame(emulator, "Failed test 003", BiosResult);
+			Assert::AreEqual(3u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_InterruptRegistersRequestVBlankAndAcknowledgeWithOnes)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 0xFFFF));
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 0xFFFF));
+			Assert::AreEqual(0x3FFFu, uint32_t(bus.ReadHalfword(0x04000200).value()));
+			Assert::AreEqual(1u, bus.ReadWord(0x04000208).value());
+
+			// VBlank is requested at line 160 only while DISPSTAT enables it.
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(159 * Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0x00013FFFu, bus.ReadWord(0x04000200).value());
+			Assert::AreEqual(uint8_t(1), bus.ReadByte(0x04000202).value());
+
+			// Writing a 1 to IF clears that request. A word write to IE also writes IF.
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteWord(0x04000200, 0x00010001));
+			Assert::AreEqual(0x00000001u, bus.ReadWord(0x04000200).value());
+
+			// VCOUNT ignores the upper half of a word write to DISPSTAT.
+			Assert::IsTrue(bus.WriteWord(0x04000004, 0x00FF0008));
+			Assert::AreEqual(160u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x04000200).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x04000208).value());
 		}
 
 		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)
