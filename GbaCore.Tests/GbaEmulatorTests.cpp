@@ -793,6 +793,92 @@ namespace GbaCoreTests
 			Assert::AreEqual(Red, pixels[0]);
 		}
 
+		// Affine parameter group n is the fourth halfword of OAM entries 4n to 4n + 3.
+		static void SetAffine(Bus& bus, uint32_t group, int16_t pa, int16_t pb, int16_t pc, int16_t pd)
+		{
+			const int16_t parameters[] = { pa, pb, pc, pd };
+			for (uint32_t i = 0; i < 4; ++i)
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x07000006 + group * 32 + i * 8, static_cast<uint16_t>(parameters[i])));
+			}
+		}
+
+		// OBJ tile 1: entry 1 at the top left, 2 at the top right and 3 at the bottom left.
+		static void SetCornerTile(Bus& bus)
+		{
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			bus.WriteHalfword(ObjPalette + 4, 0x03E0);
+			bus.WriteHalfword(ObjPalette + 6, 0x7C00);
+			bus.WriteHalfword(ObjTileBase + 32, 0x0001);
+			bus.WriteHalfword(ObjTileBase + 32 + 2, 0x2000);
+			bus.WriteHalfword(ObjTileBase + 32 + 28, 0x0003);
+		}
+
+		TEST_METHOD(Ppu_AffineSpritesTransformAboutTheirCentre)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x1000);
+			SetCornerTile(bus);
+			HideSprites(bus);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+			const auto draw = [&](int16_t pa, int16_t pd, uint16_t attribute0)
+			{
+				// Group 8 sets attribute 1 bit 12, which is not a flip on an affine sprite.
+				SetAffine(bus, 8, pa, 0, 0, pd);
+				SetSprite(bus, 0, attribute0, 8 << 9, 1);
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			draw(256, 256, 0x100);
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Green, at(7, 0));
+			Assert::AreEqual(Blue, at(0, 7));
+			// PA -1 mirrors about the centre, so screen x 0 maps to sprite x 8,
+			// outside the sprite, and x 1 to sprite x 7. Sprite x 0 is not shown.
+			draw(-256, 256, 0x100);
+			Assert::AreEqual(0xFF000000u, at(0, 0));
+			Assert::AreEqual(Green, at(1, 0));
+			Assert::AreEqual(0xFF000000u, at(0, 7));
+			// Half steps in double size: each sprite pixel covers 2 x 2 of the 16 x 16 area.
+			draw(128, 128, 0x300);
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Red, at(1, 1));
+			Assert::AreEqual(Green, at(14, 0));
+			Assert::AreEqual(Green, at(15, 1));
+			Assert::AreEqual(Blue, at(0, 15));
+			Assert::AreEqual(0xFF000000u, at(2, 0));
+			// Without double size the 8 x 8 area shows only the middle of the zoomed sprite.
+			draw(128, 128, 0x100);
+			Assert::AreEqual(0xFF000000u, at(0, 0));
+			Assert::AreEqual(0xFF000000u, at(7, 0));
+		}
+
+		TEST_METHOD(Ppu_DegenerateAffineSpritesRepeatPixelsOfTheCentre)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x1000);
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			bus.WriteHalfword(ObjTileBase + 32 + 18, 0x0001); // Tile 1, pixel (4, 4)
+			HideSprites(bus);
+			SetSprite(bus, 0, 0x100, 0, 1);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+
+			// A zero matrix shows the centre pixel everywhere.
+			SetAffine(bus, 0, 0, 0, 0, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Red, at(7, 7));
+			Assert::AreEqual(0xFF000000u, at(8, 0));
+			// With PD 0 every line shows the middle row.
+			SetAffine(bus, 0, 256, 0, 0, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, at(4, 0));
+			Assert::AreEqual(Red, at(4, 7));
+			Assert::AreEqual(0xFF000000u, at(3, 0));
+		}
+
 		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)
 		{
 			Bus bus;

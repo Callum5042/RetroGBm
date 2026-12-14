@@ -69,7 +69,7 @@ namespace Gba
 		// Draw a mode 0 text background over the pixels already in line.
 		// Colour 0 of each tile is transparent.
 		void DrawTextBackground(int background, Layer& line) const;
-		// Draw the regular (not affine) sprites on this line into an empty
+		// Draw the regular and affine sprites on this line into an empty
 		// layer. Where sprites overlap, the lower priority value wins, then
 		// the lower OAM number.
 		void DrawSprites(Layer& sprites) const;

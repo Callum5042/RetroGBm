@@ -162,19 +162,39 @@ namespace Gba
 			const uint16_t attribute1 = static_cast<uint16_t>(entry[2] | (entry[3] << 8));
 			const uint16_t attribute2 = static_cast<uint16_t>(entry[4] | (entry[5] << 8));
 
-			// Affine sprites are not drawn yet. On a regular sprite bit 9 hides it.
-			if (attribute0 & 0x300) continue;
+			// Bit 8 makes a sprite affine. Bit 9 then doubles its drawing
+			// area, and on a regular sprite it hides it.
+			const bool affine = (attribute0 & 0x100) != 0;
+			if (!affine && (attribute0 & 0x200)) continue;
 			// OBJ window sprites shape the window rather than draw.
 			if (((attribute0 >> 10) & 3) == 2) continue;
 			const unsigned shape = attribute0 >> 14;
 			if (shape == 3) continue;
 			const unsigned width = Sizes[shape][attribute1 >> 14][0];
 			const unsigned height = Sizes[shape][attribute1 >> 14][1];
+			const unsigned scale = (affine && (attribute0 & 0x200)) ? 2 : 1;
+			const unsigned areaWidth = width * scale;
+			const unsigned areaHeight = height * scale;
 
 			// Y wraps at 256, so a sprite near the bottom shows at the top.
 			const unsigned spriteY = (m_Line - (attribute0 & 0xFF)) & 0xFF;
-			if (spriteY >= height) continue;
-			const unsigned tileY = (attribute1 & 0x2000) ? height - 1 - spriteY : spriteY;
+			if (spriteY >= areaHeight) continue;
+
+			// An affine sprite maps each pixel of its area, measured from the
+			// area's centre, through PA-PD (signed 8.8) to a pixel of the
+			// sprite, measured from the sprite's centre. Parameter group n is
+			// in the unused fourth halfword of OAM entries 4n to 4n + 3.
+			int pa = 256, pb = 0, pc = 0, pd = 256;
+			if (affine)
+			{
+				const uint8_t* group = Oam.data() + ((attribute1 >> 9) & 31) * 32 + 6;
+				const auto parameter = [&](int n) { return static_cast<int16_t>(group[n * 8] | (group[n * 8 + 1] << 8)); };
+				pa = parameter(0);
+				pb = parameter(1);
+				pc = parameter(2);
+				pd = parameter(3);
+			}
+			const int dy = static_cast<int>(spriteY) - static_cast<int>(areaHeight / 2);
 
 			const bool eightBit = (attribute0 & 0x2000) != 0;
 			const unsigned tileStep = eightBit ? 2 : 1;
@@ -187,12 +207,29 @@ namespace Gba
 			const uint8_t priority = (attribute2 >> 10) & 3;
 			const unsigned bank = attribute2 >> 12;
 
-			for (unsigned spriteX = 0; spriteX < width; ++spriteX)
+			for (unsigned spriteX = 0; spriteX < areaWidth; ++spriteX)
 			{
 				// X wraps at 512.
 				const unsigned x = ((attribute1 & 0x1FF) + spriteX) & 0x1FF;
 				if (x >= Display::Width || priority >= sprites.priorities[x]) continue;
-				const unsigned tileX = (attribute1 & 0x1000) ? width - 1 - spriteX : spriteX;
+
+				unsigned tileX, tileY;
+				if (affine)
+				{
+					// Pixels that map outside the sprite are transparent.
+					const int dx = static_cast<int>(spriteX) - static_cast<int>(areaWidth / 2);
+					const int u = ((pa * dx + pb * dy) >> 8) + static_cast<int>(width / 2);
+					const int v = ((pc * dx + pd * dy) >> 8) + static_cast<int>(height / 2);
+					if (u < 0 || v < 0 || u >= static_cast<int>(width) || v >= static_cast<int>(height)) continue;
+					tileX = u;
+					tileY = v;
+				}
+				else
+				{
+					// Regular sprites use attribute 1 bits 12 and 13 as flips.
+					tileX = (attribute1 & 0x1000) ? width - 1 - spriteX : spriteX;
+					tileY = (attribute1 & 0x2000) ? height - 1 - spriteY : spriteY;
+				}
 
 				const unsigned tile = firstTile + (tileY / 8) * rowStep + (tileX / 8) * tileStep;
 				const unsigned inTile = eightBit ? (tileY & 7) * 8 + (tileX & 7) : (tileY & 7) * 4 + (tileX & 7) / 2;
