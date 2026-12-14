@@ -60,6 +60,8 @@ public:
 	bool HasGbaRom() const { return m_GbaEmulator != nullptr; }
 	std::shared_ptr<GbaFrame> GetGbaFrame() const { return m_GbaFrame.load(); }
 	void RestartGba();
+	// How many times faster than real time the GBA runs, e.g. 2 for double speed
+	void SetGbaSpeed(double speed) { m_GbaSpeed = speed; }
 	void StopEmulator();
 
 	void CreateTileWindow();
@@ -169,6 +171,8 @@ private:
 	std::jthread m_GbaThread;
 	// The held GBA keys, as Gba::Key bits. The GBA thread applies them before each frame.
 	std::atomic<uint16_t> m_GbaKeys = 0;
+	// Kept across loads, so it matches the Double Speed menu tick
+	std::atomic<double> m_GbaSpeed = 1.0;
 	void StartGbaThread();
 	// Where the GBA game's save memory is kept, as a raw .sav file.
 	std::filesystem::path m_GbaSavePath;

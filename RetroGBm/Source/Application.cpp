@@ -272,12 +272,14 @@ void Application::StartGbaThread()
 	m_GbaThread = std::jthread([this](std::stop_token stop)
 	{
 		using namespace std::chrono;
-		const auto period = duration_cast<steady_clock::duration>(duration<double>(Gba::Ppu::CyclesPerFrame / 16777216.0));
+		const duration<double> frame_time(Gba::Ppu::CyclesPerFrame / 16777216.0);
 		auto deadline = steady_clock::now();
 		// When the game first changed its save since the file was written.
 		std::optional<steady_clock::time_point> save_changed;
 		while (!stop.stop_requested())
 		{
+			// Read each frame, so a speed change applies straight away
+			const auto period = duration_cast<steady_clock::duration>(frame_time / m_GbaSpeed.load());
 			m_GbaEmulator->SetKeys(m_GbaKeys.load());
 			const bool running = m_GbaEmulator->RunUntilVBlank();
 			// Only publish snapshots. The next scanline can change the core's buffer.
