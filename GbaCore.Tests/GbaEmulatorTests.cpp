@@ -306,6 +306,62 @@ namespace GbaCoreTests
 			Assert::AreEqual(54u, emulator.GetRegister(12));
 		}
 
+		// Run shades.gba or stripes.gba until it idles with its picture set up.
+		static void RunToIdle(GbaEmulator& emulator, std::string_view name, uint32_t idle)
+		{
+			Assert::IsTrue(emulator.LoadRom(PpuRomPath(name)));
+			for (int i = 0; i < 2; ++i)
+			{
+				if (!emulator.RunUntilVBlank())
+				{
+					Assert::Fail(std::format(L"INCOMPLETE - stopped at PC 0x{:08X}, opcode 0x{:08X}",
+						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
+				}
+			}
+			Assert::AreEqual(RomBase + idle, emulator.GetPC());
+		}
+
+		TEST_METHOD(ShadesAndStripesGba_SetUpBg0InMode0)
+		{
+			// Mode 0 with BG0 on: 4bpp tiles at 0x4000 and a 256x256 map at 0x800.
+			for (auto [name, idle] : { std::pair{ "shades", 0x15Cu }, std::pair{ "stripes", 0x140u } })
+			{
+				GbaEmulator emulator;
+				RunToIdle(emulator, name, idle);
+				Assert::AreEqual(0x100u, uint32_t(emulator.ReadHalfword(0x04000000).value()));
+				Assert::AreEqual(0x104u, uint32_t(emulator.ReadHalfword(0x04000008).value()));
+			}
+		}
+
+		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x04000000, 0x00010403));
+			Assert::AreEqual(0x0403u, uint32_t(bus.Video.Control));
+			Assert::AreEqual(0x00010403u, bus.ReadWord(0x04000000).value());
+
+			// Bit 13 of BG0CNT and BG1CNT is unused.
+			Assert::IsTrue(bus.WriteWord(0x04000008, 0xFFFFFFFF));
+			Assert::IsTrue(bus.WriteWord(0x0400000C, 0xFFFFFFFF));
+			Assert::AreEqual(0xDFFFDFFFu, bus.ReadWord(0x04000008).value());
+			Assert::AreEqual(0xFFFFFFFFu, bus.ReadWord(0x0400000C).value());
+			Assert::AreEqual(uint8_t(0xDF), bus.ReadByte(0x04000009).value());
+
+			// Scroll offsets keep 9 bits and cannot be read back.
+			Assert::IsTrue(bus.WriteWord(0x04000014, 0x02340123));
+			Assert::IsTrue(bus.WriteHalfword(0x0400001E, 0xFFFF));
+			Assert::AreEqual(0x123u, uint32_t(bus.Video.HorizontalOffset[1]));
+			Assert::AreEqual(0x034u, uint32_t(bus.Video.VerticalOffset[1]));
+			Assert::AreEqual(0x1FFu, uint32_t(bus.Video.VerticalOffset[3]));
+			Assert::IsFalse(bus.ReadWord(0x04000014).has_value());
+			Assert::IsFalse(bus.ReadHalfword(0x04000010).has_value());
+
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x04000000).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x0400000C).value());
+			Assert::AreEqual(0u, uint32_t(bus.Video.VerticalOffset[3]));
+		}
+
 		TEST_METHOD(HelloGba_DisplaysHelloWorld)
 		{
 			GbaEmulator emulator;
@@ -1129,15 +1185,16 @@ namespace GbaCoreTests
 		{
 			Bus bus;
 			Cpu cpu;
-			// The last IWRAM mirror is followed by I/O, which block stores can't reach.
-			cpu.Registers[0] = 0x03FFFFFC;
+			// The last OAM mirror is followed by the ROM, which block stores can't
+			// reach. This bus has no ROM to load from either.
+			cpu.Registers[0] = 0x07FFFFFC;
 			cpu.Registers[1] = 42;
 			bus.WriteWord(cpu.Registers[0], 0x12345678);
 			Assert::IsFalse(cpu.Execute(bus, 0xE8A00006)); // STMIA r0!, {r1,r2}
-			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03007FFC).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x070003FC).value());
 			Assert::IsFalse(cpu.Execute(bus, 0xE8B00006)); // LDMIA r0!, {r1,r2}
 			Assert::AreEqual(42u, cpu.Registers[1]);
-			Assert::AreEqual(0x03FFFFFCu, cpu.Registers[0]);
+			Assert::AreEqual(0x07FFFFFCu, cpu.Registers[0]);
 			Assert::AreEqual(0u, cpu.ProgramCounter);
 		}
 

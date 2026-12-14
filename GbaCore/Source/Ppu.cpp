@@ -6,7 +6,10 @@ namespace Gba
 {
 	void Ppu::Reset()
 	{
-		Control = StatusControl = m_Line = 0;
+		Control = GreenSwap = StatusControl = m_Line = 0;
+		BackgroundControl.fill(0);
+		HorizontalOffset.fill(0);
+		VerticalOffset.fill(0);
 		m_Cycles = 0;
 		m_FrameNumber = 0;
 		Palette.fill(0);
