@@ -1,7 +1,9 @@
 #pragma once
 
+#include "GbaCore/Apu.h"
 #include "GbaCore/Bios.h"
 #include "GbaCore/Dma.h"
+#include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
 #include "GbaCore/SaveMemory.h"
 
@@ -16,7 +18,11 @@ namespace Gba
 	{
 	public:
 		Ppu Video;
+		Apu Sound;
 		SaveMemory Save;
+		MgbaDebug Debug;
+		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
+		void SetKeys(uint16_t keys) { m_Keys = keys & 0x3FF; }
 		const DmaChannel& Dma(int index) const { return m_Dma.at(index); }
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }
@@ -25,6 +31,11 @@ namespace Gba
 		void Tick(unsigned cycles);
 		// IME is set and an enabled interrupt has been requested.
 		bool InterruptPending() const { return m_InterruptMasterEnable && (m_InterruptEnable & m_InterruptFlags); }
+		// Stop the CPU until an enabled interrupt is requested, even with IME clear.
+		void Halt() { m_Halted = true; }
+		bool IsHalted() const { return m_Halted; }
+		// The interrupts a BIOS IntrWait is waiting for, while it waits.
+		uint16_t IntrWaitMask = 0;
 		// Call before each instruction. Only the BIOS can read the BIOS.
 		void BeginInstruction(uint32_t pc, uint32_t size);
 		// Instruction fetches read the BIOS wherever the CPU is running.
@@ -47,6 +58,7 @@ namespace Gba
 		bool StoreHalfword(uint32_t address, uint16_t value);
 		bool StoreWord(uint32_t address, uint32_t value);
 		std::optional<uint16_t> LoadHalfword(uint32_t address) const;
+		std::optional<uint32_t> LoadWord(uint32_t address) const;
 
 	private:
 		std::vector<uint8_t> m_Rom;
@@ -57,14 +69,30 @@ namespace Gba
 		// transfers run; channels timed to VBlank, HBlank or a special
 		// request stay enabled and wait.
 		void StartDma(int index);
+		// The last value DMA moved, shared by the channels.
+		uint32_t m_DmaLatch = 0;
+		uint16_t m_SerialMode = 0;
+		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
 		uint16_t m_InterruptMasterEnable = 0;
+		bool m_Halted = false;
 		bool m_ExecutingBios = false;
+		uint32_t m_InstructionAddress = 0;
+		bool m_InstructionThumb = false;
+		// The halfword at this offset into the ROM, or past its end, the
+		// halfword offset itself (GBATEK "GBA Cart Unused Memory").
+		uint16_t RomHalfword(uint32_t offset) const;
+		// What reads of unused addresses see: the prefetched opcodes.
+		uint32_t OpenBus() const;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		// The BIOS word containing a data read: its contents while the BIOS
 		// runs, otherwise the word it last prefetched.
 		uint32_t BiosData(uint32_t address) const;
+		// I/O register halfwords, at a known even address. A read of nullopt
+		// sees the open bus.
+		void WriteIo(uint32_t address, uint16_t value);
+		std::optional<uint16_t> ReadIo(uint32_t address) const;
 		// Whether a word store to an already mirrored address is supported.
 		bool CanWriteWord(uint32_t address) const;
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.

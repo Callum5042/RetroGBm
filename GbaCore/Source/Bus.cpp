@@ -14,6 +14,16 @@ namespace Gba
 	constexpr uint32_t VerticalCount = 0x04000006;
 	constexpr uint32_t BackgroundControl = 0x04000008; // BG0CNT-BG3CNT
 	constexpr uint32_t BackgroundOffsets = 0x04000010; // BG0HOFS-BG3VOFS, write-only
+	constexpr uint32_t Affine = 0x04000020; // BG2PA-BG3Y_H, write-only
+	constexpr uint32_t WindowBounds = 0x04000040; // WIN0H-WIN1V, write-only
+	constexpr uint32_t WindowInside = 0x04000048;
+	constexpr uint32_t WindowOutside = 0x0400004A;
+	constexpr uint32_t Mosaic = 0x0400004C; // Write-only
+	constexpr uint32_t BlendControl = 0x04000050;
+	constexpr uint32_t BlendAlpha = 0x04000052;
+	constexpr uint32_t BlendBrightness = 0x04000054; // Write-only
+	constexpr uint32_t KeyInput = 0x04000130;
+	constexpr uint32_t SerialMode = 0x04000134; // RCNT
 	constexpr uint32_t InterruptEnable = 0x04000200;
 	constexpr uint32_t InterruptFlags = 0x04000202;
 	constexpr uint32_t InterruptMasterEnable = 0x04000208;
@@ -21,17 +31,51 @@ namespace Gba
 	constexpr uint32_t VramBase = 0x06000000;
 	constexpr uint32_t OamBase = 0x07000000;
 
-	// Word accesses to these registers act as two halfword accesses.
-	static bool IsRegisterPair(uint32_t address, bool write)
+	// Nothing answers between the BIOS and EWRAM, past the I/O registers or
+	// past the cartridge: writes are lost and reads see the open bus.
+	static bool IsUnused(uint32_t address)
 	{
-		if (address == InterruptEnable || address == InterruptMasterEnable) return true;
-		if (address - DmaChannel::Base < 4 * DmaChannel::Size && !(address & 3))
+		return address - BiosSize < EwramBase - BiosSize || address - 0x04000400 < 0x00FFFC00 || address >= 0x10000000;
+	}
+
+	// Call with a mirrored address.
+	static bool IsRom(uint32_t address)
+	{
+		return address - RomBase < 0x02000000;
+	}
+
+	// The BIOS and the cartridge ROM ignore stores. Call with a mirrored address.
+	static bool IsReadOnly(uint32_t address)
+	{
+		return address < BiosSize || IsRom(address);
+	}
+
+	// The I/O halfwords the bus handles, at an even address. The rest of
+	// the I/O registers are unsupported.
+	static bool IsKnownIo(uint32_t address)
+	{
+		const uint32_t offset = address - DisplayControl;
+		// Video, sound and DMA, with the unused halfwords between them.
+		if (offset < 0x100) return true;
+		switch (offset)
 		{
-			// Only the word holding the count and control can be read.
-			return write || (address - DmaChannel::Base) % DmaChannel::Size == 8;
+			case 0x130: // KEYINPUT
+			case 0x134: // RCNT
+			case 0x200: // IE
+			case 0x202: // IF
+			case 0x208: // IME
+			// Unused halfwords that read as zero.
+			case 0x136: case 0x142: case 0x15A: case 0x206: case 0x20A: case 0x302:
+				return true;
+			default:
+				return false;
 		}
-		if (address - DisplayControl >= 0x20 || (address & 3)) return false;
-		return write || address < BackgroundOffsets;
+	}
+
+	// Word accesses to I/O registers act as two halfword accesses.
+	static bool IsRegisterPair(uint32_t address)
+	{
+		return !(address & 3) && IsKnownIo(address) && IsKnownIo(address + 2);
 	}
 
 	// Fold an address in a mirrored region onto the region's first copy.
@@ -68,11 +112,17 @@ namespace Gba
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
+		m_DmaLatch = 0;
 		Save.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
+		m_SerialMode = 0;
+		Debug.Reset();
+		m_Halted = false;
+		IntrWaitMask = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
+		Sound.Reset();
 	}
 
 	void Bus::StartDma(int index)
@@ -93,19 +143,21 @@ namespace Gba
 		uint32_t destination = channel.Destination & ~(unit - 1);
 		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
 
-		// An unreadable source repeats the last value the channel moved.
-		uint32_t value = 0;
+		// DMA can't read the BIOS. There, and from an unreadable source, it
+		// repeats the last value DMA moved. Halfwords fill both halves of it.
 		for (uint32_t i = 0; i < count; ++i)
 		{
+			const uint32_t mirrored = Mirror(source);
+			const bool readable = mirrored >= BiosSize && !IsUnused(mirrored);
 			if (words)
 			{
-				value = ReadWord(source).value_or(value);
-				WriteWord(destination, value);
+				if (const auto value = readable ? ReadWord(source) : std::nullopt) m_DmaLatch = *value;
+				WriteWord(destination, m_DmaLatch);
 			}
 			else
 			{
-				value = ReadHalfword(source).value_or(static_cast<uint16_t>(value));
-				WriteHalfword(destination, static_cast<uint16_t>(value));
+				if (const auto value = readable ? ReadHalfword(source) : std::nullopt) m_DmaLatch = *value * 0x10001u;
+				WriteHalfword(destination, static_cast<uint16_t>(m_DmaLatch));
 			}
 			source += sourceStep;
 			destination += destinationStep;
@@ -118,10 +170,13 @@ namespace Gba
 	void Bus::Tick(unsigned cycles)
 	{
 		m_InterruptFlags |= Video.Tick(cycles);
+		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
 	}
 
 	void Bus::BeginInstruction(uint32_t pc, uint32_t size)
 	{
+		m_InstructionAddress = pc;
+		m_InstructionThumb = size == 2;
 		// The BIOS keeps the word two instructions ahead in its prefetch.
 		m_ExecutingBios = pc < BiosSize;
 		if (m_ExecutingBios) m_BiosLatch = BiosWord(pc + 2 * size);
@@ -141,6 +196,32 @@ namespace Gba
 		}
 		if (thumb) return ReadHalfword(address);
 		return ReadWord(address);
+	}
+
+	uint16_t Bus::RomHalfword(uint32_t offset) const
+	{
+		offset &= ~1u;
+		if (offset + 1 < m_Rom.size()) return static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
+		// Past the end the cartridge bus still holds the address it was sent.
+		return static_cast<uint16_t>(offset >> 1);
+	}
+
+	uint32_t Bus::OpenBus() const
+	{
+		// The last prefetched opcode (GBATEK "Unpredictable Things"). Thumb
+		// fills the word with one or two halfwords, depending on the region.
+		const uint32_t pc = m_InstructionAddress;
+		if (!m_InstructionThumb) return Fetch(pc + 8, false).value_or(0);
+		const auto half = [this](uint32_t address) { return Fetch(address, true).value_or(0); };
+		switch (pc >> 24)
+		{
+			case 0x00: case 0x03: case 0x07:
+				// BIOS, IWRAM and OAM. IWRAM really keeps an older halfword
+				// in place of the one before or after.
+				return (pc & 2) ? (half(pc + 4) << 16) | half(pc + 2) : (half(pc + 6) << 16) | half(pc + 4);
+			default:
+				return half(pc + 4) * 0x10001u;
+		}
 	}
 
 	uint32_t Bus::BiosData(uint32_t address) const
@@ -178,13 +259,15 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return IsRegisterPair(address, true) || SaveMemory::Contains(address) ||
+		return IsRegisterPair(address) || SaveMemory::Contains(address) || ((IsUnused(address) || IsReadOnly(address)) && !(address & 3)) ||
 			(!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
 	{
 		address = Mirror(address);
+		if (MgbaDebug::Contains(address)) Debug.WriteByte(address, value);
+		if (IsUnused(address) || IsReadOnly(address)) return true;
 		if (SaveMemory::Contains(address))
 		{
 			Save.Write(address, value);
@@ -209,14 +292,14 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (SaveMemory::Contains(address)) return Save.Read(address);
+		if (IsUnused(address)) return Debug.ReadByte(address).value_or(static_cast<uint8_t>(OpenBus() >> ((address & 3) * 8)));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
-			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
+		if (address - PaletteBase < 1024 || IsKnownIo(address & ~1u))
 		{
 			const auto value = ReadHalfword(address & ~1u);
 			if (value) return static_cast<uint8_t>(*value >> ((address & 1) * 8));
 		}
-		if (address - RomBase < m_Rom.size()) return m_Rom[address - RomBase];
+		if (IsRom(address)) return static_cast<uint8_t>(RomHalfword(address - RomBase) >> ((address & 1) * 8));
 		return std::nullopt;
 	}
 
@@ -231,57 +314,17 @@ namespace Gba
 		{
 			Save.Write(address, static_cast<uint8_t>(value));
 		}
-		else if (address == DisplayControl)
+		else if (MgbaDebug::Contains(address))
 		{
-			Video.Control = value;
+			Debug.WriteHalfword(address, value);
 		}
-		else if (address == DisplayControl + 2)
+		else if (IsUnused(address) || IsReadOnly(address))
 		{
-			Video.GreenSwap = value & 1;
+			// Nothing is there to store it.
 		}
-		else if (address - BackgroundControl < 8)
+		else if (IsKnownIo(address))
 		{
-			// Bit 13 selects affine wraparound, so only BG2 and BG3 keep it.
-			const size_t background = (address - BackgroundControl) / 2;
-			Video.BackgroundControl[background] = value & (background < 2 ? 0xDFFF : 0xFFFF);
-		}
-		else if (address - BackgroundOffsets < 16)
-		{
-			const size_t background = (address - BackgroundOffsets) / 4;
-			auto& offsets = (address & 2) ? Video.VerticalOffset : Video.HorizontalOffset;
-			offsets[background] = value & 0x1FF;
-		}
-		else if (address == DisplayStatus)
-		{
-			Video.StatusControl = value & 0xFF38;
-		}
-		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
-		{
-			const uint32_t offset = address - DmaChannel::Base;
-			auto& channel = m_Dma[offset / DmaChannel::Size];
-			const bool enabled = channel.Control & DmaChannel::Enable;
-			channel.WriteRegister(offset % DmaChannel::Size, value);
-			if (!enabled && (channel.Control & DmaChannel::Enable))
-			{
-				StartDma(static_cast<int>(offset / DmaChannel::Size));
-			}
-		}
-		else if (address == InterruptEnable)
-		{
-			m_InterruptEnable = value & 0x3FFF;
-		}
-		else if (address == InterruptFlags)
-		{
-			// Writing a 1 acknowledges that request.
-			m_InterruptFlags &= ~value;
-		}
-		else if (address == InterruptMasterEnable)
-		{
-			m_InterruptMasterEnable = value & 1;
-		}
-		else if (address == VerticalCount || address == InterruptMasterEnable + 2)
-		{
-			// VCOUNT is read-only and the halfword after IME is unused.
+			WriteIo(address, value);
 		}
 		else if ((address - PaletteBase) / 2 < Video.Palette.size())
 		{
@@ -299,6 +342,128 @@ namespace Gba
 		return true;
 	}
 
+	void Bus::WriteIo(uint32_t address, uint16_t value)
+	{
+		if (address == DisplayControl)
+		{
+			Video.Control = value;
+		}
+		else if (address == DisplayControl + 2)
+		{
+			Video.GreenSwap = value & 1;
+		}
+		else if (address == DisplayStatus)
+		{
+			Video.StatusControl = value & 0xFF38;
+		}
+		else if (address - BackgroundControl < 8)
+		{
+			// Bit 13 selects affine wraparound, so only BG2 and BG3 keep it.
+			const size_t background = (address - BackgroundControl) / 2;
+			Video.BackgroundControl[background] = value & (background < 2 ? 0xDFFF : 0xFFFF);
+		}
+		else if (address - BackgroundOffsets < 16)
+		{
+			const size_t background = (address - BackgroundOffsets) / 4;
+			auto& offsets = (address & 2) ? Video.VerticalOffset : Video.HorizontalOffset;
+			offsets[background] = value & 0x1FF;
+		}
+		else if (address - Affine < 32)
+		{
+			Video.Affine[(address - Affine) / 2] = value;
+		}
+		else if (address - WindowBounds < 8)
+		{
+			Video.WindowBounds[(address - WindowBounds) / 2] = value;
+		}
+		else if (address == WindowInside)
+		{
+			Video.WindowInside = value & 0x3F3F;
+		}
+		else if (address == WindowOutside)
+		{
+			Video.WindowOutside = value & 0x3F3F;
+		}
+		else if (address == Mosaic)
+		{
+			Video.Mosaic = value;
+		}
+		else if (address == BlendControl)
+		{
+			Video.BlendControl = value & 0x3FFF;
+		}
+		else if (address == BlendAlpha)
+		{
+			Video.BlendAlpha = value & 0x1F1F;
+		}
+		else if (address == BlendBrightness)
+		{
+			Video.BlendBrightness = value & 0x1F;
+		}
+		else if (Apu::Contains(address))
+		{
+			Sound.WriteHalfword(address, value);
+		}
+		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			auto& channel = m_Dma[offset / DmaChannel::Size];
+			const bool enabled = channel.Control & DmaChannel::Enable;
+			channel.WriteRegister(offset % DmaChannel::Size, value);
+			if (!enabled && (channel.Control & DmaChannel::Enable))
+			{
+				StartDma(static_cast<int>(offset / DmaChannel::Size));
+			}
+		}
+		else if (address == SerialMode)
+		{
+			// Bits 9-13 are unused.
+			m_SerialMode = value & 0xC1FF;
+		}
+		else if (address == InterruptEnable)
+		{
+			m_InterruptEnable = value & 0x3FFF;
+		}
+		else if (address == InterruptFlags)
+		{
+			// Writing a 1 acknowledges that request.
+			m_InterruptFlags &= ~value;
+		}
+		else if (address == InterruptMasterEnable)
+		{
+			m_InterruptMasterEnable = value & 1;
+		}
+		// VCOUNT and KEYINPUT are read-only, and nothing stores the unused halfwords.
+	}
+
+	std::optional<uint16_t> Bus::ReadIo(uint32_t address) const
+	{
+		if (address == DisplayControl) return Video.Control;
+		if (address == DisplayControl + 2) return Video.GreenSwap;
+		if (address == DisplayStatus) return Video.Status();
+		if (address == VerticalCount) return Video.Line();
+		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
+		if (address == WindowInside) return Video.WindowInside;
+		if (address == WindowOutside) return Video.WindowOutside;
+		if (address == BlendControl) return Video.BlendControl;
+		if (address == BlendAlpha) return Video.BlendAlpha;
+		// The other video registers are write-only, and the gaps between them unused.
+		if (address - DisplayControl < 0x60) return std::nullopt;
+		if (Apu::Contains(address)) return Sound.ReadHalfword(address);
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
+		}
+		if (address - DisplayControl < 0x100) return std::nullopt; // Unused after DMA3
+		if (address == KeyInput) return static_cast<uint16_t>(~m_Keys & 0x3FF);
+		if (address == SerialMode) return m_SerialMode;
+		if (address == InterruptEnable) return m_InterruptEnable;
+		if (address == InterruptFlags) return m_InterruptFlags;
+		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
+		return uint16_t(0);
+	}
+
 	std::optional<uint16_t> Bus::ReadHalfword(uint32_t address) const
 	{
 		address = Mirror(address);
@@ -308,28 +473,15 @@ namespace Gba
 		}
 		if (address < BiosSize) return static_cast<uint16_t>(BiosData(address) >> ((address & 2) * 8));
 		if (SaveMemory::Contains(address)) return static_cast<uint16_t>(Save.Read(address) * 0x0101);
-		const size_t offset = address - RomBase;
-		if (offset < m_Rom.size() && m_Rom.size() - offset >= 2)
+		if (IsUnused(address))
 		{
-			return static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
+			const auto low = Debug.ReadByte(address);
+			const auto high = Debug.ReadByte(address + 1);
+			if (low && high) return static_cast<uint16_t>(*low | (*high << 8));
+			return static_cast<uint16_t>(OpenBus() >> ((address & 2) * 8));
 		}
-		if (address == DisplayControl)
-		{
-			return Video.Control;
-		}
-		if (address == DisplayControl + 2) return Video.GreenSwap;
-		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
-		if (address == DisplayStatus) return Video.Status();
-		if (address == VerticalCount) return Video.Line();
-		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
-		{
-			const uint32_t offset = address - DmaChannel::Base;
-			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
-		}
-		if (address == InterruptEnable) return m_InterruptEnable;
-		if (address == InterruptFlags) return m_InterruptFlags;
-		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
-		if (address == InterruptMasterEnable + 2) return uint16_t(0);
+		if (IsRom(address)) return RomHalfword(address - RomBase);
+		if (IsKnownIo(address)) return ReadIo(address).value_or(static_cast<uint16_t>(OpenBus() >> ((address & 2) * 8)));
 		if ((address - PaletteBase) / 2 < Video.Palette.size())
 		{
 			return Video.Palette[(address - PaletteBase) / 2];
@@ -346,14 +498,14 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return !(address & 3);
 		if (SaveMemory::Contains(address)) return true;
-		if (IsRegisterPair(address, false) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
+		if (IsUnused(address)) return !(address & 3);
+		if (IsRegisterPair(address) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
 			return true;
 		}
 
-		const size_t offset = address - RomBase;
-		return offset < m_Rom.size() && m_Rom.size() - offset >= 4;
+		return IsRom(address);
 	}
 
 	std::optional<uint32_t> Bus::ReadWord(uint32_t address) const
@@ -366,12 +518,20 @@ namespace Gba
 
 		if (address < BiosSize) return BiosData(address);
 		if (SaveMemory::Contains(address)) return Save.Read(address) * 0x01010101u;
-		if (IsRegisterPair(address, false) || address - PaletteBase <= 1020)
+		if (IsUnused(address))
+		{
+			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
+		}
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
 		const uint8_t* data = Ram(address, 4);
-		if (!data) data = &m_Rom[address - RomBase];
+		if (!data)
+		{
+			const uint32_t offset = address - RomBase;
+			return RomHalfword(offset) | (uint32_t(RomHalfword(offset + 2)) << 16);
+		}
 		return uint32_t(data[0])
 			| (uint32_t(data[1]) << 8)
 			| (uint32_t(data[2]) << 16)
@@ -400,12 +560,18 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
+		if (IsReadOnly(address)) return true;
+		if (IsUnused(address))
+		{
+			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
+				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
+		}
 		if (SaveMemory::Contains(address))
 		{
 			Save.Write(address, static_cast<uint8_t>(value));
 			return true;
 		}
-		if (IsRegisterPair(address, true) || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
@@ -429,6 +595,12 @@ namespace Gba
 	{
 		if (SaveMemory::Contains(address)) return WriteByte(address, static_cast<uint8_t>(value >> ((address & 3) * 8)));
 		return WriteWord(address & ~3u, value);
+	}
+
+	std::optional<uint32_t> Bus::LoadWord(uint32_t address) const
+	{
+		if (SaveMemory::Contains(address)) return Save.Read(address) * 0x01010101u;
+		return ReadWord(address & ~3u);
 	}
 
 	std::optional<uint16_t> Bus::LoadHalfword(uint32_t address) const

@@ -59,6 +59,12 @@ namespace Gba
 	std::optional<uint32_t> GbaEmulator::Tick()
 	{
 		if (m_Blocked) return std::nullopt;
+		if (m_Bus.IsHalted())
+		{
+			// The hardware runs on while the CPU waits for an interrupt.
+			m_Bus.Tick(4);
+			return FetchOpcode();
+		}
 		if (m_Bus.InterruptPending() && !m_Cpu.IrqDisabled())
 		{
 			m_Cpu.EnterIrq();

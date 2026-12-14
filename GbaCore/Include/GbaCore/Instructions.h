@@ -14,11 +14,16 @@ namespace Gba::Op
 	// The cartridge header expects an unconditional B.
 	constexpr uint8_t BranchAlways = 0xEA;
 
-	// Run the BIOS function a SWI selects. Only Div and Sqrt are supported.
+	// Run the BIOS function a SWI selects: Halt, IntrWait, VBlankIntrWait,
+	// Div, Sqrt, ArcTan, ArcTan2, CpuSet or CpuFastSet.
 	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function);
 	bool ReadStatus(Cpu& cpu, uint32_t opcode);
 	bool WriteStatus(Cpu& cpu, uint32_t opcode);
 	bool DataProcessing(Cpu& cpu, uint32_t opcode);
+	enum class MultiplyKind { Short, LongSigned, LongUnsigned };
+	// The carry flag a flag-setting MUL/MLA (Short), SMULL/SMLAL or
+	// UMULL/UMLAL leaves, from how the hardware's multiplier array runs.
+	bool MultiplyCarry(MultiplyKind kind, uint32_t multiplicand, uint32_t multiplier, uint64_t accumulator);
 	bool Multiply(Cpu& cpu, uint32_t opcode);
 	bool MultiplyLong(Cpu& cpu, uint32_t opcode);
 	void BranchExchange(Cpu& cpu, uint8_t source);

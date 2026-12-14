@@ -227,16 +227,16 @@ namespace Gba::Op
 		}
 
 		// Read both operands before writeback. Some software uses MLA with Rd == Rm.
-		uint32_t result = cpu.GetRegister(rm) * cpu.GetRegister(rs);
-		if (accumulate)
-		{
-			result += cpu.GetRegister(rn);
-		}
+		const uint32_t left = cpu.GetRegister(rm);
+		const uint32_t right = cpu.GetRegister(rs);
+		const uint32_t addend = accumulate ? cpu.GetRegister(rn) : 0;
+		const uint32_t result = left * right + addend;
 		cpu.SetRegister(rd, result);
 		if (opcode & (1u << 20))
 		{
 			cpu.SetFlag(CpuFlag::Negative, (result >> 31) != 0);
 			cpu.SetFlag(CpuFlag::Zero, result == 0);
+			cpu.SetFlag(CpuFlag::Carry, MultiplyCarry(MultiplyKind::Short, left, right, addend));
 		}
 		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
@@ -255,8 +255,10 @@ namespace Gba::Op
 
 		const uint32_t left = cpu.GetRegister(rm);
 		const uint32_t right = cpu.GetRegister(rs);
+		const bool isSigned = (opcode & (1u << 22)) != 0;
+		const uint64_t accumulator = (opcode & (1u << 21)) ? (uint64_t(cpu.GetRegister(high)) << 32) | cpu.GetRegister(low) : 0;
 		uint64_t result;
-		if (opcode & (1u << 22)) // SMULL / SMLAL
+		if (isSigned) // SMULL / SMLAL
 		{
 			const int64_t product = int64_t(static_cast<int32_t>(left)) * static_cast<int32_t>(right);
 			result = static_cast<uint64_t>(product);
@@ -265,17 +267,16 @@ namespace Gba::Op
 		{
 			result = uint64_t(left) * right;
 		}
-		if (opcode & (1u << 21))
-		{
-			// Accumulate modulo 2^64, including for signed products.
-			result += (uint64_t(cpu.GetRegister(high)) << 32) | cpu.GetRegister(low);
-		}
+		// Accumulate modulo 2^64, including for signed products.
+		result += accumulator;
 		cpu.SetRegister(low, static_cast<uint32_t>(result));
 		cpu.SetRegister(high, static_cast<uint32_t>(result >> 32));
 		if (opcode & (1u << 20))
 		{
 			cpu.SetFlag(CpuFlag::Negative, (result >> 63) != 0);
 			cpu.SetFlag(CpuFlag::Zero, result == 0);
+			const auto kind = isSigned ? MultiplyKind::LongSigned : MultiplyKind::LongUnsigned;
+			cpu.SetFlag(CpuFlag::Carry, MultiplyCarry(kind, left, right, accumulator));
 		}
 		cpu.ProgramCounter += cpu.InstructionSize();
 		return true;
