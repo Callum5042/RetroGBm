@@ -47,7 +47,32 @@ namespace Gba
 	{
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
+		m_ExecutingBios = false;
+		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
+	}
+
+	void Bus::BeginInstruction(uint32_t pc, uint32_t size)
+	{
+		// The BIOS keeps the word two instructions ahead in its prefetch.
+		m_ExecutingBios = pc < BiosSize;
+		if (m_ExecutingBios) m_BiosLatch = BiosWord(pc + 2 * size);
+	}
+
+	std::optional<uint32_t> Bus::Fetch(uint32_t address, bool thumb) const
+	{
+		if (address < BiosSize)
+		{
+			const uint32_t word = BiosWord(address);
+			return thumb ? (word >> ((address & 2) * 8)) & 0xFFFF : word;
+		}
+		if (thumb) return ReadHalfword(address);
+		return ReadWord(address);
+	}
+
+	uint32_t Bus::BiosData(uint32_t address) const
+	{
+		return m_ExecutingBios ? BiosWord(address) : m_BiosLatch;
 	}
 
 	const uint8_t* Bus::Ram(uint32_t address, uint32_t size) const
@@ -103,6 +128,7 @@ namespace Gba
 	std::optional<uint8_t> Bus::ReadByte(uint32_t address) const
 	{
 		address = Mirror(address);
+		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
 		if (address - PaletteBase < 1024 || address - DisplayControl < 8)
 		{
@@ -151,6 +177,7 @@ namespace Gba
 		{
 			return std::nullopt;
 		}
+		if (address < BiosSize) return static_cast<uint16_t>(BiosData(address) >> ((address & 2) * 8));
 		const size_t offset = address - RomBase;
 		if (offset < m_Rom.size() && m_Rom.size() - offset >= 2)
 		{
@@ -176,6 +203,7 @@ namespace Gba
 	bool Bus::CanReadWord(uint32_t address) const
 	{
 		address = Mirror(address);
+		if (address < BiosSize) return !(address & 3);
 		if (address == DisplayStatus || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
@@ -194,6 +222,7 @@ namespace Gba
 			return std::nullopt;
 		}
 
+		if (address < BiosSize) return BiosData(address);
 		if (address == DisplayStatus || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);

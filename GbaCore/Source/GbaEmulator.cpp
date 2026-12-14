@@ -44,11 +44,9 @@ namespace Gba
 
 	std::optional<uint32_t> GbaEmulator::FetchOpcode() const
 	{
-		if (IsThumb())
-		{
-			return ReadHalfword(GetPC());
-		}
-		return ReadWord(GetPC());
+		// Nothing runs, not even the BIOS, until a ROM is loaded.
+		if (!m_Bus.HasRom()) return std::nullopt;
+		return m_Bus.Fetch(GetPC(), IsThumb());
 	}
 
 	std::optional<uint32_t> GbaEmulator::Tick()
@@ -58,6 +56,7 @@ namespace Gba
 		{
 			return std::nullopt;
 		}
+		m_Bus.BeginInstruction(GetPC(), m_Cpu.InstructionSize());
 		if (!m_Cpu.Execute(m_Bus, *opcode))
 		{
 			m_Blocked = true;

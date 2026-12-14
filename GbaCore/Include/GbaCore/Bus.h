@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GbaCore/Bios.h"
 #include "GbaCore/Ppu.h"
 
 #include <array>
@@ -14,7 +15,12 @@ namespace Gba
 	public:
 		Ppu Video;
 		void LoadRom(std::vector<uint8_t> rom);
+		bool HasRom() const { return !m_Rom.empty(); }
 		void Reset();
+		// Call before each instruction. Only the BIOS can read the BIOS.
+		void BeginInstruction(uint32_t pc, uint32_t size);
+		// Instruction fetches read the BIOS wherever the CPU is running.
+		std::optional<uint32_t> Fetch(uint32_t address, bool thumb) const;
 		bool CanWriteWords(uint32_t address, uint32_t size) const;
 		bool WriteByte(uint32_t address, uint8_t value);
 		std::optional<uint8_t> ReadByte(uint32_t address) const;
@@ -29,6 +35,11 @@ namespace Gba
 		std::vector<uint8_t> m_Rom;
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
+		bool m_ExecutingBios = false;
+		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);
+		// The BIOS word containing a data read: its contents while the BIOS
+		// runs, otherwise the word it last prefetched.
+		uint32_t BiosData(uint32_t address) const;
 		// Whether a word store to an already mirrored address is supported.
 		bool CanWriteWord(uint32_t address) const;
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.
