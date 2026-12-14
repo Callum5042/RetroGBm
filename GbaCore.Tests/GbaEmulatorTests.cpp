@@ -560,6 +560,239 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xFF000000u, pixels[8]);
 		}
 
+		// OBJ tiles start at 0x06010000 and the OBJ palette at 0x05000200.
+		static constexpr uint32_t ObjTileBase = 0x06010000;
+		static constexpr uint32_t ObjPalette = 0x05000200;
+
+		// Every OAM entry starts as an 8 x 8 sprite at (0, 0), so tests hide them all first.
+		static void HideSprites(Bus& bus)
+		{
+			for (uint32_t i = 0; i < 128; ++i)
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x07000000 + i * 8, 0x200));
+			}
+		}
+
+		static void SetSprite(Bus& bus, uint32_t number, uint16_t attribute0, uint16_t attribute1, uint16_t attribute2)
+		{
+			Assert::IsTrue(bus.WriteHalfword(0x07000000 + number * 8, attribute0));
+			Assert::IsTrue(bus.WriteHalfword(0x07000002 + number * 8, attribute1));
+			Assert::IsTrue(bus.WriteHalfword(0x07000004 + number * 8, attribute2));
+		}
+
+		// Fill a 4bpp OBJ tile with one palette entry.
+		static void FillObjTile(Bus& bus, uint32_t tile, uint8_t index)
+		{
+			for (uint32_t i = 0; i < 32; i += 2)
+			{
+				Assert::IsTrue(bus.WriteHalfword(ObjTileBase + tile * 32 + i, static_cast<uint16_t>(index * 0x1111)));
+			}
+		}
+
+		TEST_METHOD(Ppu_SpritesFlipTilesAndUsePaletteBanks)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x1040); // OBJ on, 1D mapping
+			bus.WriteHalfword(ObjPalette + 0x22, 0x001F); // Bank 1, entries 1 to 3
+			bus.WriteHalfword(ObjPalette + 0x24, 0x03E0);
+			bus.WriteHalfword(ObjPalette + 0x26, 0x7C00);
+			// Tile 1: entries 1 and 2 at the top left, entry 3 at the bottom left.
+			bus.WriteHalfword(ObjTileBase + 32, 0x0021);
+			bus.WriteHalfword(ObjTileBase + 32 + 28, 0x0003);
+			HideSprites(bus);
+			SetSprite(bus, 0, 0, 0, 0x1001);
+			SetSprite(bus, 1, 0, 0x1000 | 8, 0x1001); // Horizontal flip
+			SetSprite(bus, 2, 0, 0x2000 | 16, 0x1001); // Vertical flip
+			SetSprite(bus, 3, 16, 24, 0x1001);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Green, at(1, 0));
+			Assert::AreEqual(0xFF000000u, at(2, 0));
+			Assert::AreEqual(Blue, at(0, 7));
+			Assert::AreEqual(Red, at(15, 0));
+			Assert::AreEqual(Green, at(14, 0));
+			Assert::AreEqual(Blue, at(15, 7));
+			Assert::AreEqual(Blue, at(16, 0));
+			Assert::AreEqual(Red, at(16, 7));
+			Assert::AreEqual(Green, at(17, 7));
+			Assert::AreEqual(Red, at(24, 16));
+			Assert::AreEqual(0xFF000000u, at(24, 15));
+		}
+
+		TEST_METHOD(Ppu_SpriteTilesFollowOneOrTwoDimensionalMapping)
+		{
+			Bus bus;
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			bus.WriteHalfword(ObjPalette + 4, 0x03E0);
+			bus.WriteHalfword(ObjPalette + 6, 0x7C00);
+			bus.WriteHalfword(ObjPalette + 8, 0x7FFF);
+			FillObjTile(bus, 4, 1);
+			FillObjTile(bus, 5, 2);
+			FillObjTile(bus, 6, 3);
+			FillObjTile(bus, 36, 4);
+			HideSprites(bus);
+			SetSprite(bus, 0, 0, 0x4000, 4); // 16 x 16 from tile 4
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+			const auto draw = [&](uint16_t control)
+			{
+				bus.WriteHalfword(0x04000000, control);
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			// 1D: the second row of tiles follows the first.
+			draw(0x1040);
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Green, at(8, 0));
+			Assert::AreEqual(Blue, at(0, 8));
+			Assert::AreEqual(0xFF000000u, at(8, 8));
+			Assert::AreEqual(0xFF000000u, at(16, 0));
+			// 2D: the second row starts 32 tiles on.
+			draw(0x1000);
+			Assert::AreEqual(Green, at(8, 0));
+			Assert::AreEqual(White, at(0, 8));
+			Assert::AreEqual(0xFF000000u, at(0, 16));
+			// 32 x 8: four tiles in one row.
+			SetSprite(bus, 0, 0x4000, 0x4000, 4);
+			draw(0x1000);
+			Assert::AreEqual(Blue, at(16, 0));
+			Assert::AreEqual(0xFF000000u, at(24, 0));
+			Assert::AreEqual(0xFF000000u, at(0, 8));
+		}
+
+		TEST_METHOD(Ppu_EightBitSpritesIgnorePaletteBanks)
+		{
+			Bus bus;
+			bus.WriteHalfword(ObjPalette + 0x102, 0x001F); // Entry 0x81
+			// An 8bpp tile takes 64 bytes, here from tile number 2.
+			bus.WriteHalfword(ObjTileBase + 64, 0x0081);
+			HideSprites(bus);
+			SetSprite(bus, 0, 0x2000, 0, 0xF003);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+
+			// 2D mapping ignores bit 0 of the tile number.
+			bus.WriteHalfword(0x04000000, 0x1000);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, pixels[0]);
+			Assert::AreEqual(0xFF000000u, pixels[1]);
+			// 1D mapping starts at tile 3, half way into the 8bpp tile.
+			bus.WriteHalfword(0x04000000, 0x1040);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0xFF000000u, pixels[0]);
+		}
+
+		TEST_METHOD(Ppu_SpritesWrapAtTheScreenEdgesAndCanBeHidden)
+		{
+			Bus bus;
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			FillObjTile(bus, 1, 1);
+			HideSprites(bus);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+			const auto draw = [&](uint16_t control)
+			{
+				bus.WriteHalfword(0x04000000, control);
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			// X 508 and Y 252 put the sprite's bottom right quarter at the top left.
+			SetSprite(bus, 0, 252, 508, 1);
+			draw(0x1000);
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Red, at(3, 3));
+			Assert::AreEqual(0xFF000000u, at(4, 0));
+			Assert::AreEqual(0xFF000000u, at(0, 4));
+			// DISPCNT bit 12 turns sprites off.
+			draw(0);
+			Assert::AreEqual(0xFF000000u, at(0, 0));
+			// Bit 9 of a regular sprite's attribute 0 hides it.
+			SetSprite(bus, 0, 0x200 | 252, 508, 1);
+			draw(0x1000);
+			Assert::AreEqual(0xFF000000u, at(0, 0));
+		}
+
+		TEST_METHOD(Ppu_BitmapModesDrawOnlyObjTilesFrom512)
+		{
+			Bus bus;
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			FillObjTile(bus, 0, 1);
+			FillObjTile(bus, 512, 1);
+			HideSprites(bus);
+			SetSprite(bus, 0, 0, 0, 0);
+			SetSprite(bus, 1, 0, 8, 512);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+
+			// Mode 4 with BG2 off: tile 0 is BG data, so only the backdrop shows.
+			bus.WriteHalfword(0x04000000, 0x1004);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0xFF000000u, pixels[0]);
+			Assert::AreEqual(Red, pixels[8]);
+			bus.WriteHalfword(0x04000000, 0x1000);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, pixels[0]);
+			Assert::AreEqual(Red, pixels[8]);
+		}
+
+		TEST_METHOD(Ppu_SpritesDrawInFrontOfBackgroundsOfTheSamePriority)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000002, 0x001F); // BG entry 1
+			bus.WriteHalfword(ObjPalette + 2, 0x03E0);
+			bus.WriteHalfword(ObjPalette + 4, 0x7C00);
+			FillTile(bus, 1, 1);
+			bus.WriteHalfword(MapBase, 1); // BG0: tile 1 in column 0
+			FillObjTile(bus, 1, 1);
+			FillObjTile(bus, 2, 2);
+			HideSprites(bus);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto draw = [&](uint16_t control, uint16_t backgroundPriority, uint16_t spritePriority)
+			{
+				bus.WriteHalfword(0x04000000, control);
+				bus.WriteHalfword(0x04000008, 0x104 | backgroundPriority);
+				SetSprite(bus, 0, 0x4000, 0, static_cast<uint16_t>(1 | (spritePriority << 10))); // 16 x 8
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			draw(0x1100, 1, 1);
+			Assert::AreEqual(Green, pixels[0]);
+			Assert::AreEqual(Blue, pixels[8]);
+			// Behind BG0, the sprite still shows where BG0 is transparent.
+			draw(0x1100, 0, 1);
+			Assert::AreEqual(Red, pixels[0]);
+			Assert::AreEqual(Blue, pixels[8]);
+			draw(0x1000, 0, 3);
+			Assert::AreEqual(Green, pixels[0]);
+		}
+
+		TEST_METHOD(Ppu_OverlappingSpritesPickPriorityThenOamNumber)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x1000);
+			bus.WriteHalfword(ObjPalette + 2, 0x001F);
+			bus.WriteHalfword(ObjPalette + 4, 0x03E0);
+			FillObjTile(bus, 1, 1);
+			FillObjTile(bus, 2, 2);
+			HideSprites(bus);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+
+			// At equal priority the lower OAM number is in front.
+			SetSprite(bus, 0, 0, 0, 0x401);
+			SetSprite(bus, 1, 0, 0, 0x402);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, pixels[0]);
+			// A lower priority value wins over a lower OAM number.
+			SetSprite(bus, 1, 0, 0, 0x002);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Green, pixels[0]);
+			// Transparent pixels do not hide the sprite behind.
+			SetSprite(bus, 1, 0, 0, 0x003);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Red, pixels[0]);
+		}
+
 		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)
 		{
 			Bus bus;

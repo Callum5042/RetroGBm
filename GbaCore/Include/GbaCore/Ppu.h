@@ -56,10 +56,23 @@ namespace Gba
 		std::array<uint8_t, 1024> Oam = {};
 
 	private:
+		// A colour and a priority (0 in front to 3 behind) for each pixel of a line.
+		struct Layer
+		{
+			// No pixel: behind every background priority.
+			static constexpr uint8_t None = 4;
+			std::array<uint16_t, Display::Width> colours;
+			std::array<uint8_t, Display::Width> priorities;
+		};
+
 		void DrawLine();
-		// Draw a mode 0 text background over the colours already in line.
+		// Draw a mode 0 text background over the pixels already in line.
 		// Colour 0 of each tile is transparent.
-		void DrawTextBackground(int background, std::array<uint16_t, Display::Width>& line) const;
+		void DrawTextBackground(int background, Layer& line) const;
+		// Draw the regular (not affine) sprites on this line into an empty
+		// layer. Where sprites overlap, the lower priority value wins, then
+		// the lower OAM number.
+		void DrawSprites(Layer& sprites) const;
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;
