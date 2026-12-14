@@ -754,6 +754,189 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 16, cpu.ProgramCounter);
 		}
 
+		// Run a BIOS function from ARM code, as SWI with the function in bits 16-23.
+		static void CallBios(Cpu& cpu, Bus& bus, uint8_t function)
+		{
+			const uint32_t pc = cpu.ProgramCounter;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF000000u | (uint32_t(function) << 16)));
+			Assert::AreEqual(pc + 4, cpu.ProgramCounter);
+		}
+
+		static void WriteBytes(Bus& bus, uint32_t address, std::initializer_list<uint8_t> bytes)
+		{
+			for (const uint8_t byte : bytes) Assert::IsTrue(bus.WriteByte(address++, byte));
+		}
+
+		TEST_METHOD(Execute_RegisterRamResetClearsTheSelectedMemoryAndRegisters)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			for (const uint32_t address : { 0x02000000u, 0x03000000u, 0x03007E00u, 0x05000000u, 0x06000000u, 0x07000000u })
+			{
+				Assert::IsTrue(bus.WriteWord(address, 0x12345678));
+			}
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 0x0100));
+			Assert::IsTrue(bus.WriteHalfword(0x04000008, 0x1234));
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+
+			// EWRAM, palette and the registers other than sound and serial.
+			cpu.Registers[0] = 0x85;
+			CallBios(cpu, bus, 0x01);
+			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x05000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x06000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x07000000).value());
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000008).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000200).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000208).value()));
+			// The screen is always left in forced blank.
+			Assert::AreEqual(0x80u, uint32_t(bus.ReadHalfword(0x04000000).value()));
+
+			// IWRAM keeps its top 512 bytes, which hold the stacks.
+			cpu.Registers[0] = 0x1A;
+			CallBios(cpu, bus, 0x01);
+			Assert::AreEqual(0u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03007E00).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x06000000).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x07000000).value());
+		}
+
+		TEST_METHOD(Execute_DecompressionUnpacksLz77RunLengthAndHuffmanData)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			const auto text = [&bus](uint32_t address, size_t length)
+			{
+				std::string result;
+				for (size_t i = 0; i < length; ++i) result += static_cast<char>(bus.ReadByte(address + static_cast<uint32_t>(i)).value());
+				return result;
+			};
+
+			// LZ77: "ABC", then 6 bytes from 3 back, then "D".
+			Assert::IsTrue(bus.WriteWord(0x02000000, 0x00000A10));
+			WriteBytes(bus, 0x02000004, { 0x10, 'A', 'B', 'C', 0x30, 0x02, 'D' });
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x03000000;
+			CallBios(cpu, bus, 0x11);
+			Assert::AreEqual(std::string("ABCABCABCD"), text(0x03000000, 10));
+			// The VRAM form stores halfwords, so it reaches OBJ VRAM, which ignores bytes.
+			cpu.Registers[1] = 0x06010000;
+			CallBios(cpu, bus, 0x12);
+			Assert::AreEqual(std::string("ABCABCABCD"), text(0x06010000, 10));
+
+			// Run length: 'x' four times, then the literals "abc".
+			Assert::IsTrue(bus.WriteWord(0x02000020, 0x00000730));
+			WriteBytes(bus, 0x02000024, { 0x81, 'x', 0x02, 'a', 'b', 'c' });
+			cpu.Registers[0] = 0x02000020;
+			cpu.Registers[1] = 0x03000020;
+			CallBios(cpu, bus, 0x14);
+			Assert::AreEqual(std::string("xxxxabc"), text(0x03000020, 7));
+			cpu.Registers[1] = 0x06010020;
+			CallBios(cpu, bus, 0x15);
+			Assert::AreEqual(std::string("xxxxabc"), text(0x06010020, 7));
+
+			// Huffman, 8-bit: a root whose children are the leaves 'P' (0)
+			// and 'Q' (1), then the bits 0110 at the top of a word.
+			Assert::IsTrue(bus.WriteWord(0x02000040, 0x00000428));
+			WriteBytes(bus, 0x02000044, { 0x01, 0xC0, 'P', 'Q' });
+			Assert::IsTrue(bus.WriteWord(0x02000048, 0x60000000));
+			cpu.Registers[0] = 0x02000040;
+			cpu.Registers[1] = 0x03000040;
+			CallBios(cpu, bus, 0x13);
+			Assert::AreEqual(std::string("PQQP"), text(0x03000040, 4));
+		}
+
+		TEST_METHOD(Execute_BitUnPackWidensUnitsAndAddsTheOffset)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			Assert::IsTrue(bus.WriteByte(0x02000000, 0xB1));
+			// One source byte of 1-bit units to 4-bit units.
+			Assert::IsTrue(bus.WriteHalfword(0x02000010, 1));
+			WriteBytes(bus, 0x02000012, { 1, 4 });
+			Assert::IsTrue(bus.WriteWord(0x02000014, 0));
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x03000000;
+			cpu.Registers[2] = 0x02000010;
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x10110001u, bus.ReadWord(0x03000000).value());
+
+			// The offset goes on non-zero units, or on all of them with bit 31.
+			Assert::IsTrue(bus.WriteWord(0x02000014, 2));
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x30330003u, bus.ReadWord(0x03000000).value());
+			Assert::IsTrue(bus.WriteWord(0x02000014, 0x80000002));
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x32332223u, bus.ReadWord(0x03000000).value());
+		}
+
+		TEST_METHOD(Execute_AffineSetsScaleAndRotate)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			const auto half = [&bus](uint32_t address) { return static_cast<int16_t>(bus.ReadHalfword(address).value()); };
+
+			// ObjAffineSet: scale 1 at angle 0, then scale 1 a quarter turn
+			// round, into OAM's parameters 8 bytes apart.
+			for (const auto [address, value] : { std::pair{ 0x02000000u, 0x100 }, { 0x02000002u, 0x100 }, { 0x02000004u, 0 },
+				{ 0x02000008u, 0x100 }, { 0x0200000Au, 0x100 }, { 0x0200000Cu, 0x4000 } })
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>(value)));
+			}
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x07000006;
+			cpu.Registers[2] = 2;
+			cpu.Registers[3] = 8;
+			CallBios(cpu, bus, 0x0F);
+			Assert::AreEqual(int16_t(0x100), half(0x07000006));
+			Assert::AreEqual(int16_t(0), half(0x0700000E));
+			Assert::AreEqual(int16_t(0), half(0x07000016));
+			Assert::AreEqual(int16_t(0x100), half(0x0700001E));
+			Assert::AreEqual(int16_t(0), half(0x07000026));
+			Assert::AreEqual(int16_t(-0x100), half(0x0700002E));
+			Assert::AreEqual(int16_t(0x100), half(0x07000036));
+			Assert::AreEqual(int16_t(0), half(0x0700003E));
+
+			// BgAffineSet: texture point (64, 32) at screen (10, 20), scale 2.
+			Assert::IsTrue(bus.WriteWord(0x02000020, 0x4000));
+			Assert::IsTrue(bus.WriteWord(0x02000024, 0x2000));
+			for (const auto [address, value] : { std::pair{ 0x02000028u, 10 }, { 0x0200002Au, 20 },
+				{ 0x0200002Cu, 0x200 }, { 0x0200002Eu, 0x200 }, { 0x02000030u, 0 } })
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>(value)));
+			}
+			cpu.Registers[0] = 0x02000020;
+			cpu.Registers[1] = 0x03000000;
+			cpu.Registers[2] = 1;
+			CallBios(cpu, bus, 0x0E);
+			Assert::AreEqual(int16_t(0x200), half(0x03000000));
+			Assert::AreEqual(int16_t(0), half(0x03000002));
+			Assert::AreEqual(int16_t(0), half(0x03000004));
+			Assert::AreEqual(int16_t(0x200), half(0x03000006));
+			Assert::AreEqual(0x2C00u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(static_cast<uint32_t>(-0x800), bus.ReadWord(0x0300000C).value());
+		}
+
+		TEST_METHOD(Execute_SoundBiasCentresOrZeroesTheBiasLevel)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			Assert::IsTrue(bus.WriteHalfword(0x04000088, 0x4200));
+			cpu.Registers[0] = 0;
+			CallBios(cpu, bus, 0x19);
+			Assert::AreEqual(0x4000u, uint32_t(bus.ReadHalfword(0x04000088).value()));
+			cpu.Registers[0] = 1;
+			CallBios(cpu, bus, 0x19);
+			Assert::AreEqual(0x4200u, uint32_t(bus.ReadHalfword(0x04000088).value()));
+		}
+
 		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
 		{
 			VerifyBiosChecksBefore(0x21C, L"IRQ open bus");
