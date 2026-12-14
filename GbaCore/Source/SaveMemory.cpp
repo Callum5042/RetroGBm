@@ -20,7 +20,15 @@ namespace Gba
 			default: break;
 		}
 		m_Data.assign(size, 0xFF);
+		m_Changed = false;
 		Reset();
+	}
+
+	void SaveMemory::Load(std::span<const uint8_t> data)
+	{
+		std::ranges::fill(m_Data, uint8_t(0xFF));
+		std::copy_n(data.begin(), std::min(data.size(), m_Data.size()), m_Data.begin());
+		m_Changed = false;
 	}
 
 	void SaveMemory::Reset()
@@ -48,7 +56,11 @@ namespace Gba
 	void SaveMemory::Write(uint32_t address, uint8_t value)
 	{
 		const uint32_t offset = address & 0xFFFF;
-		if (m_Type == SaveType::Sram) m_Data[offset & (SramSize - 1)] = value;
+		if (m_Type == SaveType::Sram)
+		{
+			m_Data[offset & (SramSize - 1)] = value;
+			m_Changed = true;
+		}
 		else if (IsFlash()) WriteFlash(offset, value);
 	}
 
@@ -60,6 +72,7 @@ namespace Gba
 			// clear bits, but games erase first, so the value is stored as is.
 			m_Data[m_Bank + offset] = value;
 			m_Program = false;
+			m_Changed = true;
 			return;
 		}
 		if (m_SelectBank && offset == 0)
@@ -86,13 +99,18 @@ namespace Gba
 		if (erase && value == 0x30)
 		{
 			std::fill_n(m_Data.begin() + m_Bank + (offset & ~(FlashSectorSize - 1)), FlashSectorSize, uint8_t(0xFF));
+			m_Changed = true;
 			return;
 		}
 		if (offset != 0x5555) return;
 		switch (value)
 		{
 			case 0x10: // Chip erase
-				if (erase) std::ranges::fill(m_Data, uint8_t(0xFF));
+				if (erase)
+				{
+					std::ranges::fill(m_Data, uint8_t(0xFF));
+					m_Changed = true;
+				}
 				break;
 			case 0x80: m_EraseArmed = true; break;
 			case 0x90: m_Identify = true; break;

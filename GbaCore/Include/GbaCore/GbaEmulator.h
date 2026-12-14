@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -43,6 +44,20 @@ namespace Gba
 		// Receives messages the game logs through mGBA's debug registers.
 		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
 		bool RunUntilVBlank();
+
+		// The cartridge's battery-backed save memory, in the raw layout of a
+		// .sav file, which other emulators share.
+		SaveType GetSaveType() const { return m_Bus.Save.Type(); }
+		std::span<const uint8_t> SaveData() const { return m_Bus.Save.Data(); }
+		void LoadSaveData(std::span<const uint8_t> data) { m_Bus.Save.Load(data); }
+		// Whether the game has changed its save since it was loaded or written.
+		bool SaveChanged() const { return m_Bus.Save.Changed(); }
+		// Fill the save memory from a file. False when the cartridge has no save
+		// memory or the file can't be read, which leaves the memory erased.
+		bool LoadSaveFile(const std::filesystem::path& path);
+		// Write the save memory to a file. It goes to a temporary file first, so
+		// a failed write keeps the old save.
+		bool WriteSaveFile(const std::filesystem::path& path);
 
 	private:
 		Bus m_Bus;

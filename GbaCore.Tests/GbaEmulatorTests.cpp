@@ -3257,6 +3257,127 @@ namespace GbaCoreTests
 			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E007FFF).value());
 		}
 
+		TEST_METHOD(SaveMemory_TracksChangesTheGameMakes)
+		{
+			Bus sram = FlashBus("SRAM_V113");
+			Assert::IsFalse(sram.Save.Changed());
+			Assert::IsTrue(sram.WriteByte(0x0E000010, 0x12));
+			Assert::IsTrue(sram.Save.Changed());
+			sram.Save.ClearChanged();
+			Assert::IsFalse(sram.Save.Changed());
+
+			// Flash commands that leave the data alone are not changes.
+			Bus flash = FlashBus("FLASH1M_V103");
+			SendFlashCommand(flash, 0x90);
+			SendFlashCommand(flash, 0xF0);
+			SendFlashCommand(flash, 0xB0);
+			Assert::IsTrue(flash.WriteByte(0x0E000000, 1));
+			Assert::IsFalse(flash.Save.Changed());
+
+			SendFlashCommand(flash, 0xA0);
+			Assert::IsTrue(flash.WriteByte(0x0E000010, 0x34));
+			Assert::IsTrue(flash.Save.Changed());
+			Assert::AreEqual(uint8_t(0x34), flash.Save.Data()[0x10010]);
+
+			flash.Save.ClearChanged();
+			SendFlashCommand(flash, 0x80);
+			SendFlashCommand(flash, 0x30, 0x0E000000);
+			Assert::IsTrue(flash.Save.Changed());
+
+			flash.Save.ClearChanged();
+			SendFlashCommand(flash, 0x80);
+			SendFlashCommand(flash, 0x10);
+			Assert::IsTrue(flash.Save.Changed());
+		}
+
+		TEST_METHOD(SaveMemory_LoadFillsFromTheStartAndLeavesTheRestErased)
+		{
+			Bus bus = FlashBus("FLASH512_V131");
+			Assert::IsTrue(bus.WriteByte(0x0E005555, 0xAA)); // Leaves the unlock sequence started.
+			const std::vector<uint8_t> partial = { 1, 2, 3 };
+			bus.Save.Load(partial);
+			Assert::AreEqual(size_t(64 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(3), bus.ReadByte(0x0E000002).value());
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000003).value());
+			Assert::IsFalse(bus.Save.Changed());
+
+			// A longer file fills the memory and the rest is ignored.
+			std::vector<uint8_t> longer(64 * 1024 + 16, 0x5A);
+			bus.Save.Load(longer);
+			Assert::AreEqual(size_t(64 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0x5A), bus.ReadByte(0x0E00FFFF).value());
+
+			// Loading into a cartridge with no save memory does nothing.
+			Bus none = FlashBus("NONE");
+			none.Save.Load(partial);
+			Assert::IsTrue(none.Save.Data().empty());
+			Assert::AreEqual(uint8_t(0xFF), none.ReadByte(0x0E000000).value());
+		}
+
+		static std::vector<uint8_t> RomWithLibrary(const char* library)
+		{
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, library, std::strlen(library));
+			return rom;
+		}
+
+		static std::filesystem::path TemporarySavePath(std::wstring_view name)
+		{
+			auto path = std::filesystem::temp_directory_path() / std::format(L"RetroGBm-{}.sav", name);
+			std::filesystem::remove(path);
+			return path;
+		}
+
+		TEST_METHOD(GbaEmulator_SaveFileRoundTripsAndClearsChanged)
+		{
+			const auto path = TemporarySavePath(L"RoundTrip");
+			std::vector<uint8_t> data(128 * 1024);
+			for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i * 7);
+
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("FLASH1M_V103")));
+			Assert::IsTrue(emulator.GetSaveType() == SaveType::Flash128);
+			// No file yet: the memory stays erased.
+			Assert::IsFalse(emulator.LoadSaveFile(path));
+			Assert::AreEqual(uint8_t(0xFF), emulator.SaveData()[0]);
+
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::IsFalse(emulator.SaveChanged());
+			Assert::AreEqual(uintmax_t(data.size()), std::filesystem::file_size(path));
+			Assert::IsFalse(std::filesystem::exists(std::filesystem::path(path) += ".tmp"));
+
+			// A new session reads it back, and a restart keeps it.
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(RomWithLibrary("FLASH1M_V103")));
+			Assert::IsTrue(next.LoadSaveFile(path));
+			next.Restart();
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			Assert::IsFalse(next.SaveChanged());
+
+			// Writing again replaces the old file.
+			data[0] = 0x42;
+			next.LoadSaveData(data);
+			Assert::IsTrue(next.WriteSaveFile(path));
+			std::ifstream file(path, std::ios::binary);
+			Assert::AreEqual(0x42, file.get());
+			file.close();
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(GbaEmulator_NoSaveMemoryReadsAndWritesNoFile)
+		{
+			const auto path = TemporarySavePath(L"NoSave");
+			std::ofstream(path, std::ios::binary).put(0x12);
+
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			Assert::IsFalse(emulator.LoadSaveFile(path));
+			std::filesystem::remove(path);
+			Assert::IsFalse(emulator.WriteSaveFile(path));
+			Assert::IsFalse(std::filesystem::exists(path));
+		}
+
 		TEST_METHOD(Bus_SaveTypeComesFromTheRomAndEmptySaveMemoryReadsErased)
 		{
 			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);

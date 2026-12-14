@@ -3,6 +3,7 @@
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace Gba
@@ -24,12 +25,23 @@ namespace Gba
 		uint8_t Read(uint32_t address) const;
 		void Write(uint32_t address, uint8_t value);
 
+		// The stored bytes, laid out as a .sav file holds them. Empty with no
+		// save memory.
+		std::span<const uint8_t> Data() const { return m_Data; }
+		// Fill the memory from a .sav file. A short file leaves the rest
+		// erased, and bytes past the end of the memory are ignored.
+		void Load(std::span<const uint8_t> data);
+		// Whether the game has changed the data since the last ClearChanged.
+		bool Changed() const { return m_Changed; }
+		void ClearChanged() { m_Changed = false; }
+
 	private:
 		bool IsFlash() const { return m_Type == SaveType::Flash64 || m_Type == SaveType::Flash128; }
 		void WriteFlash(uint32_t offset, uint8_t value);
 
 		SaveType m_Type = SaveType::None;
 		std::vector<uint8_t> m_Data;
+		bool m_Changed = false;
 
 		// Flash commands start with 0xAA at 0x5555 then 0x55 at 0x2AAA.
 		int m_Unlock = 0;

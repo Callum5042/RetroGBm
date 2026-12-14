@@ -32,6 +32,40 @@ namespace Gba
 		return true;
 	}
 
+	bool GbaEmulator::LoadSaveFile(const std::filesystem::path& path)
+	{
+		if (SaveData().empty()) return false;
+
+		// Read up to the memory's size. Anything after it is ignored.
+		std::ifstream file(path, std::ios::binary);
+		if (!file) return false;
+		std::vector<uint8_t> data(SaveData().size());
+		file.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+		if (file.bad()) return false;
+		data.resize(static_cast<size_t>(file.gcount()));
+		LoadSaveData(data);
+		return true;
+	}
+
+	bool GbaEmulator::WriteSaveFile(const std::filesystem::path& path)
+	{
+		const auto data = SaveData();
+		if (data.empty()) return false;
+
+		auto temporary = path;
+		temporary += ".tmp";
+		std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+		file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+		file.close();
+		if (!file) return false;
+
+		std::error_code error;
+		std::filesystem::rename(temporary, path, error);
+		if (error) return false;
+		m_Bus.Save.ClearChanged();
+		return true;
+	}
+
 	void GbaEmulator::Restart()
 	{
 		// Skip BIOS startup. The first fetch is the cartridge header's entry word.
