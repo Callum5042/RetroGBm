@@ -28,15 +28,94 @@ namespace Gba::Op
 {
 	static bool Divide(Cpu& cpu)
 	{
-		// The BIOS never returns from a division by zero.
 		const int64_t numerator = static_cast<int32_t>(cpu.Registers[0]);
 		const int64_t denominator = static_cast<int32_t>(cpu.Registers[1]);
-		if (!denominator) return false;
+		if (!denominator)
+		{
+			// The BIOS shifts the denominator up until it passes half the
+			// numerator, which zero never does unless the numerator is 0 or
+			// +-1. Then one subtraction step leaves a quotient bit of 1.
+			if (numerator < -1 || numerator > 1) return false;
+			cpu.Registers[0] = numerator < 0 ? 0xFFFFFFFF : 1;
+			cpu.Registers[1] = static_cast<uint32_t>(numerator);
+			cpu.Registers[3] = 1;
+			return true;
+		}
 		const int64_t quotient = numerator / denominator;
 		cpu.Registers[0] = static_cast<uint32_t>(quotient);
 		cpu.Registers[1] = static_cast<uint32_t>(numerator % denominator);
 		cpu.Registers[3] = static_cast<uint32_t>(quotient < 0 ? -quotient : quotient);
 		return true;
+	}
+
+	// The 32-bit product the BIOS's MUL gives, as a signed value.
+	static int32_t Multiply(int32_t a, int32_t b)
+	{
+		return static_cast<int32_t>(static_cast<uint32_t>(a) * static_cast<uint32_t>(b));
+	}
+
+	struct ArcTanSteps
+	{
+		int32_t angle; // R0
+		int32_t square; // -tan^2, left in R1
+		int32_t series; // The polynomial, left in R3
+	};
+
+	// The BIOS evaluates arctan of a 1.14 fixed point tangent as tan times a
+	// polynomial in -tan^2, with 14-bit fractions throughout. Angles are
+	// 0x10000 to the turn.
+	static ArcTanSteps ArcTanOf(int32_t tangent)
+	{
+		const int32_t square = -(Multiply(tangent, tangent) >> 14);
+		int32_t series = (Multiply(0xA9, square) >> 14) + 0x390;
+		for (const int32_t coefficient : { 0x91C, 0xFB6, 0x16AA, 0x2081, 0x3651, 0xA2F9 })
+		{
+			series = (Multiply(series, square) >> 14) + coefficient;
+		}
+		return { Multiply(tangent, series) >> 16, square, series };
+	}
+
+	static void ArcTan(Cpu& cpu)
+	{
+		const auto steps = ArcTanOf(static_cast<int32_t>(cpu.Registers[0]));
+		cpu.Registers[0] = static_cast<uint32_t>(steps.angle);
+		cpu.Registers[1] = static_cast<uint32_t>(steps.square);
+		cpu.Registers[3] = static_cast<uint32_t>(steps.series);
+	}
+
+	// The angle of the point (R0, R1), from 0 to 0xFFFF. The BIOS takes the
+	// arctan of the smaller coordinate over the larger, then adds the octant.
+	static void ArcTan2(Cpu& cpu)
+	{
+		const auto x = static_cast<int32_t>(cpu.Registers[0]);
+		const auto y = static_cast<int32_t>(cpu.Registers[1]);
+		// The arctan of a / b, with R1 left as ArcTan leaves it.
+		const auto arcTan = [&cpu](int32_t a, int32_t b)
+		{
+			const auto ratio = static_cast<int32_t>(int64_t(static_cast<int32_t>(static_cast<uint32_t>(a) << 14)) / b);
+			const auto steps = ArcTanOf(ratio);
+			cpu.Registers[1] = static_cast<uint32_t>(steps.square);
+			return steps.angle;
+		};
+
+		int32_t angle;
+		if (!y) angle = x >= 0 ? 0 : 0x8000;
+		else if (!x) angle = y >= 0 ? 0x4000 : 0xC000;
+		else if (y >= 0)
+		{
+			if (x >= 0 && x >= y) angle = arcTan(y, x);
+			else if (x < 0 && -x >= y) angle = arcTan(y, x) + 0x8000;
+			else angle = 0x4000 - arcTan(x, y);
+		}
+		else
+		{
+			if (x < 0 && -x > -y) angle = arcTan(y, x) + 0x8000;
+			else if (x > 0 && x >= -y) angle = arcTan(y, x) + 0x10000;
+			else angle = 0xC000 - arcTan(x, y);
+		}
+		cpu.Registers[0] = static_cast<uint16_t>(angle);
+		// The BIOS leaves a pointer into itself in R3.
+		cpu.Registers[3] = 0x170;
 	}
 
 	static void SquareRoot(Cpu& cpu)
@@ -158,6 +237,12 @@ namespace Gba::Op
 				break;
 			case 0x08:
 				SquareRoot(cpu);
+				break;
+			case 0x09:
+				ArcTan(cpu);
+				break;
+			case 0x0A:
+				ArcTan2(cpu);
 				break;
 			case 0x0B:
 				if (!CpuSet(cpu, bus)) return false;

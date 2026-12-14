@@ -678,6 +678,38 @@ namespace GbaCoreTests
 			Assert::AreEqual(0u, bus.ReadWord(0x03000200).value());
 		}
 
+		TEST_METHOD(Execute_ArcTanAndArcTan2FollowTheBiosPolynomial)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			// tan = 1.0 is an eighth of a turn. R1 and R3 keep -tan^2 and the polynomial.
+			cpu.Registers[0] = 0x4000;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF090000)); // SWI 09h (ArcTan)
+			Assert::AreEqual(0x2000u, cpu.Registers[0]);
+			Assert::AreEqual(0xFFFFC000u, cpu.Registers[1]);
+			Assert::AreEqual(0x8000u, cpu.Registers[3]);
+
+			// ArcTan2 measures from the positive x axis, 0x10000 to the turn.
+			cpu.Registers[0] = 0xFFFF8000; // x
+			cpu.Registers[1] = 0x8000; // y
+			Assert::IsTrue(cpu.Execute(bus, 0xEF0A0000)); // SWI 0Ah (ArcTan2)
+			Assert::AreEqual(0x6000u, cpu.Registers[0]);
+			Assert::AreEqual(0xFFFFC000u, cpu.Registers[1]);
+			Assert::AreEqual(0x170u, cpu.Registers[3]);
+			cpu.Registers[0] = 0x4000;
+			cpu.Registers[1] = 0xFFFF0000;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF0A0000));
+			Assert::AreEqual(0xC9FCu, cpu.Registers[0]);
+			// On an axis it returns early, leaving R1.
+			cpu.Registers[0] = 0xFFFFFFFF;
+			cpu.Registers[1] = 0;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF0A0000));
+			Assert::AreEqual(0x8000u, cpu.Registers[0]);
+			Assert::AreEqual(0u, cpu.Registers[1]);
+			Assert::AreEqual(RomBase + 16, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Execute_SoftwareInterruptRunsDivAndSqrtInArmAndThumb)
 		{
 			Bus bus;
@@ -702,16 +734,24 @@ namespace GbaCoreTests
 			Assert::AreEqual(3u, cpu.Registers[3]);
 			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
 
-			// The BIOS hangs on a division by zero, and other functions are unsupported.
+			// The BIOS hangs dividing anything but 0 and +-1 by zero.
+			cpu.Registers[0] = static_cast<uint32_t>(-1);
+			cpu.Registers[1] = 0;
+			Assert::IsTrue(cpu.Execute(bus, 0xDF06));
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[1]);
+			Assert::AreEqual(1u, cpu.Registers[3]);
+			cpu.Registers[0] = 2;
 			cpu.Registers[1] = 0;
 			Assert::IsFalse(cpu.Execute(bus, 0xDF06));
+			// Other functions are unsupported.
 			Assert::IsFalse(cpu.Execute(bus, 0xDF00));
 			cpu.SetThumb(false);
 			Assert::IsFalse(cpu.Execute(bus, 0xEF000000));
-			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 12, cpu.ProgramCounter);
 			cpu.SetFlag(CpuFlag::Zero, true);
 			Assert::IsTrue(cpu.Execute(bus, 0x1F000000)); // SWINE is skipped
-			Assert::AreEqual(RomBase + 14, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 16, cpu.ProgramCounter);
 		}
 
 		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
@@ -2851,6 +2891,11 @@ namespace GbaCoreTests
 		TEST_METHOD(SuiteGba_IoReadTestsPass130Of130)
 		{
 			VerifySuite(1, L"I/O read", 130, 130);
+		}
+
+		TEST_METHOD(SuiteGba_BiosMathTestsPass615Of615)
+		{
+			VerifySuite(8, L"BIOS math", 615, 615);
 		}
 
 		TEST_METHOD(SuiteGba_MemoryTestsPass1552Of1552)
