@@ -26,6 +26,40 @@ namespace GbaCoreTests
 			return ArmRomPath().parent_path().parent_path() / "thumb/thumb.gba";
 		}
 
+		static std::filesystem::path MemoryRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path() / "memory/memory.gba";
+		}
+
+		// Run memory.gba (jsmolka/gba-tests a7113b67) from reset to the start
+		// of the check at the given offset. A failed check sets R12 and
+		// branches to the result instead.
+		static void VerifyMemoryChecksBefore(uint32_t end, std::wstring_view checks)
+		{
+			constexpr uint32_t result = RomBase + 0x350;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(MemoryRomPath()));
+			for (int steps = 0; steps < 1000; ++steps)
+			{
+				const uint32_t pc = emulator.GetPC();
+				if (pc == RomBase + end)
+				{
+					Assert::AreEqual(0u, emulator.GetRegister(12), std::format(L"memory.gba {} checks", checks).c_str());
+					return;
+				}
+				if (pc == result)
+				{
+					Assert::Fail(std::format(L"memory.gba failed test {}", emulator.GetRegister(12)).c_str());
+				}
+				if (!emulator.Tick())
+				{
+					Assert::Fail(std::format(L"INCOMPLETE - memory.gba stopped in the {} checks after {} instructions at PC 0x{:08X}, opcode 0x{:08X}",
+						checks, steps, pc, emulator.FetchOpcode().value_or(0)).c_str());
+				}
+			}
+			Assert::Fail(std::format(L"memory.gba exceeded the instruction budget at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
 		static void LoadArmRom(GbaEmulator& emulator)
 		{
 			Assert::IsTrue(emulator.LoadRom(ArmRomPath()));
@@ -77,6 +111,7 @@ namespace GbaCoreTests
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
+		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
@@ -140,6 +175,122 @@ namespace GbaCoreTests
 			Assert::IsTrue(emulator.LoadRom(rom));
 			VerifyResultFrame(emulator, "Failed test 233", ThumbResult);
 			Assert::AreEqual(233u, emulator.GetRegister(7));
+		}
+
+		TEST_METHOD(MemoryGba_PassesRamPaletteAndVramMirrorChecks1Through5)
+		{
+			VerifyMemoryChecksBefore(0x1DC, L"RAM, palette and VRAM mirror");
+		}
+
+		TEST_METHOD(Bus_RamPaletteAndVramMirrorAcrossTheirRegions)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x03FF8004, 0x11223344));
+			Assert::AreEqual(0x11223344u, bus.ReadWord(0x03000004).value());
+			Assert::IsTrue(bus.WriteHalfword(0x05000402, 0x7FFF));
+			Assert::AreEqual(0x7FFFu, uint32_t(bus.ReadHalfword(0x05FFFC02).value()));
+			// VRAM repeats every 128 KB, and 0x18000-0x1FFFF repeats 0x10000-0x17FFF.
+			Assert::IsTrue(bus.WriteWord(0x06038010, 0xCAFEF00D));
+			Assert::AreEqual(0xCAFEF00Du, bus.ReadWord(0x06010010).value());
+			Assert::AreEqual(0xF00Du, uint32_t(bus.ReadHalfword(0x06FF0010).value()));
+			Assert::AreEqual(uint8_t(0xFE), bus.ReadByte(0x06018012).value());
+			// Each word of a block mirrors on its own, so a block can wrap.
+			Assert::IsTrue(bus.CanWriteWords(0x03007FFC, 8));
+			Assert::IsTrue(bus.CanWriteWords(0x0501FFFC, 8));
+			Assert::IsFalse(bus.CanWriteWords(0x03007FFE, 4));
+		}
+
+		TEST_METHOD(MemoryGba_PassesOamMirrorCheck6)
+		{
+			VerifyMemoryChecksBefore(0x204, L"OAM mirror");
+		}
+
+		TEST_METHOD(Bus_OamMirrorsEvery1KBIgnoresByteStoresAndClearsOnReset)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x07000400, 0x11223344));
+			Assert::AreEqual(0x11223344u, bus.ReadWord(0x07FFFC00).value());
+			Assert::IsTrue(bus.WriteHalfword(0x070003FE, 0xABCD));
+			Assert::AreEqual(uint8_t(0xAB), bus.ReadByte(0x070007FF).value());
+			Assert::IsTrue(bus.CanWriteWords(0x070003FC, 8));
+			// The store succeeds but leaves OAM unchanged.
+			Assert::IsTrue(bus.WriteByte(0x07000001, 0xFF));
+			Assert::AreEqual(0x11223344u, bus.ReadWord(0x07000000).value());
+			Assert::IsFalse(bus.ReadWord(0x070003FE).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x07000000).value());
+		}
+
+		TEST_METHOD(MemoryGba_PassesGamePakMirrorChecks7And8)
+		{
+			VerifyMemoryChecksBefore(0x24C, L"GamePak mirror");
+		}
+
+		TEST_METHOD(MemoryGba_PassesOamByteStoreCheck50)
+		{
+			VerifyMemoryChecksBefore(0x270, L"OAM byte store");
+		}
+
+		TEST_METHOD(Bus_RomRepeatsInEachWaitStateRegion)
+		{
+			Bus bus;
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			rom[0xBC] = 0x78;
+			rom[0xBD] = 0x56;
+			rom[0xBE] = 0x34;
+			rom[0xBF] = 0x12;
+			bus.LoadRom(rom);
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x0A0000BC).value());
+			Assert::AreEqual(0x1234u, uint32_t(bus.ReadHalfword(0x0C0000BE).value()));
+			Assert::AreEqual(uint8_t(0x56), bus.ReadByte(0x0C0000BD).value());
+			// Each region is 32 MB. Reads past the end of a smaller ROM stay unsupported.
+			Assert::IsFalse(bus.ReadWord(0x0A0000C0).has_value());
+			Assert::IsFalse(bus.ReadWord(0x0B0000BC).has_value());
+			Assert::IsFalse(bus.ReadWord(0x0E0000BC).has_value());
+			Assert::IsFalse(bus.WriteWord(0x0A0000BC, 0));
+		}
+
+		TEST_METHOD(MemoryGba_PassesVideoByteStoreChecks51Through54)
+		{
+			VerifyMemoryChecksBefore(0x350, L"video byte store");
+		}
+
+		TEST_METHOD(MemoryGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(MemoryRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", MemoryResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(MemoryGba_InvertingFinalConditionReportsFailure54)
+		{
+			std::ifstream file(MemoryRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 54 to BEQ. The ROM always prints three digits.
+			Assert::IsTrue(rom.at(0x343) == 0x1A);
+			rom[0x343] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 054", MemoryResult);
+			Assert::AreEqual(54u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)
+		{
+			Bus bus;
+			// Tiled modes: BG data ends at 0x10000.
+			Assert::IsTrue(bus.WriteByte(0x0600FFFF, 0x12));
+			Assert::AreEqual(0x1212u, uint32_t(bus.ReadHalfword(0x0600FFFE).value()));
+			Assert::IsTrue(bus.WriteByte(0x06010000, 0x34));
+			Assert::AreEqual(0u, bus.ReadWord(0x06010000).value());
+			// Bitmap modes: BG data ends at 0x14000, including its mirror above 0x18000.
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 3));
+			Assert::IsTrue(bus.WriteByte(0x06018001, 0x56));
+			Assert::AreEqual(0x5656u, uint32_t(bus.ReadHalfword(0x06010000).value()));
+			Assert::IsTrue(bus.WriteByte(0x06014000, 0x78));
+			Assert::AreEqual(0u, bus.ReadWord(0x06014000).value());
 		}
 
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
@@ -402,16 +553,19 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 0x202, cpu.ProgramCounter);
 		}
 
-		TEST_METHOD(Bus_EwramHoldsDataUntilResetAndEndsAt256KB)
+		TEST_METHOD(Bus_EwramHoldsDataUntilResetAndMirrorsEvery256KB)
 		{
 			Bus bus;
 			Assert::IsTrue(bus.WriteWord(0x02000000, 0x12345678));
 			Assert::IsTrue(bus.WriteByte(0x0203FFFF, 0xAB));
 			Assert::AreEqual(0x5678u, uint32_t(bus.ReadHalfword(0x02000000).value()));
 			Assert::AreEqual(0xAB000000u, bus.ReadWord(0x0203FFFC).value());
+			// An access that runs past the end of the region is not supported.
 			Assert::IsFalse(bus.ReadWord(0x0203FFFE).has_value());
-			Assert::IsFalse(bus.WriteWord(0x02040000, 0));
-			Assert::IsFalse(bus.ReadByte(0x02040000).has_value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x02040000).value());
+			Assert::AreEqual(uint8_t(0xAB), bus.ReadByte(0x02FFFFFF).value());
+			Assert::IsTrue(bus.WriteWord(0x02FC0004, 0x9ABCDEF0));
+			Assert::AreEqual(0x9ABCDEF0u, bus.ReadWord(0x02000004).value());
 			bus.Reset();
 			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
 		}
@@ -769,14 +923,15 @@ namespace GbaCoreTests
 		{
 			Bus bus;
 			Cpu cpu;
-			cpu.Registers[0] = 0x03007FFC;
+			// The last IWRAM mirror is followed by I/O, which block stores can't reach.
+			cpu.Registers[0] = 0x03FFFFFC;
 			cpu.Registers[1] = 42;
 			bus.WriteWord(cpu.Registers[0], 0x12345678);
 			Assert::IsFalse(cpu.Execute(bus, 0xE8A00006)); // STMIA r0!, {r1,r2}
 			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03007FFC).value());
 			Assert::IsFalse(cpu.Execute(bus, 0xE8B00006)); // LDMIA r0!, {r1,r2}
 			Assert::AreEqual(42u, cpu.Registers[1]);
-			Assert::AreEqual(0x03007FFCu, cpu.Registers[0]);
+			Assert::AreEqual(0x03FFFFFCu, cpu.Registers[0]);
 			Assert::AreEqual(0u, cpu.ProgramCounter);
 		}
 

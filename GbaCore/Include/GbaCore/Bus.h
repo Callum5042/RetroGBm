@@ -29,8 +29,10 @@ namespace Gba
 		std::vector<uint8_t> m_Rom;
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
-		// The work RAM bytes for an access that fits inside EWRAM or IWRAM.
-		const uint8_t* WorkRam(uint32_t address, uint32_t size) const;
-		uint8_t* WorkRam(uint32_t address, uint32_t size);
+		// Whether a word store to an already mirrored address is supported.
+		bool CanWriteWord(uint32_t address) const;
+		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.
+		const uint8_t* Ram(uint32_t address, uint32_t size) const;
+		uint8_t* Ram(uint32_t address, uint32_t size);
 	};
 }

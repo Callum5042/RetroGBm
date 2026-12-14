@@ -11,6 +11,7 @@ namespace Gba
 		m_FrameNumber = 0;
 		Palette.fill(0);
 		std::fill(Vram.begin(), Vram.end(), 0);
+		Oam.fill(0);
 		std::fill(m_Display.pixels.begin(), m_Display.pixels.end(), 0xFFFFFFFF);
 	}
 
