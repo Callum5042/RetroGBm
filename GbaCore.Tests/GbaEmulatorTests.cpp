@@ -220,6 +220,35 @@ namespace GbaCoreTests
 			Assert::AreEqual(0u, bus.ReadWord(0x07000000).value());
 		}
 
+		TEST_METHOD(MemoryGba_PassesGamePakMirrorChecks7And8)
+		{
+			VerifyMemoryChecksBefore(0x24C, L"GamePak mirror");
+		}
+
+		TEST_METHOD(MemoryGba_PassesOamByteStoreCheck50)
+		{
+			VerifyMemoryChecksBefore(0x270, L"OAM byte store");
+		}
+
+		TEST_METHOD(Bus_RomRepeatsInEachWaitStateRegion)
+		{
+			Bus bus;
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			rom[0xBC] = 0x78;
+			rom[0xBD] = 0x56;
+			rom[0xBE] = 0x34;
+			rom[0xBF] = 0x12;
+			bus.LoadRom(rom);
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x0A0000BC).value());
+			Assert::AreEqual(0x1234u, uint32_t(bus.ReadHalfword(0x0C0000BE).value()));
+			Assert::AreEqual(uint8_t(0x56), bus.ReadByte(0x0C0000BD).value());
+			// Each region is 32 MB. Reads past the end of a smaller ROM stay unsupported.
+			Assert::IsFalse(bus.ReadWord(0x0A0000C0).has_value());
+			Assert::IsFalse(bus.ReadWord(0x0B0000BC).has_value());
+			Assert::IsFalse(bus.ReadWord(0x0E0000BC).has_value());
+			Assert::IsFalse(bus.WriteWord(0x0A0000BC, 0));
+		}
+
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
 		{
 			Bus bus;

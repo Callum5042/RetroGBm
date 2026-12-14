@@ -31,6 +31,9 @@ namespace Gba
 			return VramBase | (offset >= 0x18000 ? offset - 0x8000 : offset);
 		}
 		case 0x07: return OamBase | (address & 0x3FF);
+		case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C: case 0x0D:
+			// The cartridge ROM appears in all three wait state regions.
+			return RomBase | (address & 0x01FFFFFF);
 		default: return address;
 		}
 	}
