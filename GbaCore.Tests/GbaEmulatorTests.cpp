@@ -305,6 +305,36 @@ namespace GbaCoreTests
 			VerifyThumbSection(L"arithmetic", 0x53C);
 		}
 
+		TEST_METHOD(ThumbGba_PassesBranchChecks150Through169)
+		{
+			// The branch checks record progress in R7. The last one leaves 169
+			// and the memory section clears it at 5E0.
+			VerifyThumbSection(L"branch", 0x5E0, 169);
+		}
+
+		TEST_METHOD(Execute_ThumbBranchWithLinkCombinesBothHalvesAndSetsThumbReturn)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 0x100;
+			Assert::IsTrue(cpu.Execute(bus, 0xF000)); // BL +4, first half
+			Assert::AreEqual(RomBase + 0x104, cpu.LinkRegister);
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xF802));
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 0x105, cpu.LinkRegister);
+
+			// BL to its own first half uses the largest negative offsets.
+			cpu.ProgramCounter = RomBase + 0x2000;
+			Assert::IsTrue(cpu.Execute(bus, 0xF7FF));
+			Assert::AreEqual(RomBase + 0x2004 - 0x1000, cpu.LinkRegister);
+			Assert::IsTrue(cpu.Execute(bus, 0xFFFE));
+			Assert::AreEqual(RomBase + 0x2000, cpu.ProgramCounter);
+			Assert::AreEqual(RomBase + 0x2005, cpu.LinkRegister);
+			Assert::IsTrue(cpu.IsThumb());
+		}
+
 		TEST_METHOD(Execute_ThumbStackAdjustAndMultiplyKeepOrSetFlags)
 		{
 			Cpu cpu;

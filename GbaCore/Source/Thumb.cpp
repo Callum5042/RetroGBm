@@ -125,4 +125,22 @@ namespace Gba::Op
 		const int32_t offset = static_cast<int32_t>(uint32_t(opcode) << 21) >> 21;
 		cpu.ProgramCounter += 4 + offset * 2;
 	}
+
+	void ThumbBranchWithLink(Cpu& cpu, uint16_t opcode)
+	{
+		// THUMB 19: two instructions. The first adds the sign-extended upper
+		// half of the 22-bit offset to PC in LR, the second adds the lower
+		// half and leaves the return address, with bit 0 set, in LR.
+		const uint32_t offset = opcode & 0x7FF;
+		if ((opcode & 0x800) == 0)
+		{
+			const int32_t high = static_cast<int32_t>(offset << 21) >> 9;
+			cpu.LinkRegister = cpu.ProgramCounter + 4 + high;
+			cpu.ProgramCounter += 2;
+			return;
+		}
+		const uint32_t next = cpu.ProgramCounter + 2;
+		cpu.ProgramCounter = (cpu.LinkRegister + offset * 2) & ~1u;
+		cpu.LinkRegister = next | 1;
+	}
 }

@@ -170,6 +170,11 @@ namespace Gba
 			Op::ThumbBranch(*this, opcode);
 			return true;
 		}
+		if ((opcode & 0xF000) == 0xF000)
+		{
+			Op::ThumbBranchWithLink(*this, opcode);
+			return true;
+		}
 
 		const auto arm = Op::ThumbToArm(opcode);
 		return arm && ExecuteArm(bus, *arm);

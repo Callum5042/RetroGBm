@@ -27,6 +27,7 @@ namespace Gba::Op
 	void ThumbAdjustStack(Cpu& cpu, uint16_t opcode);
 	bool ThumbConditionalBranch(Cpu& cpu, uint16_t opcode);
 	void ThumbBranch(Cpu& cpu, uint16_t opcode);
+	void ThumbBranchWithLink(Cpu& cpu, uint16_t opcode);
 	bool SingleDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool HalfwordTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
 	bool Swap(Cpu& cpu, Bus& bus, uint32_t opcode);
