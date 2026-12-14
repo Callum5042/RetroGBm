@@ -83,6 +83,44 @@ namespace GbaCoreTests
 			VerifyChecksBefore(BiosRomPath(), 0x244, end, checks, 200000);
 		}
 
+		static std::filesystem::path SaveRomPath(std::string_view name)
+		{
+			return ArmRomPath().parent_path().parent_path() / "save" / std::format("{}.gba", name);
+		}
+
+		// Run a save test ROM to its result and check what it draws. With
+		// failedCheck set, the ROM's final conditional branch at that offset
+		// is inverted first, so it must report that check as failed.
+		struct SaveRom
+		{
+			std::string_view name;
+			uint32_t idle;
+			uint32_t finalBranch;
+			uint32_t finalCheck;
+		};
+		static void VerifySaveRom(const SaveRom& save, bool invertFinalBranch)
+		{
+			std::ifstream file(SaveRomPath(save.name), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			if (invertFinalBranch)
+			{
+				// BNE to BEQ
+				Assert::IsTrue(rom.at(save.finalBranch + 3) == 0x1A);
+				rom[save.finalBranch + 3] = 0x0A;
+			}
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			const ResultLayout layout = { RomBase + save.idle, RomBase + save.idle + 0xB4 };
+			const auto failed = std::format("Failed test {:03}", save.finalCheck);
+			VerifyResultFrame(emulator, invertFinalBranch ? std::string_view(failed) : "All tests passed", layout);
+			Assert::AreEqual(invertFinalBranch ? save.finalCheck : 0u, emulator.GetRegister(12));
+		}
+		static constexpr SaveRom NoneSave = { "none", 0x2A8, 0x120, 2 };
+		static constexpr SaveRom SramSave = { "sram", 0x470, 0x2E8, 9 };
+		static constexpr SaveRom Flash64Save = { "flash64", 0xAC8, 0x938, 11 };
+		static constexpr SaveRom Flash128Save = { "flash128", 0xC4C, 0xAC4, 12 };
+
 		static std::filesystem::path NesRomPath()
 		{
 			return ArmRomPath().parent_path().parent_path() / "nes/nes.gba";
@@ -292,7 +330,8 @@ namespace GbaCoreTests
 			// Each region is 32 MB. Reads past the end of a smaller ROM stay unsupported.
 			Assert::IsFalse(bus.ReadWord(0x0A0000C0).has_value());
 			Assert::IsFalse(bus.ReadWord(0x0B0000BC).has_value());
-			Assert::IsFalse(bus.ReadWord(0x0E0000BC).has_value());
+			// Save memory follows the three ROM regions.
+			Assert::AreEqual(0xFFFFFFFFu, bus.ReadWord(0x0E0000BC).value());
 			Assert::IsFalse(bus.WriteWord(0x0A0000BC, 0));
 		}
 
@@ -1963,6 +2002,46 @@ namespace GbaCoreTests
 		TEST_METHOD(NesGba_PassesPipelineCheck1)
 		{
 			VerifyNesChecksBefore(0x170, L"pipeline");
+		}
+
+		TEST_METHOD(NoneGba_DisplaysAllTestsPassed)
+		{
+			VerifySaveRom(NoneSave, false);
+		}
+
+		TEST_METHOD(NoneGba_InvertingFinalConditionReportsFailure2)
+		{
+			VerifySaveRom(NoneSave, true);
+		}
+
+		TEST_METHOD(SramGba_WithoutSramFailsMirrorCheck2)
+		{
+			// Save memory reads as erased but keeps nothing written to it yet.
+			VerifyChecksBefore(SaveRomPath("sram"), 0x2F8, 0x110, L"uninitialized SRAM");
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SaveRomPath("sram")));
+			VerifyResultFrame(emulator, "Failed test 002", { RomBase + SramSave.idle, RomBase + SramSave.idle + 0xB4 });
+		}
+
+		TEST_METHOD(Bus_SaveTypeComesFromTheRomAndEmptySaveMemoryReadsErased)
+		{
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);
+			Bus bus;
+			bus.LoadRom(rom);
+			Assert::IsTrue(bus.Save.Type() == SaveType::None);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, "FLASH1M_V103", 12);
+			bus.LoadRom(rom);
+			Assert::IsTrue(bus.Save.Type() == SaveType::Flash128);
+
+			// Every access width reads as erased, in both 0x0E and 0x0F.
+			Assert::IsTrue(bus.WriteByte(0x0E000000, 0x12));
+			Assert::IsTrue(bus.StoreWord(0x0F00FFFD, 0x12345678));
+			Assert::IsTrue(bus.StoreHalfword(0x0E000001, 0x1234));
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000000).value());
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.LoadHalfword(0x0E000001).value()));
+			Assert::AreEqual(0xFFFFFFFFu, bus.ReadWord(0x0FFFFFFC).value());
+			Assert::AreEqual(0xFFFFFFFFu, bus.ReadArmData(0x0E000003, false, RomBase).value());
+			Assert::IsFalse(bus.ReadByte(0x10000000).has_value());
 		}
 
 		TEST_METHOD(NesGba_DisplaysAllTestsPassed)
