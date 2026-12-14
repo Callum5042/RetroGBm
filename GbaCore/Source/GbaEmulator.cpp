@@ -36,6 +36,7 @@ namespace Gba
 	{
 		// Skip BIOS startup. The first fetch is the cartridge header's entry word.
 		m_Cpu = {};
+		m_Blocked = false;
 		m_Bus.Reset();
 		m_Cpu.StackPointer = 0x03007F00;
 		m_Cpu.ProgramCounter = RomBase;
@@ -44,9 +45,14 @@ namespace Gba
 	std::optional<uint32_t> GbaEmulator::Tick()
 	{
 		const auto opcode = ReadWord(m_Cpu.ProgramCounter);
-		if (opcode)
+		if (!opcode || m_Blocked)
 		{
-			m_Cpu.Execute(m_Bus, *opcode);
+			return std::nullopt;
+		}
+		if (!m_Cpu.Execute(m_Bus, *opcode))
+		{
+			m_Blocked = true;
+			return std::nullopt;
 		}
 		return opcode;
 	}

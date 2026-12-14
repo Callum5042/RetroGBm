@@ -15,7 +15,11 @@ namespace Gba::Op
 	constexpr uint8_t BranchWithLinkAlways = 0xEB;
 
 	void MoveImmediate(Cpu& cpu, uint32_t opcode);
-	void Push(Cpu& cpu, Bus& bus, uint16_t registers);
+	void OrImmediate(Cpu& cpu, uint32_t opcode);
+	void MoveShiftLeft(Cpu& cpu, uint32_t opcode);
+	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode);
+	bool Push(Cpu& cpu, Bus& bus, uint16_t registers);
+	bool Pop(Cpu& cpu, Bus& bus, uint16_t registers);
 	void Branch(Cpu& cpu, uint32_t opcode);
 	void BranchWithLink(Cpu& cpu, uint32_t opcode);
 

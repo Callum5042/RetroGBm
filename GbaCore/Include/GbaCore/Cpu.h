@@ -17,6 +17,7 @@ namespace Gba
 
 		uint32_t GetRegister(uint8_t index) const;
 		void SetRegister(uint8_t index, uint32_t value);
-		void Execute(Bus& bus, uint32_t opcode);
+		// False leaves PC on the instruction we couldn't execute.
+		bool Execute(Bus& bus, uint32_t opcode);
 	};
 }

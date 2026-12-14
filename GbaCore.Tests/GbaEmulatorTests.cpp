@@ -2,6 +2,7 @@
 
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
+#include <format>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 using namespace Gba;
@@ -10,13 +11,77 @@ namespace GbaCoreTests
 {
 	TEST_CLASS(GbaEmulatorTests)
 	{
+		static void LoadArmRom(GbaEmulator& emulator)
+		{
+			const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+			Assert::IsTrue(emulator.LoadRom(root / "RetroGBm/Resources/testroms/GBA/jsmolka/arm/arm.gba"));
+		}
+
 	public:
+		TEST_METHOD(ArmGba_AllCpuChecksPass)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+
+			// jsmolka/gba-tests a7113b67. Both paths enter the VBlank wait
+			// at 1D4C, then the ROM tests R12 at 1D74 to choose the message.
+			constexpr uint32_t result = RomBase + 0x1D4C;
+			constexpr uint32_t finalSuccessBranch = RomBase + 0x1D3C;
+			Assert::AreEqual(0xEA000002u, emulator.ReadWord(finalSuccessBranch).value());
+			Assert::AreEqual(0xE1B0C00Cu, emulator.ReadWord(RomBase + 0x1D74).value());
+
+			bool enteredChecks = false;
+			for (int steps = 0; steps < 100000; ++steps)
+			{
+				const uint32_t pc = emulator.GetPC();
+				if (pc == RomBase + 0xF8)
+				{
+					enteredChecks = true;
+				}
+				if (!emulator.Tick())
+				{
+					if (!emulator.IsBlocked())
+					{
+						Assert::Fail(std::format(L"Unmapped fetch at PC 0x{:08X}", pc).c_str());
+					}
+					Assert::Fail(std::format(L"INCOMPLETE - arm.gba stopped after {} instructions at PC 0x{:08X}, opcode 0x{:08X} (unsupported instruction or access)",
+						steps, pc, emulator.ReadWord(pc).value()).c_str());
+				}
+				if (emulator.GetPC() == result)
+				{
+					const auto failed = emulator.GetRegister(12);
+					if (failed != 0)
+					{
+						Assert::Fail(std::format(L"arm.gba failed test {} at PC 0x{:08X}", failed, pc).c_str());
+					}
+					Assert::IsTrue(enteredChecks && pc == finalSuccessBranch, L"Unexpected path to the result");
+					return;
+				}
+			}
+			Assert::Fail(std::format(L"arm.gba exceeded the instruction budget at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
+		TEST_METHOD(ArmGba_SetupReachesFirstCheck)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+			for (int i = 0; i < 64 && emulator.GetPC() != RomBase + 0xF8; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			Assert::AreEqual(RomBase + 0xF8, emulator.GetPC());
+			Assert::AreEqual(0x03007F00u, emulator.GetSP());
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+			Assert::AreEqual(0x404u, uint32_t(emulator.ReadHalfword(0x04000000).value()));
+			Assert::AreEqual(0xFFFFu, uint32_t(emulator.ReadHalfword(0x05000000).value()));
+			Assert::AreEqual(0u, uint32_t(emulator.ReadHalfword(0x05000002).value()));
+			Assert::AreEqual(0xFFFFu, uint32_t(emulator.ReadHalfword(0x05000004).value()));
+		}
+
 		TEST_METHOD(Tick_BundledArmRomBranchesToEntryPointAndCallsSubroutine)
 		{
 			GbaEmulator emulator;
-			const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
-			const auto rom = root / "RetroGBm/Resources/testroms/GBA/jsmolka/arm/arm.gba";
-			Assert::IsTrue(emulator.LoadRom(rom));
+			LoadArmRom(emulator);
 
 			Assert::AreEqual(0x08000000u, emulator.GetPC());
 			Assert::AreEqual(0xEA00002Eu, emulator.Tick().value());
@@ -75,12 +140,10 @@ namespace GbaCoreTests
 			Bus bus;
 			Cpu cpu;
 			cpu.Registers[0] = 4;
-			cpu.Execute(bus, 0xE3800B01); // ORR immediate
-			cpu.Execute(bus, 0xE3B00001); // MOVS
-			cpu.Execute(bus, 0x13A00001); // MOVNE
-			cpu.Execute(bus, 0xE1A00001); // MOV register
+			Assert::IsFalse(cpu.Execute(bus, 0xE3B00001)); // MOVS
+			Assert::IsFalse(cpu.Execute(bus, 0x13A00001)); // MOVNE
 			Assert::AreEqual(4u, cpu.Registers[0]);
-			Assert::AreEqual(16u, cpu.ProgramCounter);
+			Assert::AreEqual(0u, cpu.ProgramCounter);
 		}
 
 		TEST_METHOD(Execute_PushStoresSelectedRegistersInOrderAndWritesBackSP)
@@ -133,7 +196,7 @@ namespace GbaCoreTests
 			cpu.Execute(bus, 0xE90D0001); // No writeback
 			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
 			Assert::AreEqual(0u, bus.ReadWord(0x03007EFC).value());
-			Assert::AreEqual(12u, cpu.ProgramCounter);
+			Assert::AreEqual(0u, cpu.ProgramCounter);
 		}
 
 		TEST_METHOD(Execute_BackwardBranchWithLinkReplacesLRAndPlainBranchPreservesIt)
@@ -189,10 +252,9 @@ namespace GbaCoreTests
 			Bus bus;
 			Cpu cpu;
 			cpu.ProgramCounter = RomBase;
-			cpu.Execute(bus, 0x1A00002E);
-			Assert::AreEqual(RomBase + 4, cpu.ProgramCounter);
-			cpu.Execute(bus, 0x1B00002E);
-			Assert::AreEqual(RomBase + 8, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0x1A00002E));
+			Assert::IsFalse(cpu.Execute(bus, 0x1B00002E));
+			Assert::AreEqual(RomBase, cpu.ProgramCounter);
 			Assert::AreEqual(0u, cpu.LinkRegister);
 		}
 
@@ -200,12 +262,18 @@ namespace GbaCoreTests
 		{
 			GbaEmulator emulator;
 			Assert::IsFalse(emulator.Tick().has_value());
-			Assert::IsTrue(emulator.LoadRom(std::vector<uint8_t>(CartridgeHeaderEnd + 3)));
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 3);
+			for (size_t i = 0; i < CartridgeHeaderEnd; i += 4)
+			{
+				rom[i + 2] = 0xA0;
+				rom[i + 3] = 0xE3; // MOV r0, #0
+			}
+			Assert::IsTrue(emulator.LoadRom(rom));
 			Assert::IsFalse(emulator.ReadWord(RomBase - 1).has_value());
 			for (size_t i = 0; i < CartridgeHeaderEnd / 4; ++i)
 			{
 				Assert::IsTrue(emulator.IsRunning());
-				Assert::AreEqual(0u, emulator.Tick().value());
+				Assert::AreEqual(0xE3A00000u, emulator.Tick().value());
 			}
 
 			Assert::IsFalse(emulator.IsRunning());
@@ -219,15 +287,23 @@ namespace GbaCoreTests
 		TEST_METHOD(LoadRom_OnlyReplacesMemoryAndResetsPCOnSuccess)
 		{
 			GbaEmulator emulator;
-			Assert::IsTrue(emulator.LoadRom(std::vector<uint8_t>(CartridgeHeaderEnd, 0xAB)));
+			std::vector<uint8_t> rom(CartridgeHeaderEnd, 0xAB);
+			rom[3] = 0xE3;
+			rom[2] = 0xA0;
+			Assert::IsTrue(emulator.LoadRom(rom));
 			emulator.Tick();
 			Assert::IsFalse(emulator.LoadRom(std::vector<uint8_t>(CartridgeHeaderEnd - 1)));
 			Assert::AreEqual(RomBase + 4, emulator.GetPC());
-			Assert::AreEqual(0xABABABABu, emulator.Tick().value());
+			Assert::AreEqual(0xABABABABu, emulator.ReadWord(emulator.GetPC()).value());
+			Assert::IsFalse(emulator.Tick().has_value());
+			Assert::IsTrue(emulator.IsBlocked());
+			Assert::IsFalse(emulator.IsRunning());
+			Assert::AreEqual(RomBase + 4, emulator.GetPC());
 
 			Assert::IsTrue(emulator.LoadRom(std::vector<uint8_t>(CartridgeHeaderEnd, 0xCD)));
 			Assert::AreEqual(RomBase, emulator.GetPC());
-			Assert::AreEqual(0xCDCDCDCDu, emulator.Tick().value());
+			Assert::IsTrue(emulator.IsRunning());
+			Assert::AreEqual(0xCDCDCDCDu, emulator.ReadWord(RomBase).value());
 		}
 	};
 }
