@@ -455,7 +455,8 @@ namespace Gba::Op
 		{
 			if (!(list & (1u << reg))) continue;
 			uint32_t value = userBank ? cpu.GetUserRegister(reg) : cpu.GetRegister(reg);
-			if (reg == 15) value = cpu.ProgramCounter + 12;
+			// Stored PC is three instructions ahead: +12 in ARM, +6 in Thumb.
+			if (reg == 15) value = cpu.ProgramCounter + 3 * cpu.InstructionSize();
 			// Writeback is visible to stores after the first transfer.
 			if (writeBack && reg == rn && reg != first) value = updated;
 			bus.WriteWord(address, value);

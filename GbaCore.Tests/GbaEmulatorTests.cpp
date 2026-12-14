@@ -340,6 +340,38 @@ namespace GbaCoreTests
 			VerifyThumbSection(L"single transfer", 0x816);
 		}
 
+		TEST_METHOD(ThumbGba_PassesStackAndBlockChecks222Through233)
+		{
+			// The memory section ends at tmain_end, which shows the result.
+			VerifyThumbSection(L"stack and block transfer", 0x930);
+		}
+
+		TEST_METHOD(Execute_ThumbPopPCStaysInThumbAndEmptyStoreWritesPCPlusSix)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.StackPointer = 0x03007F00;
+			cpu.Registers[0] = 0x11;
+			cpu.LinkRegister = RomBase + 0x201;
+			Assert::IsTrue(cpu.Execute(bus, 0xB501)); // PUSH {r0, lr}
+			Assert::AreEqual(0x03007EF8u, cpu.StackPointer);
+			Assert::AreEqual(0x11u, bus.ReadWord(0x03007EF8).value());
+			Assert::AreEqual(RomBase + 0x201, bus.ReadWord(0x03007EFC).value());
+			Assert::IsTrue(cpu.Execute(bus, 0xBD02)); // POP {r1, pc}
+			Assert::AreEqual(0x11u, cpu.Registers[1]);
+			Assert::AreEqual(RomBase + 0x200, cpu.ProgramCounter);
+			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
+			Assert::IsTrue(cpu.IsThumb());
+
+			cpu.Registers[2] = 0x02000000;
+			Assert::IsTrue(cpu.Execute(bus, 0xC200)); // STMIA r2!, {}
+			Assert::AreEqual(RomBase + 0x206, bus.ReadWord(0x02000000).value());
+			Assert::AreEqual(0x02000040u, cpu.Registers[2]);
+			Assert::AreEqual(RomBase + 0x202, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Bus_EwramHoldsDataUntilResetAndEndsAt256KB)
 		{
 			Bus bus;

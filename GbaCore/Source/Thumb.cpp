@@ -142,6 +142,24 @@ namespace Gba::Op
 		return ArmTransfer((opcode & 0x800) != 0, false, 13, (opcode >> 8) & 7, (opcode & 0xFF) * 4);
 	}
 
+	static uint32_t PushOrPop(uint16_t opcode)
+	{
+		// THUMB 14: PUSH is STMDB SP! and can add LR. POP is LDMIA SP! and
+		// can add PC, which stays in Thumb state on ARMv4T.
+		const uint32_t list = opcode & 0xFF;
+		const bool extra = (opcode & 0x100) != 0;
+		if (opcode & 0x800) return 0xE8BD0000u | list | (extra ? 0x8000u : 0);
+		return 0xE92D0000u | list | (extra ? 0x4000u : 0);
+	}
+
+	static uint32_t MultipleTransfer(uint16_t opcode)
+	{
+		// THUMB 15: STMIA/LDMIA Rb!, {rlist}, including the ARM7 handling of
+		// an empty list and of Rb inside the list.
+		return 0xE8A00000u | (uint32_t((opcode >> 11) & 1) << 20) |
+			(uint32_t((opcode >> 8) & 7) << 16) | (opcode & 0xFF);
+	}
+
 	std::optional<uint32_t> ThumbToArm(uint16_t opcode)
 	{
 		if ((opcode & 0xE000) == 0x0000) return ShiftOrAddSubtract(opcode);
@@ -152,6 +170,8 @@ namespace Gba::Op
 		if ((opcode & 0xE000) == 0x6000) return ImmediateOffsetTransfer(opcode);
 		if ((opcode & 0xF000) == 0x8000) return HalfwordImmediateTransfer(opcode);
 		if ((opcode & 0xF000) == 0x9000) return StackTransfer(opcode);
+		if ((opcode & 0xF600) == 0xB400) return PushOrPop(opcode);
+		if ((opcode & 0xF000) == 0xC000) return MultipleTransfer(opcode);
 		return std::nullopt;
 	}
 
