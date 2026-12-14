@@ -10,10 +10,10 @@ namespace Gba
 
 namespace Gba::Op
 {
-	// Top byte of ARM B and BL with condition AL.
+	// The cartridge header expects an unconditional B.
 	constexpr uint8_t BranchAlways = 0xEA;
-	constexpr uint8_t BranchWithLinkAlways = 0xEB;
 
+	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode);
 	void MoveImmediate(Cpu& cpu, uint32_t opcode);
 	void OrImmediate(Cpu& cpu, uint32_t opcode);
 	void MoveShiftLeft(Cpu& cpu, uint32_t opcode);

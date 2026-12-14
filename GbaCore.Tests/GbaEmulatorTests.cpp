@@ -78,6 +78,31 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xFFFFu, uint32_t(emulator.ReadHalfword(0x05000004).value()));
 		}
 
+		TEST_METHOD(ArmGba_PassesConditionChecks1Through20)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+			for (int i = 0; i < 64 && emulator.GetPC() != RomBase + 0xF8; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+
+			// Each successful branch skips the three instructions that report failure.
+			for (int test = 1; test <= 20; ++test)
+			{
+				if (test < 20)
+				{
+					Assert::IsTrue(emulator.Tick().has_value()); // MSR CPSR_f
+				}
+				const uint32_t branch = emulator.GetPC();
+				Assert::AreEqual(0x080000FCu + 20u * (test - 1) - (test == 20 ? 4u : 0u), branch);
+				Assert::IsTrue(emulator.Tick().has_value());
+				Assert::AreEqual(branch + 16, emulator.GetPC(), std::format(L"Condition check {}", test).c_str());
+			}
+			Assert::AreEqual(0x08000284u, emulator.GetPC());
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
 		TEST_METHOD(Tick_BundledArmRomBranchesToEntryPointAndCallsSubroutine)
 		{
 			GbaEmulator emulator;
@@ -135,15 +160,56 @@ namespace GbaCoreTests
 			Assert::AreEqual(0x40u, cpu.ProgramCounter);
 		}
 
-		TEST_METHOD(Execute_MoveImmediateDoesNotMatchOtherForms)
+		TEST_METHOD(Execute_ConditionCodesGateMovesForEveryFlagCombination)
+		{
+			Bus bus;
+			for (uint32_t flags = 0; flags < 16; ++flags)
+			{
+				Cpu cpu;
+				// Rotate the four-bit NZCV value right by four into CPSR bits 31-28.
+				Assert::IsTrue(cpu.Execute(bus, 0xE328F200u | flags));
+				const bool n = (flags & 8) != 0, z = (flags & 4) != 0;
+				const bool c = (flags & 2) != 0, v = (flags & 1) != 0;
+				const bool expected[] = {
+					z, !z, c, !c, n, !n, v, !v, c && !z, !c || z,
+					n == v, n != v, !z && n == v, z || n != v, true
+				};
+				for (uint32_t condition = 0; condition < 15; ++condition)
+				{
+					cpu.Registers[0] = 0;
+					const uint32_t pc = cpu.ProgramCounter;
+					Assert::IsTrue(cpu.Execute(bus, (condition << 28) | 0x03A00001u));
+					Assert::AreEqual(expected[condition] ? 1u : 0u, cpu.Registers[0]);
+					Assert::AreEqual(pc + 4, cpu.ProgramCounter);
+				}
+			}
+		}
+
+		TEST_METHOD(Execute_LogicalFlagsUseShifterCarryAndPreserveOverflow)
 		{
 			Bus bus;
 			Cpu cpu;
-			cpu.Registers[0] = 4;
-			Assert::IsFalse(cpu.Execute(bus, 0xE3B00001)); // MOVS
-			Assert::IsFalse(cpu.Execute(bus, 0x13A00001)); // MOVNE
-			Assert::AreEqual(4u, cpu.Registers[0]);
-			Assert::AreEqual(0u, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE328F203)); // C and V
+			Assert::IsTrue(cpu.Execute(bus, 0xE3B00000)); // MOVS r0, #0
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE3B00102)); // MOVS r0, #0x80000000
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE3901101)); // ORRS r1, r0, #0x40000000
+			Assert::AreEqual(0xC0000000u, cpu.Registers[1]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE1B00080)); // MOVS r0, r0, LSL #1
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsTrue(cpu.Execute(bus, 0xE328F000)); // Clear NZCV
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
 		}
 
 		TEST_METHOD(Execute_PushStoresSelectedRegistersInOrderAndWritesBackSP)
@@ -191,12 +257,12 @@ namespace GbaCoreTests
 			Cpu cpu;
 			cpu.StackPointer = 0x03007F00;
 			cpu.Registers[0] = 0xFF;
-			cpu.Execute(bus, 0x192D0001); // Conditional
+			Assert::IsTrue(cpu.Execute(bus, 0x092D0001)); // PUSHEQ skipped with Z clear
 			cpu.Execute(bus, 0xE92C0001); // Different base register
 			cpu.Execute(bus, 0xE90D0001); // No writeback
 			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
 			Assert::AreEqual(0u, bus.ReadWord(0x03007EFC).value());
-			Assert::AreEqual(0u, cpu.ProgramCounter);
+			Assert::AreEqual(4u, cpu.ProgramCounter);
 		}
 
 		TEST_METHOD(Execute_BackwardBranchWithLinkReplacesLRAndPlainBranchPreservesIt)
@@ -247,15 +313,22 @@ namespace GbaCoreTests
 			Assert::IsFalse(emulator.Tick().has_value());
 		}
 
-		TEST_METHOD(Execute_ConditionalBranchDoesNotRunAsUnconditional)
+		TEST_METHOD(Execute_FailedConditionOnlyAdvancesPC)
 		{
 			Bus bus;
 			Cpu cpu;
 			cpu.ProgramCounter = RomBase;
-			Assert::IsFalse(cpu.Execute(bus, 0x1A00002E));
-			Assert::IsFalse(cpu.Execute(bus, 0x1B00002E));
-			Assert::AreEqual(RomBase, cpu.ProgramCounter);
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0x1328F000)); // MSRNE
+			Assert::IsTrue(cpu.Execute(bus, 0x1A00002E));
+			Assert::IsTrue(cpu.Execute(bus, 0x1B00002E));
+			Assert::AreEqual(RomBase + 12, cpu.ProgramCounter);
 			Assert::AreEqual(0u, cpu.LinkRegister);
+			Assert::IsTrue(cpu.Execute(bus, 0x0B000001)); // BLEQ
+			Assert::AreEqual(RomBase + 16, cpu.LinkRegister);
+			Assert::AreEqual(RomBase + 24, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0xF3A00001)); // Reserved condition
+			Assert::IsFalse(cpu.Execute(bus, 0xE3B0F001)); // MOVS pc requires SPSR
 		}
 
 		TEST_METHOD(Tick_StopsBeforeIncompleteWordAndRestarts)
@@ -287,14 +360,14 @@ namespace GbaCoreTests
 		TEST_METHOD(LoadRom_OnlyReplacesMemoryAndResetsPCOnSuccess)
 		{
 			GbaEmulator emulator;
-			std::vector<uint8_t> rom(CartridgeHeaderEnd, 0xAB);
+			std::vector<uint8_t> rom(CartridgeHeaderEnd, 0xEE);
 			rom[3] = 0xE3;
 			rom[2] = 0xA0;
 			Assert::IsTrue(emulator.LoadRom(rom));
 			emulator.Tick();
 			Assert::IsFalse(emulator.LoadRom(std::vector<uint8_t>(CartridgeHeaderEnd - 1)));
 			Assert::AreEqual(RomBase + 4, emulator.GetPC());
-			Assert::AreEqual(0xABABABABu, emulator.ReadWord(emulator.GetPC()).value());
+			Assert::AreEqual(0xEEEEEEEEu, emulator.ReadWord(emulator.GetPC()).value());
 			Assert::IsFalse(emulator.Tick().has_value());
 			Assert::IsTrue(emulator.IsBlocked());
 			Assert::IsFalse(emulator.IsRunning());

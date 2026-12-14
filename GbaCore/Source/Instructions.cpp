@@ -17,29 +17,57 @@ namespace Gba::Op
 		return index == 15 ? cpu.ProgramCounter + 8 : cpu.GetRegister(index);
 	}
 
-	static void WriteResult(Cpu& cpu, uint32_t opcode, uint32_t value)
+	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		// MSR CPSR_f, #imm replaces all four condition flags.
+		const uint32_t value = Immediate(opcode);
+		for (CpuFlag flag : { CpuFlag::Negative, CpuFlag::Zero, CpuFlag::Carry, CpuFlag::Overflow })
+		{
+			cpu.SetFlag(flag, (value & static_cast<uint32_t>(flag)) != 0);
+		}
+		cpu.ProgramCounter += 4;
+	}
+
+	static void WriteLogicalResult(Cpu& cpu, uint32_t opcode, uint32_t value, bool carry)
 	{
 		const uint8_t destination = (opcode >> 12) & 0xF;
 		cpu.SetRegister(destination, value);
+		if (opcode & (1u << 20))
+		{
+			cpu.SetFlag(CpuFlag::Negative, (value >> 31) != 0);
+			cpu.SetFlag(CpuFlag::Zero, value == 0);
+			cpu.SetFlag(CpuFlag::Carry, carry);
+		}
 		if (destination != 15)
 		{
 			cpu.ProgramCounter += 4;
 		}
 	}
 
+	static bool ImmediateCarry(const Cpu& cpu, uint32_t opcode, uint32_t immediate)
+	{
+		return (opcode & 0xF00) ? (immediate >> 31) != 0 : cpu.GetFlag(CpuFlag::Carry);
+	}
+
 	void MoveImmediate(Cpu& cpu, uint32_t opcode)
 	{
-		WriteResult(cpu, opcode, Immediate(opcode));
+		const uint32_t value = Immediate(opcode);
+		WriteLogicalResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, value));
 	}
 
 	void OrImmediate(Cpu& cpu, uint32_t opcode)
 	{
-		WriteResult(cpu, opcode, Operand(cpu, (opcode >> 16) & 15) | Immediate(opcode));
+		const uint32_t immediate = Immediate(opcode);
+		const uint32_t value = Operand(cpu, (opcode >> 16) & 15) | immediate;
+		WriteLogicalResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, immediate));
 	}
 
 	void MoveShiftLeft(Cpu& cpu, uint32_t opcode)
 	{
-		WriteResult(cpu, opcode, Operand(cpu, opcode & 15) << ((opcode >> 7) & 31));
+		const uint32_t value = Operand(cpu, opcode & 15);
+		const uint32_t shift = (opcode >> 7) & 31;
+		const bool carry = shift ? ((value >> (32 - shift)) & 1) != 0 : cpu.GetFlag(CpuFlag::Carry);
+		WriteLogicalResult(cpu, opcode, value << shift, carry);
 	}
 
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode)

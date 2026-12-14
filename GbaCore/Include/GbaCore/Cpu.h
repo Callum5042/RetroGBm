@@ -7,6 +7,14 @@ namespace Gba
 {
 	class Bus;
 
+	enum class CpuFlag : uint32_t
+	{
+		Negative = 1u << 31,
+		Zero = 1u << 30,
+		Carry = 1u << 29,
+		Overflow = 1u << 28
+	};
+
 	class Cpu
 	{
 	public:
@@ -17,7 +25,14 @@ namespace Gba
 
 		uint32_t GetRegister(uint8_t index) const;
 		void SetRegister(uint8_t index, uint32_t value);
+		bool GetFlag(CpuFlag flag) const;
+		void SetFlag(CpuFlag flag, bool value);
+
 		// False leaves PC on the instruction we couldn't execute.
 		bool Execute(Bus& bus, uint32_t opcode);
+
+	private:
+		uint32_t m_Flags = 0; // CPSR bits 31-28 (NZCV)
+		bool ConditionPassed(uint8_t condition) const;
 	};
 }

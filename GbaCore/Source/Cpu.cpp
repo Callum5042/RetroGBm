@@ -25,56 +25,113 @@ namespace Gba
 		}
 	}
 
+	bool Cpu::GetFlag(CpuFlag flag) const
+	{
+		return (m_Flags & static_cast<uint32_t>(flag)) != 0;
+	}
+
+	void Cpu::SetFlag(CpuFlag flag, bool value)
+	{
+		const auto mask = static_cast<uint32_t>(flag);
+		m_Flags = value ? m_Flags | mask : m_Flags & ~mask;
+	}
+
+	bool Cpu::ConditionPassed(uint8_t condition) const
+	{
+		const bool n = GetFlag(CpuFlag::Negative);
+		const bool z = GetFlag(CpuFlag::Zero);
+		const bool c = GetFlag(CpuFlag::Carry);
+		const bool v = GetFlag(CpuFlag::Overflow);
+		switch (condition)
+		{
+			case 0x0: return z;              // EQ
+			case 0x1: return !z;             // NE
+			case 0x2: return c;              // CS
+			case 0x3: return !c;             // CC
+			case 0x4: return n;              // MI
+			case 0x5: return !n;             // PL
+			case 0x6: return v;              // VS
+			case 0x7: return !v;             // VC
+			case 0x8: return c && !z;        // HI
+			case 0x9: return !c || z;        // LS
+			case 0xA: return n == v;         // GE
+			case 0xB: return n != v;         // LT
+			case 0xC: return !z && n == v;   // GT
+			case 0xD: return z || n != v;    // LE
+			case 0xE: return true;           // AL
+			default: return false;
+		}
+	}
+
 	bool Cpu::Execute(Bus& bus, uint32_t opcode)
 	{
-		// MOV immediate, condition AL, S clear.
-		if ((opcode >> 16) == 0xE3A0)
+		const uint8_t condition = static_cast<uint8_t>(opcode >> 28);
+		if (condition == 0xF) // Reserved on ARMv4T
+		{
+			return false;
+		}
+		if (!ConditionPassed(condition))
+		{
+			ProgramCounter += 4;
+			return true;
+		}
+
+		opcode &= 0x0FFFFFFF;
+		if ((opcode >> 12) == 0x328F)
+		{
+			Op::WriteFlagsImmediate(*this, opcode);
+			return true;
+		}
+
+		// S with destination PC requires restoring the saved status register.
+		const bool restoreStatus = (opcode & 0x0010F000) == 0x0010F000;
+		if ((opcode & 0x0FEF0000) == 0x03A00000 && !restoreStatus)
 		{
 			Op::MoveImmediate(*this, opcode);
 			return true;
 		}
 
-		if ((opcode >> 20) == 0xE38)
+		if ((opcode & 0x0FE00000) == 0x03800000 && !restoreStatus)
 		{
 			Op::OrImmediate(*this, opcode);
 			return true;
 		}
 
 		// MOV register with an immediate logical shift left.
-		if ((opcode & 0xFFFF0070) == 0xE1A00000)
+		if ((opcode & 0x0FEF0070) == 0x01A00000 && !restoreStatus)
 		{
 			Op::MoveShiftLeft(*this, opcode);
 			return true;
 		}
 
 		// STRH with a positive immediate or register offset, no writeback.
-		const bool immediateOffset = (opcode & 0xFFF000F0) == 0xE1C000B0;
-		const bool registerOffset = (opcode & 0xFFF00FF0) == 0xE18000B0 && (opcode & 15) != 15;
+		const bool immediateOffset = (opcode & 0x0FF000F0) == 0x01C000B0;
+		const bool registerOffset = (opcode & 0x0FF00FF0) == 0x018000B0 && (opcode & 15) != 15;
 		if ((immediateOffset || registerOffset) && ((opcode >> 12) & 15) != 15)
 		{
 			return Op::StoreHalfword(*this, bus, opcode);
 		}
 
-		// STMDB sp!, {registers} with condition AL. Leave empty lists and
+		// STMDB sp!, {registers}. Leave empty lists and
 		// lists containing SP or PC for their ARM7-specific handling.
 		const uint16_t registers = static_cast<uint16_t>(opcode);
-		if ((opcode >> 16) == 0xE92D && registers != 0 && (registers & 0xA000) == 0)
+		if ((opcode >> 16) == 0x92D && registers != 0 && (registers & 0xA000) == 0)
 		{
 			return Op::Push(*this, bus, registers);
 		}
 
 		// LDMIA sp!, {registers}, including returns via PC.
-		if ((opcode >> 16) == 0xE8BD && registers != 0 && (registers & 0x2000) == 0)
+		if ((opcode >> 16) == 0x8BD && registers != 0 && (registers & 0x2000) == 0)
 		{
 			return Op::Pop(*this, bus, registers);
 		}
 
 		switch (opcode >> 24)
 		{
-			case Op::BranchAlways:
+			case 0xA:
 				Op::Branch(*this, opcode);
 				return true;
-			case Op::BranchWithLinkAlways:
+			case 0xB:
 				Op::BranchWithLink(*this, opcode);
 				return true;
 			default:
