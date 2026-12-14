@@ -276,15 +276,27 @@ void Application::StartGbaThread()
 		auto deadline = steady_clock::now();
 		// When the game first changed its save since the file was written.
 		std::optional<steady_clock::time_point> save_changed;
+		auto vps_start = steady_clock::now();
+		int vps = 0, frame_count = 0;
 		while (!stop.stop_requested())
 		{
 			// Read each frame, so a speed change applies straight away
 			const auto period = duration_cast<steady_clock::duration>(frame_time / m_GbaSpeed.load());
 			m_GbaEmulator->SetKeys(m_GbaKeys.load());
 			const bool running = m_GbaEmulator->RunUntilVBlank();
+
+			++frame_count;
+			const duration<double> vps_elapsed = steady_clock::now() - vps_start;
+			if (vps_elapsed.count() >= 1)
+			{
+				vps = int(frame_count / vps_elapsed.count());
+				frame_count = 0;
+				vps_start = steady_clock::now();
+			}
+
 			// Only publish snapshots. The next scanline can change the core's buffer.
 			m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
-				m_GbaEmulator->GetPC(), running, m_GbaEmulator->IsBlocked()));
+				m_GbaEmulator->GetPC(), running, m_GbaEmulator->IsBlocked(), vps));
 
 			// A game saves over several frames, so wait a second after the
 			// first change for it to finish before writing the file.
