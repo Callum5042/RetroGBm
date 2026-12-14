@@ -11,6 +11,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="GbaEmulatorTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="CartridgeHeaderTests.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

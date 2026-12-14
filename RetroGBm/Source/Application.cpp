@@ -225,8 +225,24 @@ void Application::LoadRom(const std::string& file)
 	});
 }
 
+bool Application::LoadGbaRom(const std::filesystem::path& file)
+{
+	auto gba = std::make_unique<Gba::GbaEmulator>();
+	if (!gba->LoadRom(file))
+	{
+		return false;
+	}
+
+	StopEmulator();
+	m_GbaEmulator = std::move(gba);
+	++m_GameNumber;
+	return true;
+}
+
 void Application::StopEmulator()
 {
+	m_GbaEmulator.reset();
+
 	// The cheats window edits the running game's cheats, so close it with the game
 	if (CheatsWindow != nullptr)
 	{
@@ -427,6 +443,11 @@ void Application::Run()
 			}
 			else
 			{
+				// Fetch one word per idle iteration until we have CPU timing.
+				if (m_GbaEmulator && m_GbaEmulator->IsRunning())
+				{
+					m_GbaEmulator->Tick();
+				}
 				m_MainWindow->Update();
 			}
 
