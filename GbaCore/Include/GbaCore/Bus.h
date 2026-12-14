@@ -3,6 +3,7 @@
 #include "GbaCore/Bios.h"
 #include "GbaCore/Dma.h"
 #include "GbaCore/Ppu.h"
+#include "GbaCore/SaveMemory.h"
 
 #include <array>
 #include <cstdint>
@@ -15,6 +16,7 @@ namespace Gba
 	{
 	public:
 		Ppu Video;
+		SaveMemory Save;
 		const DmaChannel& Dma(int index) const { return m_Dma.at(index); }
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }
@@ -38,6 +40,13 @@ namespace Gba
 		std::optional<uint32_t> ReadWord(uint32_t address) const;
 		bool WriteWord(uint32_t address, uint32_t value);
 		std::optional<uint32_t> ReadArmData(uint32_t address, bool byte, uint32_t pc) const;
+
+		// CPU halfword and word accesses. Most memory ignores the low address
+		// bits, but save memory has an 8-bit bus: it stores the byte of the
+		// value that lines up with the address, and loads repeat one byte.
+		bool StoreHalfword(uint32_t address, uint16_t value);
+		bool StoreWord(uint32_t address, uint32_t value);
+		std::optional<uint16_t> LoadHalfword(uint32_t address) const;
 
 	private:
 		std::vector<uint8_t> m_Rom;

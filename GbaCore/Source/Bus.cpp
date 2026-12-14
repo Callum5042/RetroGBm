@@ -59,6 +59,8 @@ namespace Gba
 	void Bus::LoadRom(std::vector<uint8_t> rom)
 	{
 		m_Rom = std::move(rom);
+		const auto header = ReadCartridgeHeader(m_Rom);
+		Save.Insert(header ? header->save_type : SaveType::None);
 	}
 
 	void Bus::Reset()
@@ -66,6 +68,7 @@ namespace Gba
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
+		Save.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
@@ -175,12 +178,18 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return IsRegisterPair(address, true) || (!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
+		return IsRegisterPair(address, true) || SaveMemory::Contains(address) ||
+			(!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
 	{
 		address = Mirror(address);
+		if (SaveMemory::Contains(address))
+		{
+			Save.Write(address, value);
+			return true;
+		}
 		// Byte stores to BG VRAM and palette RAM drive both byte lanes.
 		// OBJ VRAM and OAM ignore them.
 		if (address - OamBase < Video.Oam.size() ||
@@ -199,6 +208,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
+		if (SaveMemory::Contains(address)) return Save.Read(address);
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
 		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
 			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
@@ -217,7 +227,11 @@ namespace Gba
 		{
 			return false;
 		}
-		if (address == DisplayControl)
+		if (SaveMemory::Contains(address))
+		{
+			Save.Write(address, static_cast<uint8_t>(value));
+		}
+		else if (address == DisplayControl)
 		{
 			Video.Control = value;
 		}
@@ -293,6 +307,7 @@ namespace Gba
 			return std::nullopt;
 		}
 		if (address < BiosSize) return static_cast<uint16_t>(BiosData(address) >> ((address & 2) * 8));
+		if (SaveMemory::Contains(address)) return static_cast<uint16_t>(Save.Read(address) * 0x0101);
 		const size_t offset = address - RomBase;
 		if (offset < m_Rom.size() && m_Rom.size() - offset >= 2)
 		{
@@ -330,6 +345,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (address < BiosSize) return !(address & 3);
+		if (SaveMemory::Contains(address)) return true;
 		if (IsRegisterPair(address, false) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
@@ -349,6 +365,7 @@ namespace Gba
 		}
 
 		if (address < BiosSize) return BiosData(address);
+		if (SaveMemory::Contains(address)) return Save.Read(address) * 0x01010101u;
 		if (IsRegisterPair(address, false) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
@@ -370,6 +387,7 @@ namespace Gba
 		{
 			return ReadByte(address);
 		}
+		if (SaveMemory::Contains(address)) return Save.Read(address) * 0x01010101u;
 		const auto word = ReadWord(unused ? pc + 8 : address & ~3u);
 		if (!word) return std::nullopt;
 
@@ -382,6 +400,11 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
+		if (SaveMemory::Contains(address))
+		{
+			Save.Write(address, static_cast<uint8_t>(value));
+			return true;
+		}
 		if (IsRegisterPair(address, true) || address - PaletteBase <= 1020)
 		{
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
@@ -394,5 +417,23 @@ namespace Gba
 			data[i] = static_cast<uint8_t>(value >> (8 * i));
 		}
 		return true;
+	}
+
+	bool Bus::StoreHalfword(uint32_t address, uint16_t value)
+	{
+		if (SaveMemory::Contains(address)) return WriteByte(address, static_cast<uint8_t>(value >> ((address & 1) * 8)));
+		return WriteHalfword(address & ~1u, value);
+	}
+
+	bool Bus::StoreWord(uint32_t address, uint32_t value)
+	{
+		if (SaveMemory::Contains(address)) return WriteByte(address, static_cast<uint8_t>(value >> ((address & 3) * 8)));
+		return WriteWord(address & ~3u, value);
+	}
+
+	std::optional<uint16_t> Bus::LoadHalfword(uint32_t address) const
+	{
+		if (SaveMemory::Contains(address)) return static_cast<uint16_t>(Save.Read(address) * 0x0101);
+		return ReadHalfword(address & ~1u);
 	}
 }

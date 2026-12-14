@@ -313,7 +313,7 @@ namespace Gba::Op
 			// one cycle later than it is for address calculation.
 			const uint32_t value = rd == 15 ? cpu.ProgramCounter + 12 : cpu.GetRegister(rd);
 			const bool written = byte ? bus.WriteByte(address, static_cast<uint8_t>(value))
-				: bus.WriteWord(address & ~3u, value);
+				: bus.StoreWord(address, value);
 			if (!written) return false;
 		}
 
@@ -337,7 +337,7 @@ namespace Gba::Op
 		const auto original = bus.ReadArmData(address, byte, cpu.ProgramCounter);
 		if (!original) return false;
 		const bool written = byte ? bus.WriteByte(address, static_cast<uint8_t>(source))
-			: bus.WriteWord(address & ~3u, source);
+			: bus.StoreWord(address, source);
 		if (!written) return false;
 		cpu.SetRegister(rd, *original);
 		cpu.ProgramCounter += cpu.InstructionSize();
@@ -368,7 +368,7 @@ namespace Gba::Op
 		if (!load)
 		{
 			const auto value = static_cast<uint16_t>(cpu.GetRegister(rd));
-			if (!bus.WriteHalfword(address & ~1u, value)) return false;
+			if (!bus.StoreHalfword(address, value)) return false;
 		}
 		else if (sign && (!halfword || (address & 1)))
 		{
@@ -379,7 +379,7 @@ namespace Gba::Op
 		}
 		else
 		{
-			const auto value = bus.ReadHalfword(address & ~1u);
+			const auto value = bus.LoadHalfword(address);
 			if (!value) return false;
 			uint32_t result = sign ? static_cast<uint32_t>(static_cast<int16_t>(*value)) : *value;
 			if (address & 1) result = std::rotr(result, 8);
