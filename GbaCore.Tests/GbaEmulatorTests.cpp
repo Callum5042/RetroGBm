@@ -31,6 +31,11 @@ namespace GbaCoreTests
 			return ArmRomPath().parent_path().parent_path() / "memory/memory.gba";
 		}
 
+		static std::filesystem::path PpuRomPath(std::string_view name)
+		{
+			return ArmRomPath().parent_path().parent_path() / "ppu" / std::format("{}.gba", name);
+		}
+
 		static std::filesystem::path BiosRomPath()
 		{
 			return ArmRomPath().parent_path().parent_path() / "bios/bios.gba";
@@ -120,18 +125,22 @@ namespace GbaCoreTests
 		}
 
 		// Where each test ROM idles after drawing its result, its 8x8 font,
-		// and how many VBlanks pass before it draws.
+		// how many VBlanks pass before it draws, and its text and background colours.
 		struct ResultLayout
 		{
 			uint32_t idle;
 			uint32_t glyphs;
 			int vblanks = 1;
+			uint32_t ink = 0xFF000000u;
+			uint32_t paper = 0xFFFFFFFFu;
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
 		// bios.gba also waits for a VBlank in check 3.
 		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
+		// hello.gba writes white text and leaves palette entry 0 black.
+		static constexpr ResultLayout HelloResult = { RomBase + 0x160, RomBase + 0x214, 1, 0xFFFFFFFFu, 0xFF000000u };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
@@ -160,7 +169,7 @@ namespace GbaCoreTests
 						const auto bits = emulator.ReadWord(glyph + ((y - 76) / 4) * 4).value();
 						ink = (bits >> (((y - 76) % 4) * 8 + (x - left) % 8)) & 1;
 					}
-					if (pixels[y * Display::Width + x] != (ink ? 0xFF000000u : 0xFFFFFFFFu))
+					if (pixels[y * Display::Width + x] != (ink ? layout.ink : layout.paper))
 					{
 						Assert::Fail(std::format(L"Unexpected result pixel at ({}, {})", x, y).c_str());
 					}
@@ -295,6 +304,13 @@ namespace GbaCoreTests
 			Assert::IsTrue(emulator.LoadRom(rom));
 			VerifyResultFrame(emulator, "Failed test 054", MemoryResult);
 			Assert::AreEqual(54u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(HelloGba_DisplaysHelloWorld)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(PpuRomPath("hello")));
+			VerifyResultFrame(emulator, "Hello world!", HelloResult);
 		}
 
 		TEST_METHOD(BiosGba_PassesStartupOpenBusCheck1)
