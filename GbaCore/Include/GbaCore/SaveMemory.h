@@ -36,5 +36,7 @@ namespace Gba
 		bool m_Identify = false; // Reads return the chip ID
 		bool m_EraseArmed = false; // 0x80 was sent, an erase command may follow
 		bool m_Program = false; // 0xA0 was sent, the next write stores a byte
+		bool m_SelectBank = false; // 0xB0 was sent, a write to 0 picks the bank
+		uint32_t m_Bank = 0; // Offset of the 64 KB bank in 128 KB flash
 	};
 }

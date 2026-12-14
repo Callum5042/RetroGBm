@@ -26,7 +26,8 @@ namespace Gba
 	void SaveMemory::Reset()
 	{
 		m_Unlock = 0;
-		m_Identify = m_EraseArmed = m_Program = false;
+		m_Identify = m_EraseArmed = m_Program = m_SelectBank = false;
+		m_Bank = 0;
 	}
 
 	uint8_t SaveMemory::Read(uint32_t address) const
@@ -35,9 +36,10 @@ namespace Gba
 		if (m_Type == SaveType::Sram) return m_Data[offset & (SramSize - 1)];
 		if (IsFlash())
 		{
-			// The IDs of a Panasonic 64 KB chip.
-			if (m_Identify && offset < 2) return offset == 0 ? 0x32 : 0x1B;
-			return m_Data[offset];
+			// The IDs of a Panasonic 64 KB chip, or a Sanyo 128 KB chip.
+			const bool large = m_Type == SaveType::Flash128;
+			if (m_Identify && offset < 2) return offset == 0 ? (large ? 0x62 : 0x32) : (large ? 0x13 : 0x1B);
+			return m_Data[m_Bank + offset];
 		}
 		// With no memory fitted nothing drives the bus, so it reads as all ones.
 		return 0xFF;
@@ -56,8 +58,14 @@ namespace Gba
 		{
 			// Erased bytes can be programmed directly. Real chips can only
 			// clear bits, but games erase first, so the value is stored as is.
-			m_Data[offset] = value;
+			m_Data[m_Bank + offset] = value;
 			m_Program = false;
+			return;
+		}
+		if (m_SelectBank && offset == 0)
+		{
+			m_Bank = (value & 1) * 0x10000;
+			m_SelectBank = false;
 			return;
 		}
 
@@ -77,7 +85,7 @@ namespace Gba
 		m_EraseArmed = false;
 		if (erase && value == 0x30)
 		{
-			std::fill_n(m_Data.begin() + (offset & ~(FlashSectorSize - 1)), FlashSectorSize, uint8_t(0xFF));
+			std::fill_n(m_Data.begin() + m_Bank + (offset & ~(FlashSectorSize - 1)), FlashSectorSize, uint8_t(0xFF));
 			return;
 		}
 		if (offset != 0x5555) return;
@@ -89,6 +97,7 @@ namespace Gba
 			case 0x80: m_EraseArmed = true; break;
 			case 0x90: m_Identify = true; break;
 			case 0xA0: m_Program = true; break;
+			case 0xB0: m_SelectBank = m_Type == SaveType::Flash128; break;
 			case 0xF0: m_Identify = false; break;
 		}
 	}

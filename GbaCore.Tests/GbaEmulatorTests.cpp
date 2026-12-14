@@ -2034,12 +2034,60 @@ namespace GbaCoreTests
 			VerifySaveRom(Flash64Save, true);
 		}
 
-		TEST_METHOD(Flash128Gba_WithoutBanksFailsCheck12)
+		TEST_METHOD(Flash128Gba_DisplaysAllTestsPassed)
 		{
-			// The shared flash checks pass, but both banks are the same.
-			GbaEmulator emulator;
-			Assert::IsTrue(emulator.LoadRom(SaveRomPath("flash128")));
-			VerifyResultFrame(emulator, "Failed test 012", { RomBase + Flash128Save.idle, RomBase + Flash128Save.idle + 0xB4 });
+			VerifySaveRom(Flash128Save, false);
+		}
+
+		TEST_METHOD(Flash128Gba_InvertingFinalConditionReportsFailure12)
+		{
+			VerifySaveRom(Flash128Save, true);
+		}
+
+		TEST_METHOD(Bus_Flash128SwitchesBetweenTwo64KBBanks)
+		{
+			Bus bus = FlashBus("FLASH1M_V103");
+			Assert::IsTrue(bus.Save.Type() == SaveType::Flash128);
+			SendFlashCommand(bus, 0x90);
+			Assert::AreEqual(0x62u, uint32_t(bus.ReadByte(0x0E000000).value()));
+			Assert::AreEqual(0x13u, uint32_t(bus.ReadByte(0x0E000001).value()));
+			SendFlashCommand(bus, 0xF0);
+
+			SendFlashCommand(bus, 0xA0);
+			Assert::IsTrue(bus.WriteByte(0x0E001234, 0x11));
+			SendFlashCommand(bus, 0xB0);
+			Assert::IsTrue(bus.WriteByte(0x0E000000, 1));
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E001234).value()));
+			SendFlashCommand(bus, 0xA0);
+			Assert::IsTrue(bus.WriteByte(0x0E001234, 0x22));
+
+			// Sector erase stays in the selected bank. Chip erase clears both.
+			SendFlashCommand(bus, 0xB0);
+			Assert::IsTrue(bus.WriteByte(0x0E000000, 0));
+			Assert::AreEqual(0x11u, uint32_t(bus.ReadByte(0x0E001234).value()));
+			SendFlashCommand(bus, 0x80);
+			SendFlashCommand(bus, 0x30, 0x0E001000);
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E001234).value()));
+			SendFlashCommand(bus, 0xB0);
+			Assert::IsTrue(bus.WriteByte(0x0E000000, 1));
+			Assert::AreEqual(0x22u, uint32_t(bus.ReadByte(0x0E001234).value()));
+
+			// A restart selects bank 0 again.
+			bus.Reset();
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E001234).value()));
+			SendFlashCommand(bus, 0x80);
+			SendFlashCommand(bus, 0x10);
+			SendFlashCommand(bus, 0xB0);
+			Assert::IsTrue(bus.WriteByte(0x0E000000, 1));
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E001234).value()));
+
+			// 64 KB flash has one bank and ignores 0xB0.
+			Bus small = FlashBus("FLASH_V126");
+			SendFlashCommand(small, 0xB0);
+			Assert::IsTrue(small.WriteByte(0x0E000000, 1));
+			SendFlashCommand(small, 0xA0);
+			Assert::IsTrue(small.WriteByte(0x0E000000, 0x33));
+			Assert::AreEqual(0x33u, uint32_t(small.ReadByte(0x0E000000).value()));
 		}
 
 		static void SendFlashCommand(Bus& bus, uint8_t command, uint32_t address = 0x0E005555)
