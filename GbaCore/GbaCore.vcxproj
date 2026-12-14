@@ -167,6 +167,7 @@
     <ClInclude Include="Include\GbaCore\Display.h" />
     <ClInclude Include="Include\GbaCore\Ppu.h" />
     <ClInclude Include="Include\GbaCore\SaveMemory.h" />
+    <ClInclude Include="Include\GbaCore\Rtc.h" />
     <ClInclude Include="Include\GbaCore\Bios.h" />
     <ClInclude Include="Include\GbaCore\Bus.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />
@@ -182,6 +183,7 @@
     <ClCompile Include="Source\Apu.cpp" />
     <ClCompile Include="Source\Ppu.cpp" />
     <ClCompile Include="Source\SaveMemory.cpp" />
+    <ClCompile Include="Source\Rtc.cpp" />
     <ClCompile Include="Source\Bios.cpp" />
     <ClCompile Include="Source\Bus.cpp" />
     <ClCompile Include="Source\Cpu.cpp" />

@@ -5,10 +5,12 @@
 #include "GbaCore/Keypad.h"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -43,6 +45,29 @@ namespace Gba
 		// Receives messages the game logs through mGBA's debug registers.
 		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
 		bool RunUntilVBlank();
+
+		// The cartridge's battery-backed save memory, in the raw layout of a
+		// .sav file, which other emulators share.
+		SaveType GetSaveType() const { return m_Bus.Save.Type(); }
+		std::span<const uint8_t> SaveData() const { return m_Bus.Save.Data(); }
+		void LoadSaveData(std::span<const uint8_t> data) { m_Bus.Save.Load(data); }
+		// Whether the game has changed its save, or set its clock, since it was
+		// loaded or written.
+		bool SaveChanged() const { return m_Bus.Save.Changed() || m_Bus.Clock.Changed(); }
+		// Fill the save memory from a file, and the clock from the 16 bytes
+		// after it if the cartridge has one (mGBA's layout). False when the
+		// cartridge has no save memory or the file can't be read, which leaves
+		// the memory erased and the clock on the host's time.
+		bool LoadSaveFile(const std::filesystem::path& path);
+		// Write the save memory to a file, then the clock if there is one. It
+		// goes to a temporary file first, so a failed write keeps the old save.
+		bool WriteSaveFile(const std::filesystem::path& path);
+
+		// The cartridge's real-time clock, as Rtc describes.
+		bool HasClock() const { return m_Bus.Clock.Present(); }
+		std::array<uint8_t, 7> ClockDateTime() const { return m_Bus.Clock.DateTime(); }
+		// Where the clock gets the host time. Tests replace it.
+		void SetClockSource(std::function<std::chrono::system_clock::time_point()> now) { m_Bus.Clock.Now = std::move(now); }
 
 	private:
 		Bus m_Bus;

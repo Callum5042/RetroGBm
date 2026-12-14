@@ -170,6 +170,10 @@ private:
 	// The held GBA keys, as Gba::Key bits. The GBA thread applies them before each frame.
 	std::atomic<uint16_t> m_GbaKeys = 0;
 	void StartGbaThread();
+	// Where the GBA game's save memory is kept, as a raw .sav file.
+	std::filesystem::path m_GbaSavePath;
+	// Write the GBA save file if the game has changed its save memory.
+	void WriteGbaSave();
 	std::thread m_EmulatorThread;
 
 	// Input

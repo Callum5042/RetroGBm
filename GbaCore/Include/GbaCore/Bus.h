@@ -5,6 +5,7 @@
 #include "GbaCore/Dma.h"
 #include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
+#include "GbaCore/Rtc.h"
 #include "GbaCore/SaveMemory.h"
 #include "GbaCore/Timers.h"
 
@@ -21,6 +22,8 @@ namespace Gba
 		Ppu Video;
 		Apu Sound;
 		SaveMemory Save;
+		// The cartridge's clock, on its GPIO port, when it has one.
+		Rtc Clock;
 		Timers Timer;
 		MgbaDebug Debug;
 		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
@@ -97,6 +100,8 @@ namespace Gba
 		// The halfword at this offset into the ROM, or past its end, the
 		// halfword offset itself (GBATEK "GBA Cart Unused Memory").
 		uint16_t RomHalfword(uint32_t offset) const;
+		// Whether an address, before mirroring, reaches the cartridge's EEPROM.
+		bool IsEeprom(uint32_t address) const;
 		// What reads of unused addresses see: the prefetched opcodes.
 		uint32_t OpenBus() const;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);

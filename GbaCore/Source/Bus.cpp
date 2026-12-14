@@ -114,11 +114,20 @@ namespace Gba
 		}
 	}
 
+	bool Bus::IsEeprom(uint32_t address) const
+	{
+		// EEPROM takes the whole 0x0D region unless the ROM reaches into it,
+		// when only the top 256 bytes are left for it.
+		if (Save.Type() != SaveType::Eeprom || (address >> 24) != 0x0D) return false;
+		return m_Rom.size() <= 16 * 1024 * 1024 || address >= 0x0DFFFF00;
+	}
+
 	void Bus::LoadRom(std::vector<uint8_t> rom)
 	{
 		m_Rom = std::move(rom);
 		const auto header = ReadCartridgeHeader(m_Rom);
 		Save.Insert(header ? header->save_type : SaveType::None);
+		Clock.Insert(header && header->has_rtc);
 	}
 
 	void Bus::Reset()
@@ -128,6 +137,7 @@ namespace Gba
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		m_DmaLatch = 0;
 		Save.Reset();
+		Clock.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_SerialMode = 0;
 		m_Serial.fill(0);
@@ -179,6 +189,8 @@ namespace Gba
 		uint32_t source = channel.CurrentSource & ~(unit - 1);
 		uint32_t destination = channel.CurrentDestination & ~(unit - 1);
 		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
+		// The length of the first request a game sends tells the EEPROM size.
+		if (IsEeprom(destination)) Save.BeginEepromTransfer(count);
 
 		// DMA can't read the BIOS. There, and from an unreadable source, it
 		// repeats the last value DMA moved. Halfwords fill both halves of it.
@@ -252,6 +264,11 @@ namespace Gba
 	uint16_t Bus::RomHalfword(uint32_t offset) const
 	{
 		offset &= ~1u;
+		// A readable GPIO port covers the ROM under it.
+		if (Rtc::Contains(RomBase + offset))
+		{
+			if (const auto port = Clock.ReadPort(RomBase + offset)) return *port;
+		}
 		if (offset + 1 < m_Rom.size()) return static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
 		// Past the end the cartridge bus still holds the address it was sent.
 		return static_cast<uint16_t>(offset >> 1);
@@ -316,6 +333,8 @@ namespace Gba
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
 	{
+		// EEPROM only takes halfwords.
+		if (IsEeprom(address)) return true;
 		address = Mirror(address);
 		if (MgbaDebug::Contains(address)) Debug.WriteByte(address, value);
 		if (IsUnused(address) || IsReadOnly(address)) return true;
@@ -345,6 +364,7 @@ namespace Gba
 
 	std::optional<uint8_t> Bus::ReadByte(uint32_t address) const
 	{
+		if (IsEeprom(address)) return static_cast<uint8_t>(address & 1 ? 0 : Save.ReadEeprom());
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (SaveMemory::Contains(address)) return Save.Read(address);
@@ -361,6 +381,11 @@ namespace Gba
 
 	bool Bus::WriteHalfword(uint32_t address, uint16_t value)
 	{
+		if (IsEeprom(address))
+		{
+			Save.WriteEeprom(value);
+			return true;
+		}
 		address = Mirror(address);
 		if (address & 1)
 		{
@@ -373,6 +398,10 @@ namespace Gba
 		else if (MgbaDebug::Contains(address))
 		{
 			Debug.WriteHalfword(address, value);
+		}
+		else if (Rtc::Contains(address))
+		{
+			Clock.WritePort(address, value);
 		}
 		else if (IsUnused(address) || IsReadOnly(address))
 		{
@@ -620,6 +649,7 @@ namespace Gba
 
 	std::optional<uint16_t> Bus::ReadHalfword(uint32_t address) const
 	{
+		if (IsEeprom(address)) return Save.ReadEeprom();
 		address = Mirror(address);
 		if (address & 1)
 		{
@@ -664,6 +694,12 @@ namespace Gba
 
 	std::optional<uint32_t> Bus::ReadWord(uint32_t address) const
 	{
+		// A word is two halfword accesses to EEPROM, low half first.
+		if (IsEeprom(address))
+		{
+			const uint32_t low = Save.ReadEeprom();
+			return low | (uint32_t(Save.ReadEeprom()) << 16);
+		}
 		address = Mirror(address);
 		if (!CanReadWord(address))
 		{
@@ -712,8 +748,19 @@ namespace Gba
 
 	bool Bus::WriteWord(uint32_t address, uint32_t value)
 	{
+		if (IsEeprom(address))
+		{
+			Save.WriteEeprom(static_cast<uint16_t>(value));
+			Save.WriteEeprom(static_cast<uint16_t>(value >> 16));
+			return true;
+		}
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
+		if (Rtc::Contains(address))
+		{
+			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
+				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));
+		}
 		if (IsReadOnly(address)) return true;
 		if (IsUnused(address))
 		{

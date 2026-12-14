@@ -6,6 +6,7 @@
 #include <string>
 #include <filesystem>
 #include <chrono>
+#include <optional>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -234,10 +235,36 @@ bool Application::LoadGbaRom(const std::filesystem::path& file)
 	}
 
 	StopEmulator();
+
+	// Saves sit with the Game Boy battery saves, in the raw .sav layout other
+	// emulators use, so their saves can be copied in.
+	std::filesystem::path save_path = "RomData";
+	std::filesystem::create_directories(save_path);
+	save_path /= file.filename();
+	save_path += ".sav";
+	m_GbaSavePath = save_path;
+	if (gba->LoadSaveFile(m_GbaSavePath))
+	{
+		Logger::Info("Loaded GBA save: " + m_GbaSavePath.string());
+	}
+
 	m_GbaEmulator = std::move(gba);
 	++m_GameNumber;
 	StartGbaThread();
 	return true;
+}
+
+void Application::WriteGbaSave()
+{
+	if (!m_GbaEmulator || !m_GbaEmulator->SaveChanged())
+	{
+		return;
+	}
+
+	if (!m_GbaEmulator->WriteSaveFile(m_GbaSavePath))
+	{
+		Logger::Error("Failed to write GBA save: " + m_GbaSavePath.string());
+	}
 }
 
 void Application::StartGbaThread()
@@ -247,6 +274,8 @@ void Application::StartGbaThread()
 		using namespace std::chrono;
 		const auto period = duration_cast<steady_clock::duration>(duration<double>(Gba::Ppu::CyclesPerFrame / 16777216.0));
 		auto deadline = steady_clock::now();
+		// When the game first changed its save since the file was written.
+		std::optional<steady_clock::time_point> save_changed;
 		while (!stop.stop_requested())
 		{
 			m_GbaEmulator->SetKeys(m_GbaKeys.load());
@@ -254,6 +283,18 @@ void Application::StartGbaThread()
 			// Only publish snapshots. The next scanline can change the core's buffer.
 			m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
 				m_GbaEmulator->GetPC(), running, m_GbaEmulator->IsBlocked()));
+
+			// A game saves over several frames, so wait a second after the
+			// first change for it to finish before writing the file.
+			if (m_GbaEmulator->SaveChanged())
+			{
+				if (!save_changed) save_changed = steady_clock::now();
+				if (steady_clock::now() - *save_changed >= seconds(1))
+				{
+					WriteGbaSave();
+					save_changed.reset();
+				}
+			}
 			if (!running) break;
 			deadline += period;
 			std::this_thread::sleep_until(deadline);
@@ -274,6 +315,7 @@ void Application::RestartGba()
 void Application::StopEmulator()
 {
 	m_GbaThread = {};
+	WriteGbaSave();
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator.reset();
 

@@ -3,6 +3,9 @@
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
 #include <algorithm>
+#include <array>
+#include <chrono>
+#include <ctime>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -3255,6 +3258,593 @@ namespace GbaCoreTests
 			Assert::AreEqual(uint8_t(0x42), bus.ReadByte(0x0E007FFF).value());
 			bus.LoadRom(rom);
 			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E007FFF).value());
+		}
+
+		TEST_METHOD(SaveMemory_TracksChangesTheGameMakes)
+		{
+			Bus sram = FlashBus("SRAM_V113");
+			Assert::IsFalse(sram.Save.Changed());
+			Assert::IsTrue(sram.WriteByte(0x0E000010, 0x12));
+			Assert::IsTrue(sram.Save.Changed());
+			sram.Save.ClearChanged();
+			Assert::IsFalse(sram.Save.Changed());
+
+			// Flash commands that leave the data alone are not changes.
+			Bus flash = FlashBus("FLASH1M_V103");
+			SendFlashCommand(flash, 0x90);
+			SendFlashCommand(flash, 0xF0);
+			SendFlashCommand(flash, 0xB0);
+			Assert::IsTrue(flash.WriteByte(0x0E000000, 1));
+			Assert::IsFalse(flash.Save.Changed());
+
+			SendFlashCommand(flash, 0xA0);
+			Assert::IsTrue(flash.WriteByte(0x0E000010, 0x34));
+			Assert::IsTrue(flash.Save.Changed());
+			Assert::AreEqual(uint8_t(0x34), flash.Save.Data()[0x10010]);
+
+			flash.Save.ClearChanged();
+			SendFlashCommand(flash, 0x80);
+			SendFlashCommand(flash, 0x30, 0x0E000000);
+			Assert::IsTrue(flash.Save.Changed());
+
+			flash.Save.ClearChanged();
+			SendFlashCommand(flash, 0x80);
+			SendFlashCommand(flash, 0x10);
+			Assert::IsTrue(flash.Save.Changed());
+		}
+
+		TEST_METHOD(SaveMemory_LoadFillsFromTheStartAndLeavesTheRestErased)
+		{
+			Bus bus = FlashBus("FLASH512_V131");
+			Assert::IsTrue(bus.WriteByte(0x0E005555, 0xAA)); // Leaves the unlock sequence started.
+			const std::vector<uint8_t> partial = { 1, 2, 3 };
+			bus.Save.Load(partial);
+			Assert::AreEqual(size_t(64 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(3), bus.ReadByte(0x0E000002).value());
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000003).value());
+			Assert::IsFalse(bus.Save.Changed());
+
+			// A longer file fills the memory and the rest is ignored.
+			std::vector<uint8_t> longer(64 * 1024 + 16, 0x5A);
+			bus.Save.Load(longer);
+			Assert::AreEqual(size_t(64 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0x5A), bus.ReadByte(0x0E00FFFF).value());
+
+			// Loading into a cartridge with no save memory does nothing.
+			Bus none = FlashBus("NONE");
+			none.Save.Load(partial);
+			Assert::IsTrue(none.Save.Data().empty());
+			Assert::AreEqual(uint8_t(0xFF), none.ReadByte(0x0E000000).value());
+		}
+
+		static std::vector<uint8_t> RomWithLibrary(const char* library)
+		{
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, library, std::strlen(library));
+			return rom;
+		}
+
+		static std::filesystem::path TemporarySavePath(std::wstring_view name)
+		{
+			auto path = std::filesystem::temp_directory_path() / std::format(L"RetroGBm-{}.sav", name);
+			std::filesystem::remove(path);
+			return path;
+		}
+
+		TEST_METHOD(GbaEmulator_SaveFileRoundTripsAndClearsChanged)
+		{
+			const auto path = TemporarySavePath(L"RoundTrip");
+			std::vector<uint8_t> data(128 * 1024);
+			for (size_t i = 0; i < data.size(); ++i) data[i] = static_cast<uint8_t>(i * 7);
+
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("FLASH1M_V103")));
+			Assert::IsTrue(emulator.GetSaveType() == SaveType::Flash128);
+			// No file yet: the memory stays erased.
+			Assert::IsFalse(emulator.LoadSaveFile(path));
+			Assert::AreEqual(uint8_t(0xFF), emulator.SaveData()[0]);
+
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::IsFalse(emulator.SaveChanged());
+			Assert::AreEqual(uintmax_t(data.size()), std::filesystem::file_size(path));
+			Assert::IsFalse(std::filesystem::exists(std::filesystem::path(path) += ".tmp"));
+
+			// A new session reads it back, and a restart keeps it.
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(RomWithLibrary("FLASH1M_V103")));
+			Assert::IsTrue(next.LoadSaveFile(path));
+			next.Restart();
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			Assert::IsFalse(next.SaveChanged());
+
+			// Writing again replaces the old file.
+			data[0] = 0x42;
+			next.LoadSaveData(data);
+			Assert::IsTrue(next.WriteSaveFile(path));
+			std::ifstream file(path, std::ios::binary);
+			Assert::AreEqual(0x42, file.get());
+			file.close();
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(GbaEmulator_NoSaveMemoryReadsAndWritesNoFile)
+		{
+			const auto path = TemporarySavePath(L"NoSave");
+			std::ofstream(path, std::ios::binary).put(0x12);
+
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			Assert::IsFalse(emulator.LoadSaveFile(path));
+			std::filesystem::remove(path);
+			Assert::IsFalse(emulator.WriteSaveFile(path));
+			Assert::IsFalse(std::filesystem::exists(path));
+		}
+
+		static void SendEepromBits(Bus& bus, uint64_t bits, int count, uint32_t address = 0x0D000000)
+		{
+			for (int i = count - 1; i >= 0; --i)
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>((bits >> i) & 1)));
+			}
+		}
+
+		static void WriteEepromBlock(Bus& bus, int addressBits, uint32_t block, uint64_t data, uint32_t address = 0x0D000000)
+		{
+			SendEepromBits(bus, 0b10, 2, address);
+			SendEepromBits(bus, block, addressBits, address);
+			SendEepromBits(bus, data, 64, address);
+			SendEepromBits(bus, 0, 1, address);
+		}
+
+		static uint64_t ReadEepromBlock(Bus& bus, int addressBits, uint32_t block, uint32_t address = 0x0D000000)
+		{
+			SendEepromBits(bus, 0b11, 2, address);
+			SendEepromBits(bus, block, addressBits, address);
+			SendEepromBits(bus, 0, 1, address);
+			// 4 unused bits come first, then the block's 64 bits.
+			for (int i = 0; i < 4; ++i) Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(address).value()));
+			uint64_t data = 0;
+			for (int i = 0; i < 64; ++i) data = (data << 1) | bus.ReadHalfword(address).value();
+			return data;
+		}
+
+		TEST_METHOD(Eeprom_512BytesWritesAndReadsBlocksBitByBit)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			Assert::IsTrue(bus.Save.Type() == SaveType::Eeprom);
+			// The size is unknown until a request's length shows it.
+			Assert::IsTrue(bus.Save.Data().empty());
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Capacity());
+			bus.Save.BeginEepromTransfer(73);
+			Assert::AreEqual(size_t(512), bus.Save.Data().size());
+
+			// Idle zeros before a request are ignored.
+			SendEepromBits(bus, 0, 3);
+			WriteEepromBlock(bus, 6, 5, 0x0123456789ABCDEF);
+			Assert::IsTrue(bus.Save.Changed());
+			// Writes finish at once: the status reads ready.
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			const auto data = bus.Save.Data();
+			Assert::AreEqual(uint8_t(0x01), data[5 * 8]);
+			Assert::AreEqual(uint8_t(0xEF), data[5 * 8 + 7]);
+			Assert::AreEqual(uint8_t(0xFF), data[4 * 8 + 7]);
+
+			// Anywhere in 0x0D reaches it, and the reply ends in ready bits.
+			Assert::AreEqual(0x0123456789ABCDEFull, ReadEepromBlock(bus, 6, 5, 0x0DABCDE0));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			Assert::AreEqual(0xFFFFFFFFFFFFFFFFull, ReadEepromBlock(bus, 6, 63));
+
+			// Bytes don't reach it. A restart drops a half-sent request and keeps the data.
+			Assert::IsTrue(bus.WriteByte(0x0D000000, 1));
+			SendEepromBits(bus, 0b10, 2);
+			bus.Reset();
+			Assert::AreEqual(0x0123456789ABCDEFull, ReadEepromBlock(bus, 6, 5));
+		}
+
+		TEST_METHOD(Eeprom_8KBUsesTheLow10Of14AddressBits)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			bus.Save.BeginEepromTransfer(17);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+			// Once known, later lengths don't change the size.
+			bus.Save.BeginEepromTransfer(9);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+
+			WriteEepromBlock(bus, 14, 0x3FFF, 0xFEDCBA9876543210);
+			Assert::AreEqual(uint8_t(0xFE), bus.Save.Data()[0x3FF * 8]);
+			Assert::AreEqual(0xFEDCBA9876543210ull, ReadEepromBlock(bus, 14, 0x03FF));
+		}
+
+		TEST_METHOD(Eeprom_WithoutAnyLengthToGoByAssumes512Bytes)
+		{
+			Bus bus = FlashBus("EEPROM_V122");
+			WriteEepromBlock(bus, 6, 1, 0x1122334455667788);
+			Assert::AreEqual(size_t(512), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0x11), bus.Save.Data()[8]);
+		}
+
+		TEST_METHOD(Eeprom_Dma3RequestLengthSetsTheSize)
+		{
+			Bus bus = FlashBus("EEPROM_V124");
+			// A write request for block 2 as DMA3 sends it, one halfword per bit.
+			std::vector<uint16_t> request = { 1, 0 };
+			for (int i = 13; i >= 0; --i) request.push_back((2 >> i) & 1);
+			for (int i = 63; i >= 0; --i) request.push_back(static_cast<uint16_t>((0xA5A5A5A55A5A5A5Aull >> i) & 1));
+			request.push_back(0);
+			Assert::AreEqual(size_t(81), request.size());
+			for (size_t i = 0; i < request.size(); ++i) Assert::IsTrue(bus.WriteHalfword(0x02000000 + 2 * uint32_t(i), request[i]));
+
+			const auto dma3 = [&bus](uint32_t source, uint32_t destination, uint16_t count)
+			{
+				Assert::IsTrue(bus.WriteWord(0x040000D4, source));
+				Assert::IsTrue(bus.WriteWord(0x040000D8, destination));
+				Assert::IsTrue(bus.WriteHalfword(0x040000DC, count));
+				Assert::IsTrue(bus.WriteHalfword(0x040000DE, 0x8000)); // Now, halfwords, both incrementing
+			};
+			dma3(0x02000000, 0x0D000000, 81);
+			Assert::AreEqual(size_t(8 * 1024), bus.Save.Data().size());
+			Assert::AreEqual(uint8_t(0xA5), bus.Save.Data()[2 * 8]);
+
+			// Read it back the same way: a 17-bit request, then 68 halfwords.
+			std::vector<uint16_t> read = { 1, 1 };
+			for (int i = 13; i >= 0; --i) read.push_back((2 >> i) & 1);
+			read.push_back(0);
+			for (size_t i = 0; i < read.size(); ++i) Assert::IsTrue(bus.WriteHalfword(0x02001000 + 2 * uint32_t(i), read[i]));
+			dma3(0x02001000, 0x0D000000, 17);
+			dma3(0x0D000000, 0x02002000, 68);
+			uint64_t data = 0;
+			for (uint32_t i = 4; i < 68; ++i) data = (data << 1) | bus.ReadHalfword(0x02002000 + 2 * i).value();
+			Assert::AreEqual(0xA5A5A5A55A5A5A5Aull, data);
+		}
+
+		TEST_METHOD(Eeprom_LargeRomsLeaveOnlyTheTop256BytesOf0x0D)
+		{
+			std::vector<uint8_t> rom(16 * 1024 * 1024 + 0x200);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, "EEPROM_V124", 11);
+			rom[16 * 1024 * 1024] = 0x34;
+			Bus bus;
+			bus.LoadRom(rom);
+			Assert::AreEqual(0x34u, uint32_t(bus.ReadHalfword(0x0D000000).value()));
+			WriteEepromBlock(bus, 6, 0, 0x8000000000000001, 0x0DFFFF00);
+			Assert::AreEqual(0x8000000000000001ull, ReadEepromBlock(bus, 6, 0, 0x0DFFFFFE));
+		}
+
+		TEST_METHOD(Eeprom_SaveFileSetsTheSize)
+		{
+			Bus small = FlashBus("EEPROM_V124");
+			std::vector<uint8_t> data(512, 0x00);
+			data[8] = 0x80;
+			small.Save.Load(data);
+			Assert::AreEqual(size_t(512), small.Save.Data().size());
+			Assert::AreEqual(0x8000000000000000ull, ReadEepromBlock(small, 6, 1));
+
+			Bus large = FlashBus("EEPROM_V124");
+			data.resize(8 * 1024, 0x11);
+			large.Save.Load(data);
+			Assert::AreEqual(size_t(8 * 1024), large.Save.Data().size());
+			Assert::AreEqual(0x1111111111111111ull, ReadEepromBlock(large, 14, 1023));
+
+			// No file data leaves the size to the game.
+			Bus none = FlashBus("EEPROM_V124");
+			none.Save.Load({});
+			Assert::IsTrue(none.Save.Data().empty());
+		}
+
+		TEST_METHOD(GbaEmulator_EepromSaveFileKeepsItsSize)
+		{
+			const auto path = TemporarySavePath(L"Eeprom");
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("EEPROM_V124")));
+			// Nothing to write until the size is known.
+			Assert::IsFalse(emulator.WriteSaveFile(path));
+			Assert::IsFalse(std::filesystem::exists(path));
+
+			std::vector<uint8_t> data(8 * 1024, 0x5A);
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(8 * 1024), std::filesystem::file_size(path));
+
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(RomWithLibrary("EEPROM_V124")));
+			Assert::IsTrue(next.LoadSaveFile(path));
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			std::filesystem::remove(path);
+		}
+
+		static std::vector<uint8_t> ClockRom(const char* save = "FLASH1M_V103")
+		{
+			std::vector<uint8_t> rom(0x200);
+			rom[0xC4] = 0xCD;
+			rom[0xC5] = 0xAB;
+			std::memcpy(rom.data() + 0x100, save, std::strlen(save));
+			std::memcpy(rom.data() + 0x120, "SIIRTC_V001", 11);
+			return rom;
+		}
+
+		// 2024-01-15 12:00:00 UTC, away from any daylight saving change.
+		static std::chrono::system_clock::time_point ClockTime(int64_t seconds = 0)
+		{
+			return std::chrono::system_clock::from_time_t(static_cast<std::time_t>(1705320000 + seconds));
+		}
+
+		static Bus ClockBus(int64_t* seconds)
+		{
+			Bus bus;
+			bus.LoadRom(ClockRom());
+			bus.Clock.Now = [seconds] { return ClockTime(*seconds); };
+			return bus;
+		}
+
+		// Drives the clock's pins as games do: SCK is bit 0, SIO bit 1, CS bit 2.
+		struct RtcPins
+		{
+			Bus& bus;
+			void Pins(uint16_t pins) { Assert::IsTrue(bus.WriteHalfword(0x080000C4, pins)); }
+			void Begin()
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x080000C8, 1));
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 7));
+				Pins(1);
+				Pins(5);
+			}
+			void End() { Pins(1); }
+			void Send(uint8_t value)
+			{
+				for (int i = 0; i < 8; ++i)
+				{
+					const uint16_t sio = static_cast<uint16_t>(((value >> i) & 1) << 1);
+					Pins(4 | sio);
+					Pins(5 | sio);
+				}
+			}
+			uint8_t Receive()
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 5)); // SIO is the chip's
+				uint8_t value = 0;
+				for (int i = 0; i < 8; ++i)
+				{
+					Pins(4);
+					Pins(5);
+					value |= static_cast<uint8_t>(((bus.ReadHalfword(0x080000C4).value() >> 1) & 1) << i);
+				}
+				Assert::IsTrue(bus.WriteHalfword(0x080000C6, 7));
+				return value;
+			}
+			std::array<uint8_t, 7> ReadDateTime()
+			{
+				Begin();
+				Send(0xA6);
+				std::array<uint8_t, 7> time = {};
+				for (auto& byte : time) byte = Receive();
+				End();
+				return time;
+			}
+			void Command(uint8_t command, std::initializer_list<uint8_t> bytes = {})
+			{
+				Begin();
+				Send(command);
+				for (uint8_t byte : bytes) Send(byte);
+				End();
+			}
+			uint8_t ReadControl()
+			{
+				Begin();
+				Send(0xC6);
+				const uint8_t value = Receive();
+				End();
+				return value;
+			}
+		};
+
+		static uint8_t Bcd(int value) { return static_cast<uint8_t>((value / 10) << 4 | (value % 10)); }
+
+		TEST_METHOD(Rtc_ReadsTheHostsLocalTimeInBcd)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			Assert::IsTrue(bus.Clock.Present());
+			const std::time_t unix = std::chrono::system_clock::to_time_t(ClockTime());
+			std::tm local = {};
+			localtime_s(&local, &unix);
+			const std::array<uint8_t, 7> expected = {
+				Bcd(local.tm_year - 100), Bcd(local.tm_mon + 1), Bcd(local.tm_mday), Bcd(local.tm_wday),
+				Bcd(local.tm_hour), Bcd(local.tm_min), Bcd(local.tm_sec) };
+
+			RtcPins rtc{ bus };
+			Assert::IsTrue(expected == rtc.ReadDateTime());
+			Assert::AreEqual(0x40u, uint32_t(rtc.ReadControl()));
+
+			// The time command gives the last three.
+			rtc.Begin();
+			rtc.Send(0xE6);
+			for (int i = 4; i < 7; ++i) Assert::AreEqual(uint32_t(expected[i]), uint32_t(rtc.Receive()));
+			rtc.End();
+		}
+
+		TEST_METHOD(Rtc_GameSetsTheTimeAndItKeepsRunning)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			// 2024-02-29 13:45:30. The weekday sent is ignored: it's a Thursday.
+			rtc.Command(0x26, { 0x24, 0x02, 0x29, 0x00, 0x13, 0x45, 0x30 });
+			Assert::IsTrue(bus.Clock.Changed());
+			const std::array<uint8_t, 7> set = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30 };
+			Assert::IsTrue(set == rtc.ReadDateTime());
+
+			seconds = 90;
+			const std::array<uint8_t, 7> later = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x47, 0x00 };
+			Assert::IsTrue(later == rtc.ReadDateTime());
+
+			// The time command keeps the date. Invalid times are ignored.
+			rtc.Command(0x66, { 0x23, 0x59, 0x58 });
+			rtc.Command(0x26, { 0x24, 0x13, 0x01, 0x00, 0x00, 0x00, 0x00 });
+			rtc.Command(0x26, { 0x23, 0x02, 0x29, 0x00, 0x00, 0x00, 0x00 });
+			seconds = 93;
+			const std::array<uint8_t, 7> midnight = { 0x24, 0x03, 0x01, 0x05, 0x00, 0x00, 0x01 };
+			Assert::IsTrue(midnight == rtc.ReadDateTime());
+		}
+
+		TEST_METHOD(Rtc_ControlPicks12Or24HourModeAndResetClearsIt)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			rtc.Command(0x26, { 0x24, 0x01, 0x15, 0x00, 0x13, 0x00, 0x00 });
+
+			// Bit 7 is the chip's power flag, which writes can't set.
+			rtc.Command(0x46, { 0x80 });
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+			Assert::AreEqual(0x01u, uint32_t(rtc.ReadDateTime()[4]));
+			rtc.Command(0x46, { 0x40 });
+			Assert::AreEqual(0x13u, uint32_t(rtc.ReadDateTime()[4]));
+
+			// Reset clears the control register and, as in mGBA, keeps the time.
+			rtc.Command(0x06);
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+			Assert::AreEqual(0x15u, uint32_t(rtc.ReadDateTime()[2]));
+
+			// Bytes that aren't commands do nothing.
+			rtc.Command(0x27, { 0x00 });
+			Assert::AreEqual(0u, uint32_t(rtc.ReadControl()));
+		}
+
+		TEST_METHOD(Rtc_PortReadsAsRomUntilMadeReadable)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x080000C6, 5));
+			Assert::IsTrue(bus.WriteHalfword(0x080000C4, 0xF));
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// Readable: data shows the driven pins, direction reads back. A word
+			// store sets data and direction together.
+			Assert::IsTrue(bus.WriteWord(0x080000C8, 1));
+			Assert::AreEqual(5u, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+			Assert::AreEqual(5u, uint32_t(bus.ReadHalfword(0x080000C6).value()));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x080000C8).value()));
+			Assert::IsTrue(bus.WriteWord(0x080000C4, 0x00070001));
+			Assert::AreEqual(7u, uint32_t(bus.ReadHalfword(0x080000C6).value()));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// A restart makes it unreadable again.
+			bus.Reset();
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x080000C4).value()));
+
+			// A cartridge without a clock has no port.
+			std::vector<uint8_t> rom = ClockRom();
+			std::fill_n(rom.begin() + 0x120, 11, uint8_t(0));
+			Bus plain;
+			plain.LoadRom(rom);
+			Assert::IsFalse(plain.Clock.Present());
+			Assert::IsTrue(plain.WriteHalfword(0x080000C8, 1));
+			Assert::AreEqual(0xABCDu, uint32_t(plain.ReadHalfword(0x080000C4).value()));
+		}
+
+		TEST_METHOD(Rtc_SaveKeepsMgbasLayoutAndCatchesUpOnLoad)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			RtcPins rtc{ bus };
+			rtc.Command(0x26, { 0x24, 0x02, 0x29, 0x00, 0x13, 0x45, 0x30 });
+			rtc.Command(0x46, { 0x00 });
+			const auto saved = bus.Clock.Save();
+			// The time with a 24-hour hour, the control byte, then the Unix time.
+			const std::array<uint8_t, 8> time = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30, 0x00 };
+			Assert::IsTrue(std::equal(time.begin(), time.end(), saved.begin()));
+			uint64_t unix = 0;
+			for (int i = 0; i < 8; ++i) unix |= uint64_t(saved[8 + i]) << (8 * i);
+			Assert::AreEqual(uint64_t(1705320000), unix);
+
+			// A day and a minute later, the loaded clock has run on.
+			int64_t later = 24 * 60 * 60 + 60;
+			Bus next = ClockBus(&later);
+			next.Clock.Load(saved);
+			Assert::IsFalse(next.Clock.Changed());
+			Assert::AreEqual(0u, uint32_t(next.Clock.Control()));
+			RtcPins{ next }.Command(0x46, { 0x40 });
+			const std::array<uint8_t, 7> expected = { 0x24, 0x03, 0x01, 0x05, 0x13, 0x46, 0x30 };
+			Assert::IsTrue(expected == next.Clock.DateTime());
+		}
+
+		TEST_METHOD(Rtc_IgnoresShortOrInvalidSavesAndFlashGbxControl)
+		{
+			int64_t seconds = 0;
+			Bus bus = ClockBus(&seconds);
+			const auto host = bus.Clock.DateTime();
+			std::array<uint8_t, 16> data = { 0x24, 0x13, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00 };
+			bus.Clock.Load(data);
+			Assert::IsTrue(host == bus.Clock.DateTime());
+			bus.Clock.Load(std::span(data).first(15));
+			Assert::IsTrue(host == bus.Clock.DateTime());
+
+			// A control byte of 1 is FlashGBX's filler and keeps 24-hour mode.
+			data = bus.Clock.Save();
+			data[7] = 1;
+			bus.Clock.Load(data);
+			Assert::AreEqual(0x40u, uint32_t(bus.Clock.Control()));
+		}
+
+		TEST_METHOD(GbaEmulator_SaveFileCarriesTheClockAfterTheData)
+		{
+			const auto path = TemporarySavePath(L"Clock");
+			int64_t seconds = 0;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ClockRom()));
+			Assert::IsTrue(emulator.HasClock());
+			emulator.SetClockSource([&seconds] { return ClockTime(seconds); });
+			std::vector<uint8_t> data(128 * 1024, 0x42);
+			emulator.LoadSaveData(data);
+			Assert::IsTrue(emulator.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(128 * 1024 + 16), std::filesystem::file_size(path));
+			{
+				// The clock follows the data: the time now, 24-hour mode, then the Unix time.
+				std::ifstream file(path, std::ios::binary);
+				file.seekg(128 * 1024);
+				std::array<char, 16> clock = {};
+				file.read(clock.data(), clock.size());
+				const auto now = emulator.ClockDateTime();
+				Assert::IsTrue(std::equal(now.begin(), now.end(), clock.begin(), [](uint8_t a, char b) { return a == uint8_t(b); }));
+				Assert::AreEqual(0x40, int(clock[7]));
+			}
+			{
+				// Put 2024-02-29 13:45:30 in it, taken at the test's host time.
+				std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+				file.seekp(128 * 1024);
+				const std::array<char, 7> time = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x45, 0x30 };
+				file.write(time.data(), time.size());
+			}
+
+			// Reopened an hour later, the save loads and the clock has run on an hour.
+			int64_t later = 3600;
+			GbaEmulator next;
+			Assert::IsTrue(next.LoadRom(ClockRom()));
+			next.SetClockSource([&later] { return ClockTime(later); });
+			Assert::IsTrue(next.LoadSaveFile(path));
+			Assert::IsTrue(std::ranges::equal(data, next.SaveData()));
+			const std::array<uint8_t, 7> expected = { 0x24, 0x02, 0x29, 0x04, 0x14, 0x45, 0x30 };
+			Assert::IsTrue(expected == next.ClockDateTime());
+			Assert::IsFalse(next.SaveChanged());
+
+			// EEPROM keeps its small size with a clock after it.
+			GbaEmulator eeprom;
+			Assert::IsTrue(eeprom.LoadRom(ClockRom("EEPROM_V124")));
+			eeprom.LoadSaveData(std::vector<uint8_t>(512, 0));
+			Assert::IsTrue(eeprom.WriteSaveFile(path));
+			Assert::AreEqual(uintmax_t(512 + 16), std::filesystem::file_size(path));
+			GbaEmulator eepromNext;
+			Assert::IsTrue(eepromNext.LoadRom(ClockRom("EEPROM_V124")));
+			Assert::IsTrue(eepromNext.LoadSaveFile(path));
+			Assert::AreEqual(size_t(512), eepromNext.SaveData().size());
+
+			// A file with no clock after it still loads, and the clock follows the host.
+			std::filesystem::resize_file(path, 512);
+			GbaEmulator noClock;
+			Assert::IsTrue(noClock.LoadRom(ClockRom("EEPROM_V124")));
+			Assert::IsTrue(noClock.LoadSaveFile(path));
+			std::filesystem::remove(path);
 		}
 
 		TEST_METHOD(Bus_SaveTypeComesFromTheRomAndEmptySaveMemoryReadsErased)
