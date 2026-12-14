@@ -300,6 +300,33 @@ namespace GbaCoreTests
 			VerifyThumbSection(L"shift", 0x38A);
 		}
 
+		TEST_METHOD(ThumbGba_PassesArithmeticChecks100Through121)
+		{
+			VerifyThumbSection(L"arithmetic", 0x53C);
+		}
+
+		TEST_METHOD(Execute_ThumbStackAdjustAndMultiplyKeepOrSetFlags)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.StackPointer = 0x03007F00;
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xB001)); // ADD sp, #4
+			Assert::AreEqual(0x03007F04u, cpu.StackPointer);
+			Assert::IsTrue(cpu.Execute(bus, 0xB0FF)); // SUB sp, #508
+			Assert::AreEqual(0x03007F04u - 508, cpu.StackPointer);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 7;
+			cpu.Registers[1] = static_cast<uint32_t>(-3);
+			Assert::IsTrue(cpu.Execute(bus, 0x4348)); // MUL r0, r1
+			Assert::AreEqual(static_cast<uint32_t>(-21), cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Execute_ThumbAluUsesShifterCarryAndSignedOverflow)
 		{
 			Cpu cpu;

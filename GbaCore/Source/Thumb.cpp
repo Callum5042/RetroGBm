@@ -96,6 +96,14 @@ namespace Gba::Op
 		return std::nullopt;
 	}
 
+	void ThumbAdjustStack(Cpu& cpu, uint16_t opcode)
+	{
+		// THUMB 13: ADD SP, #+/-imm7 << 2, without changing flags.
+		const uint32_t offset = (opcode & 0x7F) * 4;
+		cpu.StackPointer += (opcode & 0x80) ? 0 - offset : offset;
+		cpu.ProgramCounter += 2;
+	}
+
 	bool ThumbConditionalBranch(Cpu& cpu, uint16_t opcode)
 	{
 		// THUMB 16: condition 1110 is undefined and 1111 encodes SWI.

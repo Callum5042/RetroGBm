@@ -156,6 +156,11 @@ namespace Gba
 			Op::ThumbLoadAddress(*this, opcode);
 			return true;
 		}
+		if ((opcode & 0xFF00) == 0xB000)
+		{
+			Op::ThumbAdjustStack(*this, opcode);
+			return true;
+		}
 		if ((opcode & 0xF000) == 0xD000)
 		{
 			return Op::ThumbConditionalBranch(*this, opcode);
