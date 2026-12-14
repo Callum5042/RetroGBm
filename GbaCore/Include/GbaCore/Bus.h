@@ -72,6 +72,14 @@ namespace Gba
 		// The last value DMA moved, shared by the channels.
 		uint32_t m_DmaLatch = 0;
 		uint16_t m_SerialMode = 0;
+		// SIODATA32 (or SIOMULTI0-3), SIOCNT and SIODATA8 at 0x04000120-0x0400012B.
+		std::array<uint16_t, 6> m_Serial = {};
+		// JOYCNT at 0x04000140, then JOY_RECV, JOY_TRANS and JOYSTAT at 0x04000150-0x04000159.
+		uint16_t m_JoyControl = 0;
+		std::array<uint16_t, 5> m_Joybus = {};
+		uint16_t m_KeyControl = 0;
+		uint16_t m_WaitControl = 0;
+		uint8_t m_PostBoot = 1; // The BIOS sets POSTFLG once it has booted
 		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
@@ -92,6 +100,10 @@ namespace Gba
 		// I/O register halfwords, at a known even address. A read of nullopt
 		// sees the open bus.
 		void WriteIo(uint32_t address, uint16_t value);
+		// A byte store to an I/O register, which keeps the register's other byte.
+		void WriteIoByte(uint32_t address, uint8_t value);
+		// What an I/O register holds, write-only bits included.
+		uint16_t IoLatch(uint32_t address) const;
 		std::optional<uint16_t> ReadIo(uint32_t address) const;
 		// Whether a word store to an already mirrored address is supported.
 		bool CanWriteWord(uint32_t address) const;

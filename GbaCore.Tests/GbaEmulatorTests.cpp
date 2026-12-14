@@ -2999,5 +2999,101 @@ namespace GbaCoreTests
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000130).value()));
 		}
 
+		TEST_METHOD(Bus_ByteStoresToIoRegistersKeepTheOtherByte)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 0x1234));
+			Assert::IsTrue(bus.WriteByte(0x04000001, 0xAB));
+			Assert::AreEqual(0xAB34u, uint32_t(bus.ReadHalfword(0x04000000).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000208, 1));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000208).value()));
+
+			// Write-only registers keep the byte they were last given.
+			Assert::IsTrue(bus.WriteHalfword(0x04000010, 0x0155));
+			Assert::IsTrue(bus.WriteByte(0x04000010, 0x22));
+			Assert::AreEqual(0x0122u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::IsTrue(bus.WriteWord(0x040000D4, 0x02001234));
+			Assert::IsTrue(bus.WriteByte(0x040000D7, 0x03));
+			Assert::AreEqual(0x03001234u, bus.Dma(3).Source);
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0x80));
+			Assert::IsTrue(bus.WriteHalfword(0x04000064, 0x0456));
+			Assert::IsTrue(bus.WriteByte(0x04000065, 0x84));
+			Assert::IsTrue(bus.WriteByte(0x04000064, 0x78));
+			Assert::AreEqual(0x8478u, uint32_t(bus.Sound.Written(0x04000064)));
+
+			// A byte store to IF acknowledges only the bits it sets.
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			bus.Tick(Ppu::CyclesPerLine * Display::Height);
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000203, 0xFF));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000202, 1));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// VCOUNT stays read-only.
+			const uint16_t line = bus.ReadHalfword(0x04000006).value();
+			Assert::IsTrue(bus.WriteByte(0x04000006, 0x55));
+			Assert::AreEqual(uint32_t(line), uint32_t(bus.ReadHalfword(0x04000006).value()));
+		}
+
+		TEST_METHOD(Bus_SystemControlRegistersReadBackAndHaltcntHalts)
+		{
+			Bus bus;
+			// WAITCNT bit 15 is read-only and clear for a GBA cartridge.
+			Assert::IsTrue(bus.WriteHalfword(0x04000204, 0xFFFF));
+			Assert::AreEqual(0x5FFFu, uint32_t(bus.ReadHalfword(0x04000204).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000132, 0xFFFF));
+			Assert::AreEqual(0xC3FFu, uint32_t(bus.ReadHalfword(0x04000132).value()));
+
+			// POSTFLG is set once the BIOS has booted.
+			Assert::AreEqual(1u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000300, 0));
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsFalse(bus.IsHalted());
+
+			// HALTCNT halts until an enabled interrupt is requested.
+			Assert::IsTrue(bus.WriteByte(0x04000301, 0));
+			Assert::IsTrue(bus.IsHalted());
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::IsFalse(bus.IsHalted());
+
+			bus.Reset();
+			Assert::AreEqual(1u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000204).value()));
+		}
+
+		TEST_METHOD(Bus_SerialRegistersReadBackAndANormalTransferFinishesAlone)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x04000120, 0x89ABCDEF));
+			Assert::AreEqual(0x89ABCDEFu, bus.ReadWord(0x04000120).value());
+			Assert::IsTrue(bus.WriteHalfword(0x0400012A, 0x0042));
+			Assert::AreEqual(0x42u, uint32_t(bus.ReadHalfword(0x0400012A).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000140, 0xFFFF));
+			Assert::AreEqual(0x47u, uint32_t(bus.ReadHalfword(0x04000140).value()));
+			Assert::IsTrue(bus.WriteWord(0x04000154, 0x12345678));
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x04000154).value());
+
+			// With no cable, a normal mode transfer on the internal clock
+			// finishes at once and requests the serial IRQ.
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x4081));
+			Assert::AreEqual(0x4001u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::AreEqual(0x80u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// An external clock or multi-player mode waits for the other side.
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0x80));
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x4080));
+			Assert::AreEqual(0x4080u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x6081));
+			Assert::AreEqual(0x6081u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+		}
+
 	};
 }

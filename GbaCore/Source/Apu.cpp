@@ -69,6 +69,13 @@ namespace Gba
 		m_Registers[(address - Base) / 2] = value;
 	}
 
+	uint16_t Apu::Written(uint32_t address) const
+	{
+		if (address >= Fifo) return 0;
+		if (address >= WaveRam) return CpuWaveBank()[(address - WaveRam) / 2];
+		return m_Registers[(address - Base) / 2];
+	}
+
 	std::optional<uint16_t> Apu::ReadHalfword(uint32_t address) const
 	{
 		if (address >= Fifo) return std::nullopt;
