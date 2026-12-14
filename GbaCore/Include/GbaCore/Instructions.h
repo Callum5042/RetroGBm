@@ -22,9 +22,10 @@ namespace Gba::Op
 	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode);
 	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode);
 	void ThumbLoadAddress(Cpu& cpu, uint16_t opcode);
-	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode);
-	bool Push(Cpu& cpu, Bus& bus, uint16_t registers);
-	bool Pop(Cpu& cpu, Bus& bus, uint16_t registers);
+	bool SingleDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
+	bool HalfwordTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
+	bool Swap(Cpu& cpu, Bus& bus, uint32_t opcode);
+	bool BlockDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode);
 	void Branch(Cpu& cpu, uint32_t opcode);
 	void BranchWithLink(Cpu& cpu, uint32_t opcode);
 

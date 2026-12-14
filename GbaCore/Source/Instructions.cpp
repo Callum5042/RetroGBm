@@ -298,63 +298,174 @@ namespace Gba::Op
 		return true;
 	}
 
-	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode)
+	bool SingleDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode)
 	{
-		const uint32_t offset = (opcode & (1u << 22))
+		const bool registerOffset = (opcode & (1u << 25)) != 0;
+		const bool preIndex = (opcode & (1u << 24)) != 0;
+		const bool add = (opcode & (1u << 23)) != 0;
+		const bool byte = (opcode & (1u << 22)) != 0;
+		const bool writeBack = !preIndex || (opcode & (1u << 21));
+		const bool load = (opcode & (1u << 20)) != 0;
+		const uint8_t rn = (opcode >> 16) & 15;
+		const uint8_t rd = (opcode >> 12) & 15;
+
+		// Address offsets allow only immediate shifts. Bit 4 selects an
+		// undefined encoding when the offset comes from a register.
+		if (registerOffset && ((opcode & 0x10) || (opcode & 15) == 15)) return false;
+		if ((writeBack && rn == 15) || (byte && rd == 15)) return false;
+
+		const uint32_t base = Operand(cpu, rn);
+		const uint32_t offset = registerOffset ? ShiftRegister(cpu, opcode).value : opcode & 0xFFF;
+		const uint32_t updated = add ? base + offset : base - offset;
+		const uint32_t address = preIndex ? updated : base;
+		if (load)
+		{
+			const auto value = bus.ReadArmData(address, byte, cpu.ProgramCounter);
+			if (!value) return false;
+			cpu.SetRegister(rd, *value);
+		}
+		else
+		{
+			// STR reads the original register before writeback. PC is read
+			// one cycle later than it is for address calculation.
+			const uint32_t value = rd == 15 ? cpu.ProgramCounter + 12 : cpu.GetRegister(rd);
+			const bool written = byte ? bus.WriteByte(address, static_cast<uint8_t>(value))
+				: bus.WriteWord(address & ~3u, value);
+			if (!written) return false;
+		}
+
+		// On ARM7 the loaded value wins when Rd and Rn are the same.
+		if (writeBack && !(load && rd == rn)) cpu.SetRegister(rn, updated);
+		if (!(load && rd == 15)) cpu.ProgramCounter += 4;
+		return true;
+	}
+
+	bool Swap(Cpu& cpu, Bus& bus, uint32_t opcode)
+	{
+		const bool byte = (opcode & (1u << 22)) != 0;
+		const uint8_t rn = (opcode >> 16) & 15;
+		const uint8_t rd = (opcode >> 12) & 15;
+		const uint8_t rm = opcode & 15;
+		if (rn == 15 || rd == 15 || rm == 15 || rn == rd || rn == rm) return false;
+
+		// Capture both values before writing either one. Rd may equal Rm.
+		const uint32_t address = cpu.GetRegister(rn);
+		const uint32_t source = cpu.GetRegister(rm);
+		const auto original = bus.ReadArmData(address, byte, cpu.ProgramCounter);
+		if (!original) return false;
+		const bool written = byte ? bus.WriteByte(address, static_cast<uint8_t>(source))
+			: bus.WriteWord(address & ~3u, source);
+		if (!written) return false;
+		cpu.SetRegister(rd, *original);
+		cpu.ProgramCounter += 4;
+		return true;
+	}
+
+	bool HalfwordTransfer(Cpu& cpu, Bus& bus, uint32_t opcode)
+	{
+		const bool preIndex = (opcode & (1u << 24)) != 0;
+		const bool add = (opcode & (1u << 23)) != 0;
+		const bool immediate = (opcode & (1u << 22)) != 0;
+		const bool writeBack = !preIndex || (opcode & (1u << 21));
+		const bool load = (opcode & (1u << 20)) != 0;
+		const uint8_t rn = (opcode >> 16) & 15;
+		const uint8_t rd = (opcode >> 12) & 15;
+		const bool sign = (opcode & 0x40) != 0;
+		const bool halfword = (opcode & 0x20) != 0;
+		if (!immediate && ((opcode & 0xF00) || (opcode & 15) == 15)) return false;
+		if ((writeBack && rn == 15) || rd == 15 || (!load && sign)) return false;
+		if (!preIndex && (opcode & (1u << 21))) return false;
+
+		const uint32_t offset = immediate
 			? ((opcode >> 4) & 0xF0) | (opcode & 0xF)
 			: cpu.GetRegister(opcode & 15);
-		const uint32_t address = Operand(cpu, (opcode >> 16) & 15) + offset;
-		const auto value = static_cast<uint16_t>(cpu.GetRegister((opcode >> 12) & 15));
-		if (!bus.WriteHalfword(address, value))
+		const uint32_t base = Operand(cpu, rn);
+		const uint32_t updated = add ? base + offset : base - offset;
+		const uint32_t address = preIndex ? updated : base;
+		if (!load)
 		{
-			return false;
+			const auto value = static_cast<uint16_t>(cpu.GetRegister(rd));
+			if (!bus.WriteHalfword(address & ~1u, value)) return false;
 		}
+		else if (sign && (!halfword || (address & 1)))
+		{
+			// ARM7 treats odd LDRSH as LDRSB at the original address.
+			const auto value = bus.ReadByte(address);
+			if (!value) return false;
+			cpu.SetRegister(rd, static_cast<uint32_t>(static_cast<int8_t>(*value)));
+		}
+		else
+		{
+			const auto value = bus.ReadHalfword(address & ~1u);
+			if (!value) return false;
+			uint32_t result = sign ? static_cast<uint32_t>(static_cast<int16_t>(*value)) : *value;
+			if (address & 1) result = std::rotr(result, 8);
+			cpu.SetRegister(rd, result);
+		}
+		if (writeBack && !(load && rd == rn)) cpu.SetRegister(rn, updated);
 		cpu.ProgramCounter += 4;
 		return true;
 	}
 
-	bool Push(Cpu& cpu, Bus& bus, uint16_t registers)
+	bool BlockDataTransfer(Cpu& cpu, Bus& bus, uint32_t opcode)
 	{
-		// The lowest numbered register goes at the new stack pointer.
-		const uint32_t size = 4 * std::popcount(registers);
-		if (!bus.CanAccessStack(cpu.StackPointer - size, size))
+		const bool before = (opcode & (1u << 24)) != 0;
+		const bool increment = (opcode & (1u << 23)) != 0;
+		const bool special = (opcode & (1u << 22)) != 0;
+		const bool writeBack = (opcode & (1u << 21)) != 0;
+		const bool load = (opcode & (1u << 20)) != 0;
+		const uint8_t rn = (opcode >> 16) & 15;
+		if (rn == 15) return false;
+
+		// On ARM7 an empty list transfers only PC but addresses the block
+		// as if all sixteen registers had been selected.
+		uint16_t list = static_cast<uint16_t>(opcode);
+		const uint32_t size = list ? 4 * std::popcount(list) : 64;
+		if (!list) list = 0x8000;
+		const bool loadPC = load && (list & 0x8000);
+		const bool userBank = special && !loadPC;
+		const uint32_t base = cpu.GetRegister(rn);
+		const uint32_t updated = increment ? base + size : base - size;
+		// Transfer in ascending register order from the lowest aligned address.
+		// Keep the original low bits for base writeback.
+		uint32_t address = (increment ? base : updated) & ~3u;
+		if (before == increment) address += 4;
+
+		if (load)
 		{
-			return false;
-		}
-		cpu.StackPointer -= size;
-		uint32_t address = cpu.StackPointer;
-		for (uint8_t i = 0; i <= 14; ++i)
-		{
-			if (registers & (1u << i))
+			// Stage the register changes so a blocked read or invalid SPSR
+			// leaves the CPU at the faulting instruction.
+			Cpu next = cpu;
+			if (writeBack && !(list & (1u << rn))) next.SetRegister(rn, updated);
+			for (uint8_t reg = 0; reg < 16; ++reg)
 			{
-				bus.WriteWord(address, cpu.GetRegister(i));
+				if (!(list & (1u << reg))) continue;
+				const auto value = bus.ReadWord(address);
+				if (!value) return false;
+				if (reg == 15 && special && !next.RestoreStatus()) return false;
+				if (userBank) next.SetUserRegister(reg, *value);
+				else next.SetRegister(reg, *value);
 				address += 4;
 			}
+			if (!loadPC) next.ProgramCounter += 4;
+			cpu = next;
+			return true;
 		}
 
+		if (!bus.CanWriteWords(address, 4 * std::popcount(list))) return false;
+		const int first = std::countr_zero(list);
+		for (uint8_t reg = 0; reg < 16; ++reg)
+		{
+			if (!(list & (1u << reg))) continue;
+			uint32_t value = userBank ? cpu.GetUserRegister(reg) : cpu.GetRegister(reg);
+			if (reg == 15) value = cpu.ProgramCounter + 12;
+			// Writeback is visible to stores after the first transfer.
+			if (writeBack && reg == rn && reg != first) value = updated;
+			bus.WriteWord(address, value);
+			address += 4;
+		}
+		if (writeBack) cpu.SetRegister(rn, updated);
 		cpu.ProgramCounter += 4;
-		return true;
-	}
-
-	bool Pop(Cpu& cpu, Bus& bus, uint16_t registers)
-	{
-		const uint32_t size = 4 * std::popcount(registers);
-		if (!bus.CanAccessStack(cpu.StackPointer, size))
-		{
-			return false;
-		}
-		for (uint8_t i = 0; i < 16; ++i)
-		{
-			if (registers & (1u << i))
-			{
-				cpu.SetRegister(i, bus.ReadWord(cpu.StackPointer).value());
-				cpu.StackPointer += 4;
-			}
-		}
-		if (!(registers & 0x8000))
-		{
-			cpu.ProgramCounter += 4;
-		}
 		return true;
 	}
 

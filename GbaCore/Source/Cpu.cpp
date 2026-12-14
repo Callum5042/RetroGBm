@@ -27,6 +27,23 @@ namespace Gba
 		}
 	}
 
+	// LDM/STM with the S bit can access the User bank without changing mode.
+	uint32_t Cpu::GetUserRegister(uint8_t index) const
+	{
+		if (m_Bank == 1 && index >= 8 && index <= 12) return m_AlternateHigh[index - 8];
+		if (m_Bank != 0 && index == 13) return m_Banks[0].sp;
+		if (m_Bank != 0 && index == 14) return m_Banks[0].lr;
+		return GetRegister(index);
+	}
+
+	void Cpu::SetUserRegister(uint8_t index, uint32_t value)
+	{
+		if (m_Bank == 1 && index >= 8 && index <= 12) m_AlternateHigh[index - 8] = value;
+		else if (m_Bank != 0 && index == 13) m_Banks[0].sp = value;
+		else if (m_Bank != 0 && index == 14) m_Banks[0].lr = value;
+		else SetRegister(index, value);
+	}
+
 	bool Cpu::GetFlag(CpuFlag flag) const
 	{
 		return (m_Cpsr & static_cast<uint32_t>(flag)) != 0;
@@ -203,26 +220,25 @@ namespace Gba
 			return Op::DataProcessing(*this, opcode);
 		}
 
-		// STRH with a positive immediate or register offset, no writeback.
-		const bool immediateOffset = (opcode & 0x0FF000F0) == 0x01C000B0;
-		const bool registerOffset = (opcode & 0x0FF00FF0) == 0x018000B0 && (opcode & 15) != 15;
-		if ((immediateOffset || registerOffset) && ((opcode >> 12) & 15) != 15)
+		if ((opcode >> 26) == 1)
 		{
-			return Op::StoreHalfword(*this, bus, opcode);
+			return Op::SingleDataTransfer(*this, bus, opcode);
 		}
 
-		// STMDB sp!, {registers}. Leave empty lists and
-		// lists containing SP or PC for their ARM7-specific handling.
-		const uint16_t registers = static_cast<uint16_t>(opcode);
-		if ((opcode >> 16) == 0x92D && registers != 0 && (registers & 0xA000) == 0)
+		if ((opcode & 0x0FB00FF0) == 0x01000090)
 		{
-			return Op::Push(*this, bus, registers);
+			return Op::Swap(*this, bus, opcode);
 		}
 
-		// LDMIA sp!, {registers}, including returns via PC.
-		if ((opcode >> 16) == 0x8BD && registers != 0 && (registers & 0x2000) == 0)
+		if ((opcode & 0x0E000090) == 0x90 && (opcode & 0x60))
 		{
-			return Op::Pop(*this, bus, registers);
+			return Op::HalfwordTransfer(*this, bus, opcode);
+		}
+
+		// LDM / STM, including POP and PUSH.
+		if ((opcode >> 25) == 4)
+		{
+			return Op::BlockDataTransfer(*this, bus, opcode);
 		}
 
 		switch (opcode >> 24)

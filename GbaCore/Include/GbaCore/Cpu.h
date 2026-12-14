@@ -33,6 +33,8 @@ namespace Gba
 
 		uint32_t GetRegister(uint8_t index) const;
 		void SetRegister(uint8_t index, uint32_t value);
+		uint32_t GetUserRegister(uint8_t index) const;
+		void SetUserRegister(uint8_t index, uint32_t value);
 		bool GetFlag(CpuFlag flag) const;
 		void SetFlag(CpuFlag flag, bool value);
 

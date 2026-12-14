@@ -1,6 +1,7 @@
 #include "GbaCore/Bus.h"
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
+#include <bit>
 #include <utility>
 
 namespace Gba
@@ -21,9 +22,24 @@ namespace Gba
 		m_Palette.fill(0);
 	}
 
-	bool Bus::CanAccessStack(uint32_t address, uint32_t size) const
+	bool Bus::CanWriteWords(uint32_t address, uint32_t size) const
 	{
 		return (address & 3) == 0 && size <= m_Iwram.size() && address - IwramBase <= m_Iwram.size() - size;
+	}
+
+	bool Bus::WriteByte(uint32_t address, uint8_t value)
+	{
+		const size_t offset = address - IwramBase;
+		if (offset >= m_Iwram.size()) return false;
+		m_Iwram[offset] = value;
+		return true;
+	}
+
+	std::optional<uint8_t> Bus::ReadByte(uint32_t address) const
+	{
+		if (address - IwramBase < m_Iwram.size()) return m_Iwram[address - IwramBase];
+		if (address - RomBase < m_Rom.size()) return m_Rom[address - RomBase];
+		return std::nullopt;
 	}
 
 	bool Bus::WriteHalfword(uint32_t address, uint16_t value)
@@ -105,17 +121,35 @@ namespace Gba
 			| (uint32_t(data[3]) << 24);
 	}
 
-	void Bus::WriteWord(uint32_t address, uint32_t value)
+	std::optional<uint32_t> Bus::ReadArmData(uint32_t address, bool byte, uint32_t pc) const
+	{
+		// On the unused bus, ARM data reads see the prefetched instruction.
+		// Keep unmapped peripherals and missing cartridge data unsupported.
+		const bool unused = (address >= 0x00004000 && address < 0x02000000) || address >= 0x10000000;
+		if (byte && !unused)
+		{
+			return ReadByte(address);
+		}
+		const auto word = ReadWord(unused ? pc + 8 : address & ~3u);
+		if (!word) return std::nullopt;
+
+		// LDR rotates an aligned word according to the original address.
+		const uint32_t rotated = std::rotr(*word, static_cast<int>((address & 3) * 8));
+		return byte ? rotated & 0xFF : rotated;
+	}
+
+	bool Bus::WriteWord(uint32_t address, uint32_t value)
 	{
 		const size_t offset = address - IwramBase;
 		if (offset > m_Iwram.size() - 4)
 		{
-			return;
+			return false;
 		}
 
 		for (size_t i = 0; i < 4; ++i)
 		{
 			m_Iwram[offset + i] = static_cast<uint8_t>(value >> (8 * i));
 		}
+		return true;
 	}
 }
