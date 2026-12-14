@@ -37,6 +37,7 @@ namespace Gba
 		// Skip BIOS startup. The first fetch is the cartridge header's entry word.
 		m_Cpu.SkipBios();
 		m_Blocked = false;
+		m_Pipeline.reset();
 		m_Bus.Reset();
 		m_Cpu.ProgramCounter = RomBase;
 	}
@@ -45,7 +46,14 @@ namespace Gba
 	{
 		// Nothing runs, not even the BIOS, until a ROM is loaded.
 		if (!m_Bus.HasRom()) return std::nullopt;
+		if (PipelineHolds(GetPC(), IsThumb())) return m_Pipeline->opcodes[0];
 		return m_Bus.Fetch(GetPC(), IsThumb());
+	}
+
+	bool GbaEmulator::PipelineHolds(uint32_t pc, bool thumb) const
+	{
+		// A jump, BX or exception moves PC away from the pipeline.
+		return m_Pipeline && m_Pipeline->address == pc && m_Pipeline->thumb == thumb;
 	}
 
 	std::optional<uint32_t> GbaEmulator::Tick()
@@ -55,17 +63,30 @@ namespace Gba
 		{
 			m_Cpu.EnterIrq();
 		}
-		const auto opcode = FetchOpcode();
+		if (!m_Bus.HasRom()) return std::nullopt;
+		const uint32_t pc = GetPC();
+		const bool thumb = IsThumb();
+		const uint32_t size = m_Cpu.InstructionSize();
+		if (!PipelineHolds(pc, thumb))
+		{
+			m_Pipeline = Pipeline{ pc, thumb, { m_Bus.Fetch(pc, thumb), m_Bus.Fetch(pc + size, thumb) } };
+		}
+		const auto opcode = m_Pipeline->opcodes[0];
 		if (!opcode)
 		{
 			return std::nullopt;
 		}
-		m_Bus.BeginInstruction(GetPC(), m_Cpu.InstructionSize());
+
+		// Fetch two ahead before this instruction runs. A failed fetch only
+		// matters if that instruction is reached.
+		const Pipeline next = { pc + size, thumb, { m_Pipeline->opcodes[1], m_Bus.Fetch(pc + 2 * size, thumb) } };
+		m_Bus.BeginInstruction(pc, size);
 		if (!m_Cpu.Execute(m_Bus, *opcode))
 		{
 			m_Blocked = true;
 			return std::nullopt;
 		}
+		m_Pipeline = next;
 		// Approximate instruction cost until CPU and bus timing are modelled.
 		m_Bus.Tick(4);
 		return opcode;

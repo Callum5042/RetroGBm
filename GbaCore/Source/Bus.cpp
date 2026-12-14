@@ -25,6 +25,11 @@ namespace Gba
 	static bool IsRegisterPair(uint32_t address, bool write)
 	{
 		if (address == InterruptEnable || address == InterruptMasterEnable) return true;
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size && !(address & 3))
+		{
+			// Only the word holding the count and control can be read.
+			return write || (address - DmaChannel::Base) % DmaChannel::Size == 8;
+		}
 		if (address - DisplayControl >= 0x20 || (address & 3)) return false;
 		return write || address < BackgroundOffsets;
 	}
@@ -60,10 +65,51 @@ namespace Gba
 	{
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
+		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
+	}
+
+	void Bus::StartDma(int index)
+	{
+		auto& channel = m_Dma[index];
+		if (channel.Control & 0x3000) return;
+
+		const bool words = (channel.Control & 0x400) != 0;
+		const uint32_t unit = words ? 4 : 2;
+		const auto step = [unit](unsigned control)
+		{
+			// Increment, decrement, fixed, or increment (and reload, for the destination).
+			return control == 1 ? 0u - unit : control == 2 ? 0u : unit;
+		};
+		const uint32_t sourceStep = step((channel.Control >> 7) & 3);
+		const uint32_t destinationStep = step((channel.Control >> 5) & 3);
+		uint32_t source = channel.Source & ~(unit - 1);
+		uint32_t destination = channel.Destination & ~(unit - 1);
+		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
+
+		// An unreadable source repeats the last value the channel moved.
+		uint32_t value = 0;
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			if (words)
+			{
+				value = ReadWord(source).value_or(value);
+				WriteWord(destination, value);
+			}
+			else
+			{
+				value = ReadHalfword(source).value_or(static_cast<uint16_t>(value));
+				WriteHalfword(destination, static_cast<uint16_t>(value));
+			}
+			source += sourceStep;
+			destination += destinationStep;
+		}
+
+		channel.Control &= ~DmaChannel::Enable;
+		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
 	}
 
 	void Bus::Tick(unsigned cycles)
@@ -154,7 +200,7 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 ||
+		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
 			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
 		{
 			const auto value = ReadHalfword(address & ~1u);
@@ -194,6 +240,17 @@ namespace Gba
 		else if (address == DisplayStatus)
 		{
 			Video.StatusControl = value & 0xFF38;
+		}
+		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			auto& channel = m_Dma[offset / DmaChannel::Size];
+			const bool enabled = channel.Control & DmaChannel::Enable;
+			channel.WriteRegister(offset % DmaChannel::Size, value);
+			if (!enabled && (channel.Control & DmaChannel::Enable))
+			{
+				StartDma(static_cast<int>(offset / DmaChannel::Size));
+			}
 		}
 		else if (address == InterruptEnable)
 		{
@@ -249,6 +306,11 @@ namespace Gba
 		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
 		if (address == DisplayStatus) return Video.Status();
 		if (address == VerticalCount) return Video.Line();
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
+		}
 		if (address == InterruptEnable) return m_InterruptEnable;
 		if (address == InterruptFlags) return m_InterruptFlags;
 		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;

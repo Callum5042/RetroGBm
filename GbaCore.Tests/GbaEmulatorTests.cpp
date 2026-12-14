@@ -2,6 +2,7 @@
 
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <initializer_list>
@@ -43,8 +44,9 @@ namespace GbaCoreTests
 
 		// Run an ARM test ROM (jsmolka/gba-tests a7113b67) from reset to the
 		// start of the check at the given offset. A failed check sets R12 and
-		// branches to the result at the given offset instead.
-		static void VerifyChecksBefore(const std::filesystem::path& path, uint32_t result, uint32_t end, std::wstring_view checks, int budget = 1000)
+		// branches to the result at the given offset instead. Offsets are from
+		// where the ROM's code runs.
+		static void VerifyChecksBefore(const std::filesystem::path& path, uint32_t result, uint32_t end, std::wstring_view checks, int budget = 1000, uint32_t base = RomBase)
 		{
 			const auto name = path.filename().wstring();
 			GbaEmulator emulator;
@@ -52,12 +54,12 @@ namespace GbaCoreTests
 			for (int steps = 0; steps < budget; ++steps)
 			{
 				const uint32_t pc = emulator.GetPC();
-				if (pc == RomBase + end)
+				if (pc == base + end)
 				{
 					Assert::AreEqual(0u, emulator.GetRegister(12), std::format(L"{} {} checks", name, checks).c_str());
 					return;
 				}
-				if (pc == RomBase + result)
+				if (pc == base + result)
 				{
 					Assert::Fail(std::format(L"{} failed test {}", name, emulator.GetRegister(12)).c_str());
 				}
@@ -79,6 +81,19 @@ namespace GbaCoreTests
 		static void VerifyBiosChecksBefore(uint32_t end, std::wstring_view checks)
 		{
 			VerifyChecksBefore(BiosRomPath(), 0x244, end, checks, 200000);
+		}
+
+		static std::filesystem::path NesRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path() / "nes/nes.gba";
+		}
+
+		// nes.gba copies its code from ROM offset 114 to VRAM at 0x06014000
+		// and runs it there. A failed check branches to the result at 1E4.
+		static constexpr uint32_t NesCodeBase = 0x06014000 - 0x114;
+		static void VerifyNesChecksBefore(uint32_t end, std::wstring_view checks)
+		{
+			VerifyChecksBefore(NesRomPath(), 0x1E4, end, checks, 20000, NesCodeBase);
 		}
 
 		static void LoadArmRom(GbaEmulator& emulator)
@@ -139,6 +154,8 @@ namespace GbaCoreTests
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
 		// bios.gba also waits for a VBlank in check 3.
 		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
+		// nes.gba idles in its VRAM copy. Its font is still in the ROM.
+		static constexpr ResultLayout NesResult = { NesCodeBase + 0x35C, RomBase + 0x410 };
 		// hello.gba writes white text and leaves palette entry 0 black.
 		static constexpr ResultLayout HelloResult = { RomBase + 0x160, RomBase + 0x214, 1, 0xFFFFFFFFu, 0xFF000000u };
 
@@ -1941,6 +1958,154 @@ namespace GbaCoreTests
 			emulator.Tick();
 			Assert::AreEqual(RomBase, emulator.GetPC());
 			Assert::IsTrue(emulator.IsRunning());
+		}
+
+		TEST_METHOD(NesGba_PassesPipelineCheck1)
+		{
+			VerifyNesChecksBefore(0x170, L"pipeline");
+		}
+
+		TEST_METHOD(NesGba_DisplaysAllTestsPassed)
+		{
+			// The STMDA writes the DMA addresses before the control word that
+			// starts the transfer, so the data goes to the pass word.
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(NesRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", NesResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(NesGba_InvertingFinalConditionReportsFailure2)
+		{
+			std::ifstream file(NesRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 2 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x1CB) == 0x1A);
+			rom[0x1CB] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 002", NesResult);
+			Assert::AreEqual(2u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_ImmediateDmaCopiesWithAddressControlAndRequestsIrq)
+		{
+			Bus bus;
+			for (uint32_t i = 0; i < 4; ++i)
+			{
+				Assert::IsTrue(bus.WriteWord(0x02000000 + i * 4, 0x11111111 * (i + 1)));
+			}
+
+			// DMA3: two words, both addresses incrementing, then an IRQ.
+			Assert::IsTrue(bus.WriteWord(0x040000D4, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000D8, 0x03000000));
+			Assert::IsTrue(bus.WriteWord(0x040000DC, 0xC4000002));
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x22222222u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(0x4400u, uint32_t(bus.Dma(3).Control));
+			Assert::AreEqual(0x800u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// DMA1: halfwords from a decrementing source to a fixed destination.
+			Assert::IsTrue(bus.WriteWord(0x040000BC, 0x0200000E));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000010));
+			Assert::IsTrue(bus.WriteWord(0x040000C4, 0x80C00003));
+			Assert::AreEqual(0x3333u, uint32_t(bus.ReadHalfword(0x03000010).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x03000012).value()));
+			Assert::AreEqual(0u, uint32_t(bus.Dma(1).Control & 0x8000));
+
+			// A count of zero is the channel's largest: 0x4000 halfwords for DMA0.
+			Assert::IsTrue(bus.WriteHalfword(0x02007FFE, 0xABCD));
+			Assert::IsTrue(bus.WriteHalfword(0x02008000, 0xEF01));
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B4, 0x06000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B8, 0x80000000));
+			Assert::AreEqual(0x1111u, uint32_t(bus.ReadHalfword(0x06000000).value()));
+			Assert::AreEqual(0x4444u, uint32_t(bus.ReadHalfword(0x0600000E).value()));
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x06007FFE).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x06008000).value()));
+
+			// A VBlank-timed transfer waits.
+			Assert::IsTrue(bus.WriteWord(0x040000C8, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000CC, 0x03000100));
+			Assert::IsTrue(bus.WriteWord(0x040000D0, 0x90000001));
+			Assert::AreEqual(0u, bus.ReadWord(0x03000100).value());
+			Assert::AreEqual(0x9000u, uint32_t(bus.Dma(2).Control));
+		}
+
+		TEST_METHOD(Bus_DmaRegistersMaskAddressesAndOnlyControlReadsBack)
+		{
+			Bus bus;
+			for (uint32_t channel = 0; channel < 4; ++channel)
+			{
+				const uint32_t base = 0x040000B0 + channel * 12;
+				Assert::IsTrue(bus.WriteWord(base, 0xFFFFFFFF));
+				Assert::IsTrue(bus.WriteWord(base + 4, 0xFFFFFFFF));
+				Assert::IsTrue(bus.WriteWord(base + 8, 0x7FFFFFFF));
+			}
+			// Each channel reaches a different part of the address space.
+			Assert::AreEqual(0x07FFFFFFu, bus.Dma(0).Source);
+			Assert::AreEqual(0x0FFFFFFFu, bus.Dma(1).Source);
+			Assert::AreEqual(0x07FFFFFFu, bus.Dma(2).Destination);
+			Assert::AreEqual(0x0FFFFFFFu, bus.Dma(3).Destination);
+			Assert::AreEqual(0x3FFFu, uint32_t(bus.Dma(2).Count));
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.Dma(3).Count));
+			// Only DMA3 keeps the Game Pak request bit.
+			Assert::AreEqual(0x77E0u, uint32_t(bus.Dma(0).Control));
+			Assert::AreEqual(0x7FE0u, uint32_t(bus.Dma(3).Control));
+
+			// Halfword writes set each half of an address.
+			Assert::IsTrue(bus.WriteHalfword(0x040000BC, 0x1234));
+			Assert::IsTrue(bus.WriteHalfword(0x040000BE, 0x0200));
+			Assert::AreEqual(0x02001234u, bus.Dma(1).Source);
+
+			// The word count reads as zero and the addresses can't be read.
+			Assert::AreEqual(0x77E00000u, bus.ReadWord(0x040000B8).value());
+			Assert::AreEqual(uint8_t(0x7F), bus.ReadByte(0x040000DF).value());
+			Assert::IsFalse(bus.ReadWord(0x040000B0).has_value());
+			Assert::IsFalse(bus.ReadHalfword(0x040000D6).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x040000DC).value());
+			Assert::AreEqual(0u, bus.Dma(3).Source);
+		}
+
+		TEST_METHOD(Tick_PrefetchedInstructionsIgnoreStoresUntilAJump)
+		{
+			const std::vector<uint32_t> words = {
+				0xE3A00403, // MOV r0, #0x03000000
+				0xE28F100C, // ADD r1, pc, #12
+				0xE891003E, // LDMIA r1, {r1-r5}
+				0xE880003E, // STMIA r0, {r1-r5}
+				0xE3A03000, // MOV r3, #0
+				0xE12FFF10, // BX r0
+				// Copied to IWRAM:
+				0xE5803008, // STR r3, [r0, #8]
+				0xE580300C, // STR r3, [r0, #12]
+				0xE3A04001, // MOV r4, #1
+				0xE3A05002, // MOV r5, #2
+				0xEAFFFFFC, // B 0x03000008
+			};
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			std::memcpy(rom.data(), words.data(), words.size() * 4);
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			for (int i = 0; i < 10; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			// Both MOVs ran from the pipeline after the stores cleared them.
+			Assert::AreEqual(0u, emulator.ReadWord(0x03000008).value());
+			Assert::AreEqual(1u, emulator.GetRegister(4));
+			Assert::AreEqual(2u, emulator.GetRegister(5));
+			// The branch refills the pipeline, so the cleared words run next.
+			Assert::AreEqual(0x03000010u, emulator.GetPC());
+			Assert::IsTrue(emulator.Tick().has_value());
+			Assert::AreEqual(0x03000008u, emulator.GetPC());
+			Assert::AreEqual(0u, emulator.FetchOpcode().value());
+			Assert::AreEqual(0u, emulator.Tick().value());
+			Assert::AreEqual(0u, emulator.Tick().value());
+			Assert::AreEqual(1u, emulator.GetRegister(4));
 		}
 
 		TEST_METHOD(Tick_BranchOutsideRomStopsFurtherFetches)
