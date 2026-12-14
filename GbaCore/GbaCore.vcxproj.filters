@@ -37,6 +37,9 @@
     <ClCompile Include="Source\Instructions.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="Source\Thumb.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="Source\Ppu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

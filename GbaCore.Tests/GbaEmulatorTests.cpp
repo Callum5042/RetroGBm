@@ -21,6 +21,11 @@ namespace GbaCoreTests
 			return root / "RetroGBm/Resources/testroms/GBA/jsmolka/arm/arm.gba";
 		}
 
+		static std::filesystem::path ThumbRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path() / "thumb/thumb.gba";
+		}
+
 		static void LoadArmRom(GbaEmulator& emulator)
 		{
 			Assert::IsTrue(emulator.LoadRom(ArmRomPath()));
@@ -285,7 +290,110 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
 		}
 
+		TEST_METHOD(ThumbGba_PassesLogicalChecks1Through13)
+		{
+			VerifyThumbSection(L"logical", 0x1D4);
+		}
+
+		TEST_METHOD(ThumbGba_PassesShiftChecks50Through69)
+		{
+			VerifyThumbSection(L"shift", 0x38A);
+		}
+
+		TEST_METHOD(Execute_ThumbAluUsesShifterCarryAndSignedOverflow)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsTrue(cpu.Execute(bus, 0x2080)); // MOV r0, #0x80
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x0600)); // LSL r0, r0, #24
+			Assert::AreEqual(0x80000000u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x4241)); // NEG r1, r0
+			Assert::AreEqual(0x80000000u, cpu.Registers[1]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x1002)); // ASR r2, r0, #32
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[2]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::AreEqual(RomBase + 8, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbHighRegisterOperationsAlignPCAndOnlyCompareSetsFlags)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = 5;
+			cpu.Registers[8] = 5;
+			Assert::IsTrue(cpu.Execute(bus, 0x4580)); // CMP r8, r0
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0x4440)); // ADD r0, r8
+			Assert::AreEqual(10u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 3;
+			Assert::IsTrue(cpu.Execute(bus, 0x4487)); // ADD pc, r0
+			Assert::AreEqual(RomBase + 4 + 4 + 2, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0x4401)); // ADD with two low registers
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_ThumbBranchesUseHalfwordOffsetsFromPCPlusFour)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.SetThumb(true);
+			cpu.ProgramCounter = RomBase + 0x100;
+			Assert::IsTrue(cpu.Execute(bus, 0xD001)); // BEQ +2, not taken
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xD0FE)); // BEQ -4
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE400)); // B -2048
+			Assert::AreEqual(RomBase + 0x106 - 0x800, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE3FF)); // B +2046
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+			Assert::IsFalse(cpu.Execute(bus, 0xDE00)); // Undefined condition
+			Assert::AreEqual(RomBase + 0x108, cpu.ProgramCounter);
+		}
+
 	private:
+		// Run thumb.gba (jsmolka/gba-tests a7113b67) from reset to the end of a
+		// test section. A failed check sets R7 to its number and calls
+		// tmain_end at 930, which switches to ARM to show the result.
+		static void VerifyThumbSection(std::wstring_view section, uint32_t end, uint32_t expectedR7 = 0)
+		{
+			constexpr uint32_t tmainEnd = RomBase + 0x930;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(ThumbRomPath()));
+			for (int steps = 0; steps < 20000; ++steps)
+			{
+				const uint32_t pc = emulator.GetPC();
+				if (pc == RomBase + end)
+				{
+					Assert::IsTrue(emulator.IsThumb());
+					Assert::AreEqual(expectedR7, emulator.GetRegister(7), std::format(L"thumb.gba {} checks", section).c_str());
+					return;
+				}
+				if (pc == tmainEnd)
+				{
+					Assert::Fail(std::format(L"thumb.gba failed test {}", emulator.GetRegister(7)).c_str());
+				}
+				if (!emulator.Tick())
+				{
+					Assert::Fail(std::format(L"INCOMPLETE - thumb.gba stopped in the {} checks after {} instructions at PC 0x{:08X}, opcode 0x{:04X}, R7 = {}",
+						section, steps, pc, emulator.FetchOpcode().value_or(0), emulator.GetRegister(7)).c_str());
+				}
+			}
+			Assert::Fail(std::format(L"thumb.gba exceeded the instruction budget at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
 		static void VerifyArmChecks(int check, std::initializer_list<uint32_t> branches)
 		{
 			GbaEmulator emulator;
