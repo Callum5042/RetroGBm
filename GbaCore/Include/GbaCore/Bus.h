@@ -56,6 +56,7 @@ namespace Gba
 		bool StoreHalfword(uint32_t address, uint16_t value);
 		bool StoreWord(uint32_t address, uint32_t value);
 		std::optional<uint16_t> LoadHalfword(uint32_t address) const;
+		std::optional<uint32_t> LoadWord(uint32_t address) const;
 
 	private:
 		std::vector<uint8_t> m_Rom;
@@ -66,6 +67,8 @@ namespace Gba
 		// transfers run; channels timed to VBlank, HBlank or a special
 		// request stay enabled and wait.
 		void StartDma(int index);
+		// The last value DMA moved, shared by the channels.
+		uint32_t m_DmaLatch = 0;
 		uint16_t m_SerialMode = 0;
 		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
@@ -75,6 +78,9 @@ namespace Gba
 		bool m_ExecutingBios = false;
 		uint32_t m_InstructionAddress = 0;
 		bool m_InstructionThumb = false;
+		// The halfword at this offset into the ROM, or past its end, the
+		// halfword offset itself (GBATEK "GBA Cart Unused Memory").
+		uint16_t RomHalfword(uint32_t offset) const;
 		// What reads of unused addresses see: the prefetched opcodes.
 		uint32_t OpenBus() const;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);

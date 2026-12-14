@@ -42,7 +42,7 @@ namespace Gba
 
 	std::optional<uint8_t> MgbaDebug::ReadByte(uint32_t address) const
 	{
-		if (!m_Enabled) return std::nullopt;
+		if (!m_Enabled || !Contains(address)) return std::nullopt;
 		if ((address & ~1u) == Enable) return static_cast<uint8_t>(0x1DEA >> ((address & 1) * 8));
 		if (address - Buffer < m_Buffer.size()) return static_cast<uint8_t>(m_Buffer[address - Buffer]);
 		return uint8_t(0);

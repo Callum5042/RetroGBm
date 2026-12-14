@@ -15,7 +15,7 @@ namespace Gba::Op
 	constexpr uint8_t BranchAlways = 0xEA;
 
 	// Run the BIOS function a SWI selects: Halt, IntrWait, VBlankIntrWait,
-	// Div or Sqrt.
+	// Div, Sqrt, CpuSet or CpuFastSet.
 	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function);
 	bool ReadStatus(Cpu& cpu, uint32_t opcode);
 	bool WriteStatus(Cpu& cpu, uint32_t opcode);

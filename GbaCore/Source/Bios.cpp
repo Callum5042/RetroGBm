@@ -76,6 +76,67 @@ namespace Gba::Op
 		return false;
 	}
 
+	// CpuSet and CpuFastSet copy nothing if their source starts or ends
+	// outside RAM, I/O and the cartridge, which keeps the BIOS unreadable.
+	static bool CanCopyFrom(uint32_t source, uint32_t bytes)
+	{
+		return (source & 0x0E000000) && ((source + bytes) & 0x0E000000);
+	}
+
+	// Copy or fill (bit 24) R2 bits 0-20 halfwords or words (bit 26) from R0 to R1.
+	static bool CpuSet(Cpu& cpu, Bus& bus)
+	{
+		const uint32_t control = cpu.Registers[2];
+		const uint32_t count = control & 0x1FFFFF;
+		const bool fill = (control & (1u << 24)) != 0;
+		const bool words = (control & (1u << 26)) != 0;
+		uint32_t source = cpu.Registers[0];
+		uint32_t destination = cpu.Registers[1];
+		if (!CanCopyFrom(source, count * (words ? 4 : 2))) return true;
+
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			if (words)
+			{
+				// Word loads and stores ignore the low address bits, except on the save memory's 8-bit bus.
+				const auto value = bus.LoadWord(source);
+				if (!value || !bus.StoreWord(destination, *value)) return false;
+			}
+			else
+			{
+				// LDRH from an odd address rotates the halfword, so STRH stores its high byte.
+				const auto value = bus.LoadHalfword(source);
+				if (!value) return false;
+				const auto stored = static_cast<uint16_t>((source & 1) ? *value >> 8 : *value);
+				if (!bus.StoreHalfword(destination, stored)) return false;
+			}
+			if (!fill) source += words ? 4 : 2;
+			destination += words ? 4 : 2;
+		}
+		return true;
+	}
+
+	// Copy or fill (bit 24) words from R0 to R1, 8 at a time: R2 bits 0-20
+	// round up to a multiple of 8.
+	static bool CpuFastSet(Cpu& cpu, Bus& bus)
+	{
+		const uint32_t control = cpu.Registers[2];
+		const uint32_t count = ((control & 0x1FFFFF) + 7) & ~7u;
+		const bool fill = (control & (1u << 24)) != 0;
+		uint32_t source = cpu.Registers[0];
+		uint32_t destination = cpu.Registers[1];
+		if (!CanCopyFrom(source, count * 4)) return true;
+
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			const auto value = bus.LoadWord(source);
+			if (!value || !bus.StoreWord(destination, *value)) return false;
+			if (!fill) source += 4;
+			destination += 4;
+		}
+		return true;
+	}
+
 	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function)
 	{
 		// The BIOS functions run here rather than as BIOS code, so the
@@ -97,6 +158,12 @@ namespace Gba::Op
 				break;
 			case 0x08:
 				SquareRoot(cpu);
+				break;
+			case 0x0B:
+				if (!CpuSet(cpu, bus)) return false;
+				break;
+			case 0x0C:
+				if (!CpuFastSet(cpu, bus)) return false;
 				break;
 			default:
 				return false;
