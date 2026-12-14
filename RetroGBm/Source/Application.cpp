@@ -249,6 +249,7 @@ void Application::StartGbaThread()
 		auto deadline = steady_clock::now();
 		while (!stop.stop_requested())
 		{
+			m_GbaEmulator->SetKeys(m_GbaKeys.load());
 			const bool running = m_GbaEmulator->RunUntilVBlank();
 			// Only publish snapshots. The next scanline can change the core's buffer.
 			m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
@@ -477,6 +478,10 @@ void Application::Run()
 			else
 			{
 				m_MainWindow->Update();
+				if (HasGbaRom())
+				{
+					PollController();
+				}
 			}
 
 			// The debugger shows when the game has closed too
@@ -610,6 +615,21 @@ void Application::PollController()
 
 void Application::UpdateJoypad()
 {
+	// The GBA has the same buttons, plus L and R, which have no bindings yet
+	constexpr std::array<uint16_t, JoypadButtonCount> gba_keys = {
+		Gba::Key::A, Gba::Key::B, Gba::Key::Start, Gba::Key::Select,
+		Gba::Key::Up, Gba::Key::Down, Gba::Key::Left, Gba::Key::Right
+	};
+	uint16_t held = 0;
+	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	{
+		if (m_KeyboardButtons[i] || m_ControllerButtons[i])
+		{
+			held |= gba_keys[i];
+		}
+	}
+	m_GbaKeys = held;
+
 	if (m_Emulator == nullptr)
 	{
 		return;

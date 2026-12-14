@@ -167,6 +167,8 @@ private:
 	std::unique_ptr<Gba::GbaEmulator> m_GbaEmulator;
 	std::atomic<std::shared_ptr<GbaFrame>> m_GbaFrame;
 	std::jthread m_GbaThread;
+	// The held GBA keys, as Gba::Key bits. The GBA thread applies them before each frame.
+	std::atomic<uint16_t> m_GbaKeys = 0;
 	void StartGbaThread();
 	std::thread m_EmulatorThread;
 
