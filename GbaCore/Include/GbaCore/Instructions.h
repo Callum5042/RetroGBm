@@ -14,7 +14,8 @@ namespace Gba::Op
 	// The cartridge header expects an unconditional B.
 	constexpr uint8_t BranchAlways = 0xEA;
 
-	bool Divide(Cpu& cpu);
+	// Run the BIOS function a SWI selects. Only Div and Sqrt are supported.
+	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function);
 	bool ReadStatus(Cpu& cpu, uint32_t opcode);
 	bool WriteStatus(Cpu& cpu, uint32_t opcode);
 	bool DataProcessing(Cpu& cpu, uint32_t opcode);

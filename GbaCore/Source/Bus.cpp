@@ -59,6 +59,11 @@ namespace Gba
 		if (m_ExecutingBios) m_BiosLatch = BiosWord(pc + 2 * size);
 	}
 
+	void Bus::LeaveBios(uint32_t exit)
+	{
+		m_BiosLatch = BiosWord(exit + 8);
+	}
+
 	std::optional<uint32_t> Bus::Fetch(uint32_t address, bool thumb) const
 	{
 		if (address < BiosSize)

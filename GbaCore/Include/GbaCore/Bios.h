@@ -8,6 +8,8 @@ namespace Gba
 
 	// The last BIOS instruction before the jump to the cartridge entry point.
 	constexpr uint32_t BiosStartupExit = 0xDC;
+	// The BIOS instruction that returns from a SWI.
+	constexpr uint32_t BiosSwiExit = 0x188;
 
 	// RetroGBm runs without the Nintendo BIOS. This stand-in holds only the
 	// words that software can observe: reads from outside the BIOS return the

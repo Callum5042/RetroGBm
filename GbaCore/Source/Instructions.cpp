@@ -32,20 +32,6 @@ namespace Gba::Op
 		cpu.ProgramCounter += 2;
 	}
 
-	bool Divide(Cpu& cpu)
-	{
-		// High-level BIOS Div for programs that format numbers without a BIOS ROM.
-		const int64_t numerator = static_cast<int32_t>(cpu.Registers[0]);
-		const int64_t denominator = static_cast<int32_t>(cpu.Registers[1]);
-		if (!denominator) return false;
-		const int64_t quotient = numerator / denominator;
-		cpu.Registers[0] = static_cast<uint32_t>(quotient);
-		cpu.Registers[1] = static_cast<uint32_t>(numerator % denominator);
-		cpu.Registers[3] = static_cast<uint32_t>(quotient < 0 ? -quotient : quotient);
-		cpu.ProgramCounter += cpu.InstructionSize();
-		return true;
-	}
-
 	bool ReadStatus(Cpu& cpu, uint32_t opcode)
 	{
 		const bool saved = (opcode & (1u << 22)) != 0;

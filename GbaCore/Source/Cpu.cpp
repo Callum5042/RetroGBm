@@ -165,6 +165,10 @@ namespace Gba
 			Op::ThumbAdjustStack(*this, opcode);
 			return true;
 		}
+		if ((opcode & 0xFF00) == 0xDF00)
+		{
+			return Op::SoftwareInterrupt(*this, bus, static_cast<uint8_t>(opcode));
+		}
 		if ((opcode & 0xF000) == 0xD000)
 		{
 			return Op::ThumbConditionalBranch(*this, opcode);
@@ -207,9 +211,9 @@ namespace Gba
 	bool Cpu::ExecuteArm(Bus& bus, uint32_t opcode)
 	{
 		opcode &= 0x0FFFFFFF;
-		if (opcode == 0x0F060000) // BIOS SWI 06h (Div), ARM encoding
+		if ((opcode >> 24) == 0xF) // SWI, with the function in the comment's top byte
 		{
-			return Op::Divide(*this);
+			return Op::SoftwareInterrupt(*this, bus, static_cast<uint8_t>(opcode >> 16));
 		}
 		if ((opcode & 0x0FFFFFF0) == 0x012FFF10)
 		{

@@ -21,6 +21,8 @@ namespace Gba
 		void BeginInstruction(uint32_t pc, uint32_t size);
 		// Instruction fetches read the BIOS wherever the CPU is running.
 		std::optional<uint32_t> Fetch(uint32_t address, bool thumb) const;
+		// The BIOS returned to the caller from the instruction at exit.
+		void LeaveBios(uint32_t exit);
 		bool CanWriteWords(uint32_t address, uint32_t size) const;
 		bool WriteByte(uint32_t address, uint8_t value);
 		std::optional<uint8_t> ReadByte(uint32_t address) const;

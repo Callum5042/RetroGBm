@@ -324,6 +324,47 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xE129F000u, bus.ReadWord(0x00000000).value());
 		}
 
+		TEST_METHOD(BiosGba_PassesSwiOpenBusCheck2)
+		{
+			VerifyBiosChecksBefore(0x154, L"SWI open bus");
+		}
+
+		TEST_METHOD(Execute_SoftwareInterruptRunsDivAndSqrtInArmAndThumb)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = 0xFFFFFFFF;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF080000)); // SWI 08h (Sqrt)
+			Assert::AreEqual(0xFFFFu, cpu.Registers[0]);
+			Assert::AreEqual(RomBase + 4, cpu.ProgramCounter);
+			// Reads of the BIOS now see the word after its SWI return.
+			Assert::AreEqual(0xE3A02004u, bus.ReadWord(0x00000000).value());
+			cpu.Registers[0] = 24;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF080000));
+			Assert::AreEqual(4u, cpu.Registers[0]);
+
+			cpu.SetThumb(true);
+			cpu.Registers[0] = static_cast<uint32_t>(-7);
+			cpu.Registers[1] = 2;
+			Assert::IsTrue(cpu.Execute(bus, 0xDF06)); // SWI 06h (Div)
+			Assert::AreEqual(static_cast<uint32_t>(-3), cpu.Registers[0]);
+			Assert::AreEqual(static_cast<uint32_t>(-1), cpu.Registers[1]);
+			Assert::AreEqual(3u, cpu.Registers[3]);
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+
+			// The BIOS hangs on a division by zero, and other functions are unsupported.
+			cpu.Registers[1] = 0;
+			Assert::IsFalse(cpu.Execute(bus, 0xDF06));
+			Assert::IsFalse(cpu.Execute(bus, 0xDF00));
+			cpu.SetThumb(false);
+			Assert::IsFalse(cpu.Execute(bus, 0xEF000000));
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0x1F000000)); // SWINE is skipped
+			Assert::AreEqual(RomBase + 14, cpu.ProgramCounter);
+		}
+
 		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)
 		{
 			Bus bus;
