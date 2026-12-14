@@ -1,5 +1,6 @@
 #include "Windows/MainWindow.h"
 #include "Application.h"
+#include "FeatureFlags.h"
 #include "Utilities/Utilities.h"
 #include "../resource.h"
 #include "Audio/XAudio2Output.h"
@@ -904,6 +905,13 @@ void MainWindow::RefreshRomList()
 
 void MainWindow::LoadRom(const std::string& path)
 {
+	// There is no GBA core yet. This also catches a .gba picked through All Files
+	if (std::filesystem::path(path).extension() == ".gba")
+	{
+		MessageBoxW(m_Hwnd, L"Game Boy Advance games can't be played yet.", L"Open ROM", MB_OK | MB_ICONINFORMATION);
+		return;
+	}
+
 	m_Application->m_RenderShader->UseLinearFiltering = true;
 	m_Application->SoundOutput->EnableAudio = false;
 
@@ -1020,7 +1028,7 @@ bool MainWindow::OpenFileDialog(std::string* filepath)
 	// Show the Open dialog box
 	const COMDLG_FILTERSPEC filters[] =
 	{
-		{ L"Gameboy ROM", L"*.gb;*.gbc" },
+		{ L"Gameboy ROM", FeatureFlags::GameBoyAdvance ? L"*.gb;*.gbc;*.gba" : L"*.gb;*.gbc" },
 		{ L"All Files",L"*.*" }
 	};
 
@@ -1461,7 +1469,7 @@ void MainWindow::CreateRomListWindow()
 		for (const auto& entry : std::filesystem::directory_iterator(path))
 		{
 			std::filesystem::path extensions = entry.path().extension();
-			if (extensions == ".gbc" || extensions == ".gb")
+			if (extensions == ".gbc" || extensions == ".gb" || (FeatureFlags::GameBoyAdvance && extensions == ".gba"))
 			{
 				titles.push_back(entry.path().filename().wstring());
 

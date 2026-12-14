@@ -143,15 +143,33 @@ void PropertiesWindow::Show(const std::filesystem::path& rom_path)
 		return;
 	}
 
-	std::optional<CartridgeHeader> header = ReadCartridgeHeader(data);
-	if (!header.has_value())
+	// Game Boy Advance ROMs are told apart by their extension, the same as the ROM list
+	const bool is_gba = _wcsicmp(rom_path.extension().c_str(), L".gba") == 0;
+	if (is_gba)
 	{
-		MessageBoxW(owner, (rom_path.filename().wstring() + L" is too small to be a Game Boy ROM.").c_str(), L"Properties", MB_OK | MB_ICONWARNING);
-		return;
+		std::optional<Gba::CartridgeHeader> header = Gba::ReadCartridgeHeader(data);
+		if (!header.has_value())
+		{
+			MessageBoxW(owner, (rom_path.filename().wstring() + L" is too small to be a Game Boy Advance ROM.").c_str(), L"Properties", MB_OK | MB_ICONWARNING);
+			return;
+		}
+
+		m_GbaHeader = header.value();
+	}
+	else
+	{
+		std::optional<CartridgeHeader> header = ReadCartridgeHeader(data);
+		if (!header.has_value())
+		{
+			MessageBoxW(owner, (rom_path.filename().wstring() + L" is too small to be a Game Boy ROM.").c_str(), L"Properties", MB_OK | MB_ICONWARNING);
+			return;
+		}
+
+		m_Header = header.value();
 	}
 
 	m_RomPath = rom_path;
-	m_Header = header.value();
+	m_IsGba = is_gba;
 
 	if (m_Hwnd == NULL)
 	{
@@ -271,22 +289,39 @@ bool PropertiesWindow::HandleDialogMessage(MSG* msg)
 	return m_Hwnd != NULL && IsDialogMessage(m_Hwnd, msg);
 }
 
-std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildGeneralRows() const
+std::pair<std::wstring, std::wstring> PropertiesWindow::PlayHistory() const
 {
-	const CartridgeHeader& header = m_Header;
-
-	// Play history from the profile, matched by file name like the ROM list
-	std::wstring last_played = L"Never played";
-	std::wstring time_played = L"No time played";
+	// Matched by file name like the ROM list
 	for (const auto& game : m_Application->ProfileDataList.gameData)
 	{
 		if (!m_RomPath.empty() && m_RomPath.filename() == std::filesystem::path(game.filename))
 		{
-			last_played = FormatLastPlayed(game.lastPlayed);
-			time_played = FormatTimePlayed(game.totalPlayTimeMinutes);
-			break;
+			return { FormatLastPlayed(game.lastPlayed), FormatTimePlayed(game.totalPlayTimeMinutes) };
 		}
 	}
+
+	return { L"Never played", L"No time played" };
+}
+
+bool PropertiesWindow::AreChecksumsValid() const
+{
+	if (m_IsGba)
+	{
+		return m_GbaHeader.IsComplementCheckValid();
+	}
+
+	return m_Header.IsHeaderChecksumValid() && m_Header.IsGlobalChecksumValid();
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildGeneralRows() const
+{
+	if (m_IsGba)
+	{
+		return BuildGbaGeneralRows();
+	}
+
+	const CartridgeHeader& header = m_Header;
+	const auto [last_played, time_played] = PlayHistory();
 
 	std::wstring checksums;
 	if (header.IsHeaderChecksumValid() && header.IsGlobalChecksumValid())
@@ -332,6 +367,11 @@ std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildGenera
 
 std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildHeaderRows(std::vector<std::wstring>* addresses) const
 {
+	if (m_IsGba)
+	{
+		return BuildGbaHeaderRows(addresses);
+	}
+
 	const CartridgeHeader& header = m_Header;
 
 	auto with_code = [](uint8_t code, const std::string& name)
@@ -369,6 +409,70 @@ std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildHeader
 	if (addresses != nullptr)
 	{
 		*addresses = { L"$0104", L"$0134", L"$013F", L"$0143", L"$0144", L"$0146", L"$0147", L"$0148", L"$0149", L"$014A", L"$014B", L"$014C", L"$014D", L"$014E" };
+	}
+
+	return rows;
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildGbaGeneralRows() const
+{
+	const Gba::CartridgeHeader& header = m_GbaHeader;
+	const auto [last_played, time_played] = PlayHistory();
+
+	return
+	{
+		{ L"Hardware", L"Game Boy Advance" },
+		{ L"Game type", Widen(Gba::CartridgeGameTypeName(header.game_code)) },
+		// GBA maker codes are the same list as the Game Boy's new licensee codes
+		{ L"Publisher", Widen(CartridgeNewLicenseeName(header.maker_code)) },
+		{ L"Region", Widen(Gba::CartridgeRegionName(header.game_code)) },
+		{ L"ROM", Widen(Gba::CartridgeRomSizeName(header.rom_size)) },
+		{ L"Save type", Widen(Gba::CartridgeSaveTypeName(header.save_type)) },
+		{ L"Real-time clock", YesNo(header.has_rtc) },
+		{ L"RetroGBm", L"Game Boy Advance games can't be played yet" },
+		{ Divider, L"" },
+		{ L"Last played", last_played },
+		{ L"Time played", time_played },
+		{ L"Checksums", header.IsComplementCheckValid() ? L"\x2713 Complement check OK" : L"\x2717 Complement check doesn't match" },
+	};
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> PropertiesWindow::BuildGbaHeaderRows(std::vector<std::wstring>* addresses) const
+{
+	const Gba::CartridgeHeader& header = m_GbaHeader;
+
+	std::wstring entry_point = Widen(std::format("${:08X}  ", header.entry_instruction));
+	std::optional<uint32_t> target = header.EntryPointAddress();
+	entry_point += target.has_value() ? Widen(std::format("Branch to ${:08X}", target.value())) : L"Not a branch";
+
+	std::wstring game_code = header.game_code.empty() ? L"None" :
+		L"\"" + Widen(header.game_code) + L"\"  " + Widen(Gba::CartridgeGameTypeName(header.game_code)) + L", " + Widen(Gba::CartridgeRegionName(header.game_code));
+
+	std::wstring maker_code = L"\"" + Widen(header.maker_code) + L"\"  " + Widen(CartridgeNewLicenseeName(header.maker_code));
+
+	std::wstring fixed_value = Hex8(header.fixed_value) + L"  " +
+		(header.IsFixedValueValid() ? L"\x2713 Valid" : L"\x2717 Should be $96");
+
+	std::wstring complement_check = Hex8(header.complement_check) + L"  " +
+		(header.IsComplementCheckValid() ? L"\x2713 Valid" : L"\x2717 Doesn't match, expected " + Hex8(header.computed_complement_check));
+
+	std::vector<std::pair<std::wstring, std::wstring>> rows =
+	{
+		{ L"Entry point", entry_point },
+		{ L"Logo", header.logo_matches ? L"\x2713 Matches" : L"\x2717 Doesn't match" },
+		{ L"Title", header.title.empty() ? L"None" : Widen(header.title) },
+		{ L"Game code", game_code },
+		{ L"Maker code", maker_code },
+		{ L"Fixed value", fixed_value },
+		{ L"Main unit code", Hex8(header.main_unit_code) },
+		{ L"Device type", Hex8(header.device_type) },
+		{ L"Version", Hex8(header.version) },
+		{ L"Complement check", complement_check },
+	};
+
+	if (addresses != nullptr)
+	{
+		*addresses = { L"$000", L"$004", L"$0A0", L"$0AC", L"$0B0", L"$0B2", L"$0B3", L"$0B4", L"$0BC", L"$0BD" };
 	}
 
 	return rows;
@@ -656,7 +760,7 @@ LRESULT PropertiesWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 			}
 			else if (control == m_ValueChecksums)
 			{
-				colour = (m_Header.IsHeaderChecksumValid() && m_Header.IsGlobalChecksumValid()) ? TextGreen : TextRed;
+				colour = AreChecksumsValid() ? TextGreen : TextRed;
 			}
 			else if (control == m_ValueSupport)
 			{

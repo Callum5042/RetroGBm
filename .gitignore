@@ -367,6 +367,7 @@ FodyWeavers.xsd
 *.gbc
 !testroms/*.gb
 !testroms/*.gbc
+!/RetroGBm/Resources/testroms/GBA/jsmolka/arm/
 *.sav
 
 # Ignore HLSL files

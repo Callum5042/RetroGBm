@@ -3,6 +3,7 @@
 #include "Window.h"
 
 #include <RetroGBm/Cartridge/CartridgeHeader.h>
+#include <GbaCore/Cartridge/CartridgeHeader.h>
 
 #include <filesystem>
 #include <string>
@@ -53,6 +54,12 @@ private:
 	// Content
 	std::filesystem::path m_RomPath;
 	CartridgeHeader m_Header;
+
+	// Game Boy Advance ROMs have a different header. m_Header is unused for them.
+	bool m_IsGba = false;
+	Gba::CartridgeHeader m_GbaHeader;
+
+	bool AreChecksumsValid() const;
 	void UpdateContent();
 	void LayoutGeneral(const std::vector<std::pair<std::wstring, std::wstring>>& rows);
 	void SelectTab(int index);
@@ -62,6 +69,11 @@ private:
 	// A row labelled "-" is a divider line.
 	std::vector<std::pair<std::wstring, std::wstring>> BuildGeneralRows() const;
 	std::vector<std::pair<std::wstring, std::wstring>> BuildHeaderRows(std::vector<std::wstring>* addresses) const;
+	std::vector<std::pair<std::wstring, std::wstring>> BuildGbaGeneralRows() const;
+	std::vector<std::pair<std::wstring, std::wstring>> BuildGbaHeaderRows(std::vector<std::wstring>* addresses) const;
+
+	// Play history from the profile, as last played and time played
+	std::pair<std::wstring, std::wstring> PlayHistory() const;
 
 	// Tabs
 	HWND m_Tabs = NULL;

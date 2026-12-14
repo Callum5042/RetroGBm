@@ -9,6 +9,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "CgbCore", "CgbCore\CgbCore.
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "CgbCore.Tests", "CgbCore.Tests\CgbCore.Tests.vcxproj", "{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GbaCore", "GbaCore\GbaCore.vcxproj", "{EC472094-1354-4396-A268-E2B3776171DE}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "GbaCore.Tests", "GbaCore.Tests\GbaCore.Tests.vcxproj", "{4C8812A4-0A5A-4FE8-9076-752AAC697118}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|x64 = Debug|x64
@@ -41,6 +45,22 @@ Global
 		{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}.Release|x64.Build.0 = Release|x64
 		{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}.Release|x86.ActiveCfg = Release|Win32
 		{4EABEAFC-3042-4EDB-9C08-2A1FFC87F33E}.Release|x86.Build.0 = Release|Win32
+		{EC472094-1354-4396-A268-E2B3776171DE}.Debug|x64.ActiveCfg = Debug|x64
+		{EC472094-1354-4396-A268-E2B3776171DE}.Debug|x64.Build.0 = Debug|x64
+		{EC472094-1354-4396-A268-E2B3776171DE}.Debug|x86.ActiveCfg = Debug|Win32
+		{EC472094-1354-4396-A268-E2B3776171DE}.Debug|x86.Build.0 = Debug|Win32
+		{EC472094-1354-4396-A268-E2B3776171DE}.Release|x64.ActiveCfg = Release|x64
+		{EC472094-1354-4396-A268-E2B3776171DE}.Release|x64.Build.0 = Release|x64
+		{EC472094-1354-4396-A268-E2B3776171DE}.Release|x86.ActiveCfg = Release|Win32
+		{EC472094-1354-4396-A268-E2B3776171DE}.Release|x86.Build.0 = Release|Win32
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Debug|x64.ActiveCfg = Debug|x64
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Debug|x64.Build.0 = Debug|x64
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Debug|x86.ActiveCfg = Debug|Win32
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Debug|x86.Build.0 = Debug|Win32
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Release|x64.ActiveCfg = Release|x64
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Release|x64.Build.0 = Release|x64
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Release|x86.ActiveCfg = Release|Win32
+		{4C8812A4-0A5A-4FE8-9076-752AAC697118}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
