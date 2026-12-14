@@ -3,6 +3,7 @@
 #include "GbaCore/Bus.h"
 #include "GbaCore/Cpu.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -24,6 +25,7 @@ namespace Gba
 		bool IsThumb() const { return m_Cpu.IsThumb(); }
 		uint32_t GetCpsr() const { return m_Cpu.GetCpsr(); }
 		bool IsRunning() const { return !m_Blocked && FetchOpcode().has_value(); }
+		// The instruction that runs next, which may already be in the pipeline.
 		std::optional<uint32_t> FetchOpcode() const;
 		bool IsBlocked() const { return m_Blocked; }
 		std::optional<uint16_t> ReadHalfword(uint32_t address) const { return m_Bus.ReadHalfword(address); }
@@ -36,5 +38,16 @@ namespace Gba
 		Bus m_Bus;
 		Cpu m_Cpu;
 		bool m_Blocked = false;
+
+		// The CPU fetches two instructions ahead of the one it runs, so a store
+		// to either of them has no effect until a jump refills the pipeline.
+		struct Pipeline
+		{
+			uint32_t address = 0;
+			bool thumb = false;
+			std::array<std::optional<uint32_t>, 2> opcodes;
+		};
+		std::optional<Pipeline> m_Pipeline;
+		bool PipelineHolds(uint32_t pc, bool thumb) const;
 	};
 }

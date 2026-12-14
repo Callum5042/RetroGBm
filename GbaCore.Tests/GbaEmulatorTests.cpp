@@ -2,6 +2,7 @@
 
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
+#include <cstring>
 #include <format>
 #include <fstream>
 #include <initializer_list>
@@ -43,8 +44,9 @@ namespace GbaCoreTests
 
 		// Run an ARM test ROM (jsmolka/gba-tests a7113b67) from reset to the
 		// start of the check at the given offset. A failed check sets R12 and
-		// branches to the result at the given offset instead.
-		static void VerifyChecksBefore(const std::filesystem::path& path, uint32_t result, uint32_t end, std::wstring_view checks, int budget = 1000)
+		// branches to the result at the given offset instead. Offsets are from
+		// where the ROM's code runs.
+		static void VerifyChecksBefore(const std::filesystem::path& path, uint32_t result, uint32_t end, std::wstring_view checks, int budget = 1000, uint32_t base = RomBase)
 		{
 			const auto name = path.filename().wstring();
 			GbaEmulator emulator;
@@ -52,12 +54,12 @@ namespace GbaCoreTests
 			for (int steps = 0; steps < budget; ++steps)
 			{
 				const uint32_t pc = emulator.GetPC();
-				if (pc == RomBase + end)
+				if (pc == base + end)
 				{
 					Assert::AreEqual(0u, emulator.GetRegister(12), std::format(L"{} {} checks", name, checks).c_str());
 					return;
 				}
-				if (pc == RomBase + result)
+				if (pc == base + result)
 				{
 					Assert::Fail(std::format(L"{} failed test {}", name, emulator.GetRegister(12)).c_str());
 				}
@@ -79,6 +81,19 @@ namespace GbaCoreTests
 		static void VerifyBiosChecksBefore(uint32_t end, std::wstring_view checks)
 		{
 			VerifyChecksBefore(BiosRomPath(), 0x244, end, checks, 200000);
+		}
+
+		static std::filesystem::path NesRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path() / "nes/nes.gba";
+		}
+
+		// nes.gba copies its code from ROM offset 114 to VRAM at 0x06014000
+		// and runs it there. A failed check branches to the result at 1E4.
+		static constexpr uint32_t NesCodeBase = 0x06014000 - 0x114;
+		static void VerifyNesChecksBefore(uint32_t end, std::wstring_view checks)
+		{
+			VerifyChecksBefore(NesRomPath(), 0x1E4, end, checks, 20000, NesCodeBase);
 		}
 
 		static void LoadArmRom(GbaEmulator& emulator)
@@ -1941,6 +1956,49 @@ namespace GbaCoreTests
 			emulator.Tick();
 			Assert::AreEqual(RomBase, emulator.GetPC());
 			Assert::IsTrue(emulator.IsRunning());
+		}
+
+		TEST_METHOD(NesGba_PassesPipelineCheck1)
+		{
+			VerifyNesChecksBefore(0x170, L"pipeline");
+		}
+
+		TEST_METHOD(Tick_PrefetchedInstructionsIgnoreStoresUntilAJump)
+		{
+			const std::vector<uint32_t> words = {
+				0xE3A00403, // MOV r0, #0x03000000
+				0xE28F100C, // ADD r1, pc, #12
+				0xE891003E, // LDMIA r1, {r1-r5}
+				0xE880003E, // STMIA r0, {r1-r5}
+				0xE3A03000, // MOV r3, #0
+				0xE12FFF10, // BX r0
+				// Copied to IWRAM:
+				0xE5803008, // STR r3, [r0, #8]
+				0xE580300C, // STR r3, [r0, #12]
+				0xE3A04001, // MOV r4, #1
+				0xE3A05002, // MOV r5, #2
+				0xEAFFFFFC, // B 0x03000008
+			};
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			std::memcpy(rom.data(), words.data(), words.size() * 4);
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			for (int i = 0; i < 10; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			// Both MOVs ran from the pipeline after the stores cleared them.
+			Assert::AreEqual(0u, emulator.ReadWord(0x03000008).value());
+			Assert::AreEqual(1u, emulator.GetRegister(4));
+			Assert::AreEqual(2u, emulator.GetRegister(5));
+			// The branch refills the pipeline, so the cleared words run next.
+			Assert::AreEqual(0x03000010u, emulator.GetPC());
+			Assert::IsTrue(emulator.Tick().has_value());
+			Assert::AreEqual(0x03000008u, emulator.GetPC());
+			Assert::AreEqual(0u, emulator.FetchOpcode().value());
+			Assert::AreEqual(0u, emulator.Tick().value());
+			Assert::AreEqual(0u, emulator.Tick().value());
+			Assert::AreEqual(1u, emulator.GetRegister(4));
 		}
 
 		TEST_METHOD(Tick_BranchOutsideRomStopsFurtherFetches)
