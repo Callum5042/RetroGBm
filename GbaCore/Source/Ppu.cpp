@@ -26,25 +26,44 @@ namespace Gba
 		// VBlank clears one line before the next visible frame.
 		const bool vblank = m_Line >= Display::Height && m_Line < LinesPerFrame - 1;
 		const bool match = m_Line == (StatusControl >> 8);
-		return StatusControl | (vblank ? 1 : 0) | (m_Cycles >= 1006 ? 2 : 0) | (match ? 4 : 0);
+		return StatusControl | (vblank ? 1 : 0) | (m_Cycles >= HBlankStart ? 2 : 0) | (match ? 4 : 0);
 	}
 
-	uint16_t Ppu::Tick(unsigned cycles)
+	Ppu::Events Ppu::Tick(unsigned cycles)
 	{
-		uint16_t requests = 0;
-		m_Cycles += cycles;
-		while (m_Cycles >= CyclesPerLine)
+		Events events;
+		while (cycles)
 		{
-			m_Cycles -= CyclesPerLine;
-			if (m_Line < Display::Height) DrawLine();
-			if (++m_Line == Display::Height)
+			// Stop at HBlank and at the end of the line.
+			const unsigned boundary = m_Cycles < HBlankStart ? HBlankStart : CyclesPerLine;
+			const unsigned step = std::min(cycles, boundary - m_Cycles);
+			m_Cycles += step;
+			cycles -= step;
+			if (m_Cycles == HBlankStart)
 			{
-				++m_FrameNumber;
-				if (StatusControl & 8) requests |= VBlankInterrupt;
+				// The line is drawn by HBlank, so HBlank DMA and IRQs change the next one.
+				if (m_Line < Display::Height)
+				{
+					DrawLine();
+					events.hblank = true;
+				}
+				// The HBlank IRQ comes in VBlank lines too.
+				if (StatusControl & 0x10) events.interrupts |= HBlankInterrupt;
 			}
-			if (m_Line == LinesPerFrame) m_Line = 0;
+			else if (m_Cycles == CyclesPerLine)
+			{
+				m_Cycles = 0;
+				if (++m_Line == LinesPerFrame) m_Line = 0;
+				if (m_Line == Display::Height)
+				{
+					++m_FrameNumber;
+					events.vblank = true;
+					if (StatusControl & 8) events.interrupts |= VBlankInterrupt;
+				}
+				if (m_Line == (StatusControl >> 8) && (StatusControl & 0x20)) events.interrupts |= VCountInterrupt;
+			}
 		}
-		return requests;
+		return events;
 	}
 
 	static uint32_t Expand(uint32_t component)

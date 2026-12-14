@@ -14,9 +14,20 @@ namespace Gba
 		static constexpr unsigned CyclesPerFrame = CyclesPerLine * LinesPerFrame;
 
 		void Reset();
-		// Interrupt request bits for IF raised while advancing.
+		// HBlank starts this many cycles into each line.
+		static constexpr unsigned HBlankStart = 1006;
 		static constexpr uint16_t VBlankInterrupt = 1;
-		uint16_t Tick(unsigned cycles);
+		static constexpr uint16_t HBlankInterrupt = 2;
+		static constexpr uint16_t VCountInterrupt = 4;
+		// What happened while advancing: interrupt request bits for IF, and
+		// the starts of VBlank and of HBlank in visible lines, which DMA can wait for.
+		struct Events
+		{
+			uint16_t interrupts = 0;
+			bool vblank = false;
+			bool hblank = false;
+		};
+		Events Tick(unsigned cycles);
 		uint16_t Status() const;
 		uint16_t Line() const { return m_Line; }
 		// OBJ tiles start after the BG data, which is larger in the bitmap modes.

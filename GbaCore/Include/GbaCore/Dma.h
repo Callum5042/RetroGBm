@@ -25,6 +25,15 @@ namespace Gba
 		uint16_t Count = 0; // CNT_L
 		uint16_t Control = 0; // CNT_H
 
+		// The addresses a transfer has reached. Enabling the channel loads
+		// them from SAD and DAD, and a repeat can reload the destination.
+		uint32_t CurrentSource = 0;
+		uint32_t CurrentDestination = 0;
+
+		// When an enabled channel runs: 0 immediately, 1 at VBlank, 2 at
+		// HBlank, 3 on a special request.
+		unsigned Timing() const { return (Control >> 12) & 3; }
+
 	private:
 		int m_Index;
 	};

@@ -149,8 +149,23 @@ namespace Gba
 	void Bus::StartDma(int index)
 	{
 		auto& channel = m_Dma[index];
-		if (channel.Control & 0x3000) return;
+		channel.CurrentSource = channel.Source;
+		channel.CurrentDestination = channel.Destination;
+		if (channel.Timing() == 0) RunDma(index);
+	}
 
+	void Bus::TriggerDma(unsigned timing)
+	{
+		for (int index = 0; index < 4; ++index)
+		{
+			const auto& channel = m_Dma[index];
+			if ((channel.Control & DmaChannel::Enable) && channel.Timing() == timing) RunDma(index);
+		}
+	}
+
+	void Bus::RunDma(int index)
+	{
+		auto& channel = m_Dma[index];
 		const bool words = (channel.Control & 0x400) != 0;
 		const uint32_t unit = words ? 4 : 2;
 		const auto step = [unit](unsigned control)
@@ -158,10 +173,11 @@ namespace Gba
 			// Increment, decrement, fixed, or increment (and reload, for the destination).
 			return control == 1 ? 0u - unit : control == 2 ? 0u : unit;
 		};
+		const unsigned destinationControl = (channel.Control >> 5) & 3;
 		const uint32_t sourceStep = step((channel.Control >> 7) & 3);
-		const uint32_t destinationStep = step((channel.Control >> 5) & 3);
-		uint32_t source = channel.Source & ~(unit - 1);
-		uint32_t destination = channel.Destination & ~(unit - 1);
+		const uint32_t destinationStep = step(destinationControl);
+		uint32_t source = channel.CurrentSource & ~(unit - 1);
+		uint32_t destination = channel.CurrentDestination & ~(unit - 1);
 		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
 
 		// DMA can't read the BIOS. There, and from an unreadable source, it
@@ -183,14 +199,28 @@ namespace Gba
 			source += sourceStep;
 			destination += destinationStep;
 		}
+		channel.CurrentSource = source;
+		channel.CurrentDestination = destinationControl == 3 ? channel.Destination : destination;
 
-		channel.Control &= ~DmaChannel::Enable;
+		// A repeating channel waits for its next VBlank or HBlank.
+		if (!(channel.Control & 0x200) || channel.Timing() == 0) channel.Control &= ~DmaChannel::Enable;
 		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
 	}
 
 	void Bus::Tick(unsigned cycles)
 	{
-		m_InterruptFlags |= Video.Tick(cycles) | Timer.Tick(cycles);
+		// Advance in steps shorter than HBlank, so each HBlank and VBlank
+		// runs its DMA before the next line.
+		constexpr unsigned MaxStep = 64;
+		while (cycles)
+		{
+			const unsigned step = std::min(cycles, MaxStep);
+			cycles -= step;
+			const auto video = Video.Tick(step);
+			m_InterruptFlags |= video.interrupts | Timer.Tick(step);
+			if (video.vblank) TriggerDma(1);
+			if (video.hblank) TriggerDma(2);
+		}
 		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
 	}
 

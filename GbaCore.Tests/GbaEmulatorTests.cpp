@@ -2738,6 +2738,108 @@ namespace GbaCoreTests
 			Assert::AreEqual(0x56785678u, bus.ReadWord(0x03000014).value());
 		}
 
+		TEST_METHOD(Bus_HBlankAndVCountRequestInterruptsWhenEnabled)
+		{
+			Bus bus;
+			const auto flags = [&bus] { return uint32_t(bus.ReadHalfword(0x04000202).value()); };
+			// HBlank starts 1006 cycles into each line.
+			bus.Tick(Ppu::HBlankStart - 1);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000004).value() & 2));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0x10));
+			bus.Tick(1);
+			Assert::AreEqual(2u, uint32_t(bus.ReadHalfword(0x04000004).value() & 2));
+			Assert::AreEqual(2u, flags());
+
+			// The HBlank IRQ comes in VBlank lines too.
+			bus.Tick(Ppu::CyclesPerLine * Display::Height);
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(161u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			Assert::AreEqual(2u, flags());
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, flags());
+
+			// VCount match, at the start of the line DISPSTAT's top byte names.
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0xA520));
+			while (bus.ReadHalfword(0x04000006).value() != 0xA4) bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, flags());
+			bus.Tick(Ppu::CyclesPerLine - Ppu::HBlankStart - 1);
+			Assert::AreEqual(0u, flags());
+			bus.Tick(1);
+			Assert::AreEqual(0xA5u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000004).value() & 4));
+			Assert::AreEqual(4u, flags());
+		}
+
+		TEST_METHOD(Bus_HBlankDmaRepeatsOnEachVisibleLine)
+		{
+			Bus bus;
+			for (uint32_t line = 0; line < 228; ++line)
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x02000000 + line * 2, static_cast<uint16_t>(line + 1)));
+			}
+			// DMA0: one halfword a line from a table into BG0HOFS, repeating.
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B4, 0x04000010));
+			Assert::IsTrue(bus.WriteWord(0x040000B8, 0xA2400001));
+			Assert::AreEqual(0u, uint32_t(bus.Video.HorizontalOffset[0]));
+
+			bus.Tick(Ppu::HBlankStart);
+			Assert::AreEqual(1u, uint32_t(bus.Video.HorizontalOffset[0]));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(2u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0xA240u, uint32_t(bus.Dma(0).Control));
+
+			// No transfers in VBlank lines.
+			bus.Tick(Ppu::CyclesPerFrame - 2 * Ppu::CyclesPerLine);
+			Assert::AreEqual(160u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0x02000000u + 160 * 2, bus.Dma(0).CurrentSource);
+
+			// Without repeat the channel turns off after one line.
+			Assert::IsTrue(bus.WriteHalfword(0x040000BA, 0));
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000010));
+			Assert::IsTrue(bus.WriteHalfword(0x040000BA, 0xA040));
+			bus.Tick(2 * Ppu::CyclesPerLine);
+			Assert::AreEqual(9u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0x2040u, uint32_t(bus.Dma(0).Control));
+		}
+
+		TEST_METHOD(Bus_VBlankDmaRunsAtLine160AndCanReloadItsDestination)
+		{
+			Bus bus;
+			for (uint32_t i = 0; i < 8; ++i)
+			{
+				Assert::IsTrue(bus.WriteWord(0x02000000 + i * 4, 0x11111111 * (i + 1)));
+			}
+			// DMA1: two words each VBlank, repeating, with the destination reloaded.
+			Assert::IsTrue(bus.WriteWord(0x040000BC, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000000));
+			Assert::IsTrue(bus.WriteWord(0x040000C4, 0xD6600002));
+			bus.Tick(Ppu::CyclesPerLine * Display::Height - 1);
+			Assert::AreEqual(0u, bus.ReadWord(0x03000000).value());
+			bus.Tick(1);
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x22222222u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0x200u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0x33333333u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x44444444u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(0xD660u, uint32_t(bus.Dma(1).Control));
+
+			// Without repeat it runs once and turns off.
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000010));
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0x9400));
+			bus.Tick(2 * Ppu::CyclesPerFrame);
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000010).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000018).value());
+			Assert::AreEqual(0x1400u, uint32_t(bus.Dma(1).Control));
+		}
+
 		TEST_METHOD(Bus_WindowAndBlendRegistersReadBackTheirBitsAndUnusedHalvesReadZero)
 		{
 			Bus bus;
@@ -3099,6 +3201,12 @@ namespace GbaCoreTests
 		TEST_METHOD(SuiteGba_MultiplyLongTestsPass72Of72)
 		{
 			VerifySuite(7, L"multiply long", 72, 72);
+		}
+
+		// The DMA suite only reaches its result once VBlank and HBlank DMA run.
+		TEST_METHOD(SuiteGba_DmaTestsPassAtLeast1184Of1244)
+		{
+			VerifySuite(9, L"DMA", 1184, 1244);
 		}
 
 		// Most timer checks count cycles exactly, which needs instruction and
