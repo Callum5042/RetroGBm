@@ -188,6 +188,10 @@ namespace Gba
 		}
 
 		opcode &= 0x0FFFFFFF;
+		if (opcode == 0x0F060000) // BIOS SWI 06h (Div), ARM encoding
+		{
+			return Op::Divide(*this);
+		}
 		if ((opcode & 0x0FFFFFF0) == 0x012FFF10)
 		{
 			Op::BranchExchange(*this, opcode & 15);

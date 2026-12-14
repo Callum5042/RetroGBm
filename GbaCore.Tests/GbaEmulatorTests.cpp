@@ -6,6 +6,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <string_view>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
 using namespace Gba;
@@ -63,7 +64,80 @@ namespace GbaCoreTests
 			return 0xFFFFFFFFu;
 		}
 
+		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text)
+		{
+			// The ROM waits for VBlank before writing its characters. The following
+			// visible frame must contain the exact 8x8 glyphs from its font.
+			for (int i = 0; i < 2; ++i)
+			{
+				if (!emulator.RunUntilVBlank())
+				{
+					Assert::Fail(std::format(L"Rendering stopped at PC 0x{:08X}, opcode 0x{:08X}",
+						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
+				}
+			}
+			Assert::AreEqual(RomBase + 0x1EC4, emulator.GetPC());
+			const auto& pixels = emulator.GetDisplay().pixels;
+			const int left = (Display::Width - static_cast<int>(text.size()) * 8) / 2;
+			for (int y = 0; y < Display::Height; ++y)
+			{
+				for (int x = 0; x < Display::Width; ++x)
+				{
+					bool ink = false;
+					if (y >= 76 && y < 84 && x >= left && x < Display::Width - left)
+					{
+						const char ch = text[(x - left) / 8];
+						const uint32_t glyph = RomBase + 0x1F78 + (ch - ' ') * 8;
+						const auto bits = emulator.ReadWord(glyph + ((y - 76) / 4) * 4).value();
+						ink = (bits >> (((y - 76) % 4) * 8 + (x - left) % 8)) & 1;
+					}
+					if (pixels[y * Display::Width + x] != (ink ? 0xFF000000u : 0xFFFFFFFFu))
+					{
+						Assert::Fail(std::format(L"Unexpected result pixel at ({}, {})", x, y).c_str());
+					}
+				}
+			}
+		}
+
 	public:
+		TEST_METHOD(ArmGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+			VerifyResultFrame(emulator, "All tests passed");
+		}
+
+		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
+		{
+			Bus bus;
+			bus.Video.Tick(159 * Ppu::CyclesPerLine);
+			Assert::AreEqual(159u << 16, bus.ReadWord(0x04000004).value());
+			bus.Video.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual((160u << 16) | 1u, bus.ReadWord(0x04000004).value());
+			bus.Video.Tick(67 * Ppu::CyclesPerLine);
+			Assert::AreEqual(227u << 16, bus.ReadWord(0x04000004).value());
+			bus.Video.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(4u, bus.ReadWord(0x04000004).value());
+		}
+
+		TEST_METHOD(Ppu_Mode4UsesPaletteAndSelectedPage)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x404);
+			bus.WriteWord(0x05000000, 0x001F7C00);
+			bus.WriteHalfword(0x06000000, 0x0001);
+			bus.WriteByte(0x0600A000, 1);
+			bus.Video.Tick(Ppu::CyclesPerLine);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			Assert::AreEqual(0xFF0000FFu, pixels[0]);
+			Assert::AreEqual(0xFFFF0000u, pixels[1]);
+			bus.WriteHalfword(0x04000000, 0x414);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0xFF0000FFu, pixels[1]);
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x0600A000).value());
+		}
+
 		TEST_METHOD(ArmGba_AllCpuChecksPass)
 		{
 			GbaEmulator emulator;
@@ -84,6 +158,7 @@ namespace GbaCoreTests
 			GbaEmulator emulator;
 			Assert::IsTrue(emulator.LoadRom(rom));
 			Assert::AreEqual(532u, RunArmChecks(emulator));
+			VerifyResultFrame(emulator, "Failed test 532");
 		}
 
 		TEST_METHOD(ArmGba_SetupReachesFirstCheck)
@@ -575,7 +650,7 @@ namespace GbaCoreTests
 			Assert::IsTrue(cpu.Execute(bus, 0x00100291)); // MULSEQ with Z clear
 			Assert::AreEqual(42u, cpu.Registers[0]);
 			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
-			Assert::IsFalse(cpu.Execute(bus, 0xE0000290)); // Rd aliases Rm
+			Assert::IsFalse(cpu.Execute(bus, 0xE000029F)); // PC as multiplicand
 			Assert::IsFalse(cpu.Execute(bus, 0xE0833190)); // RdHi aliases RdLo
 			Assert::IsFalse(cpu.Execute(bus, 0xE0832F90)); // PC as multiplier
 			Assert::AreEqual(4u, cpu.ProgramCounter);

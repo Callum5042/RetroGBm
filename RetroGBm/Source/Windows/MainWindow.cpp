@@ -94,6 +94,7 @@ void MainWindow::Create(const std::string& title, int width, int height)
 
 void MainWindow::Update()
 {
+	const auto gba = m_Application->GetGbaFrame();
 	// Calculate FPS
 	m_Timer.Tick();
 	m_FrameCount++;
@@ -112,10 +113,10 @@ void MainWindow::Update()
 		{
 			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
 		}
-		else if (auto gba = m_Application->GetGbaEmulator())
+		else if (gba)
 		{
-			SetStatusBarStats(std::format("PC: 0x{:08X}", gba->GetPC()));
-			SetStatusBarState(gba->IsBlocked() ? "Unsupported" : gba->IsRunning() ? "Running" : "End of ROM");
+			SetStatusBarStats(std::format("PC: 0x{:08X}", gba->pc));
+			SetStatusBarState(gba->blocked ? "Unsupported" : gba->running ? "Running" : "End of ROM");
 		}
 	}
 
@@ -131,13 +132,15 @@ void MainWindow::Update()
 
 	// Update texture
 	m_MainRenderTarget->Clear();
-	if (m_Application->GetEmulator()->IsRunning())
+	if (gba || m_Application->GetEmulator()->IsRunning())
 	{
-		DisplayOutput::Frame frame = m_Application->m_DisplayOutput->GetFrame();
+		DisplayOutput::Frame frame = gba
+			? DisplayOutput::Frame{ gba->display.pixels.data(), Gba::Display::Width, Gba::Display::Height }
+			: m_Application->m_DisplayOutput->GetFrame();
 
 		if (frame.pixels != nullptr)
 		{
-			// The screen grows to 256x224 when a Super Game Boy border is shown
+			// Game Boy, Super Game Boy and GBA frames have different dimensions.
 			if (frame.width != m_MainRenderTexture->GetWidth() || frame.height != m_MainRenderTexture->GetHeight())
 			{
 				m_MainRenderTexture->Create(frame.width, frame.height);
@@ -748,7 +751,7 @@ void MainWindow::ToggleDebuggerWindowMenuItem(bool checked)
 
 void MainWindow::ShowGameProperties()
 {
-	if ((m_Application->GetEmulator()->IsRunning() || m_Application->GetGbaEmulator()) && !m_FilePath.empty())
+	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
 	{
 		m_Application->ShowPropertiesWindow(m_FilePath);
 	}
@@ -948,7 +951,7 @@ void MainWindow::LoadRom(const std::string& path)
 
 	this->SetStatusBarTitle(filename);
 	this->SetStatusBarStats("");
-	this->SetStatusBarState(gba ? "Fetching" : "Playing");
+	this->SetStatusBarState(gba ? "Running" : "Playing");
 	m_StatusPaused = false;
 
 	// Show savestate details
@@ -1210,9 +1213,9 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 
 void MainWindow::RestartEmulation()
 {
-	if (auto gba = m_Application->GetGbaEmulator())
+	if (m_Application->HasGbaRom())
 	{
-		gba->Restart();
+		m_Application->RestartGba();
 		return;
 	}
 	if (m_Application->GetEmulator()->IsRunning())

@@ -1,0 +1,35 @@
+#pragma once
+
+#include "GbaCore/Display.h"
+
+#include <array>
+
+namespace Gba
+{
+	class Ppu
+	{
+	public:
+		static constexpr unsigned CyclesPerLine = 1232;
+		static constexpr unsigned LinesPerFrame = 228;
+		static constexpr unsigned CyclesPerFrame = CyclesPerLine * LinesPerFrame;
+
+		void Reset();
+		void Tick(unsigned cycles);
+		uint16_t Status() const;
+		uint16_t Line() const { return m_Line; }
+		uint64_t FrameNumber() const { return m_FrameNumber; }
+		const Display& GetDisplay() const { return m_Display; }
+
+		uint16_t Control = 0;
+		uint16_t StatusControl = 0;
+		std::array<uint16_t, 512> Palette = {};
+		std::vector<uint8_t> Vram = std::vector<uint8_t>(96 * 1024);
+
+	private:
+		void DrawLine();
+		uint16_t m_Line = 0;
+		unsigned m_Cycles = 0;
+		uint64_t m_FrameNumber = 0;
+		Display m_Display;
+	};
+}

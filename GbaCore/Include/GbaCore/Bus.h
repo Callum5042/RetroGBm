@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/Ppu.h"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -10,6 +12,7 @@ namespace Gba
 	class Bus
 	{
 	public:
+		Ppu Video;
 		void LoadRom(std::vector<uint8_t> rom);
 		void Reset();
 		bool CanWriteWords(uint32_t address, uint32_t size) const;
@@ -25,7 +28,5 @@ namespace Gba
 	private:
 		std::vector<uint8_t> m_Rom;
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
-		uint16_t m_DisplayControl = 0;
-		std::array<uint16_t, 512> m_Palette = {};
 	};
 }

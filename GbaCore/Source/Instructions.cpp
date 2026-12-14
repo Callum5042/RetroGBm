@@ -51,6 +51,20 @@ namespace Gba::Op
 		cpu.ProgramCounter += 2;
 	}
 
+	bool Divide(Cpu& cpu)
+	{
+		// High-level BIOS Div for programs that format numbers without a BIOS ROM.
+		const int64_t numerator = static_cast<int32_t>(cpu.Registers[0]);
+		const int64_t denominator = static_cast<int32_t>(cpu.Registers[1]);
+		if (!denominator) return false;
+		const int64_t quotient = numerator / denominator;
+		cpu.Registers[0] = static_cast<uint32_t>(quotient);
+		cpu.Registers[1] = static_cast<uint32_t>(numerator % denominator);
+		cpu.Registers[3] = static_cast<uint32_t>(quotient < 0 ? -quotient : quotient);
+		cpu.ProgramCounter += 4;
+		return true;
+	}
+
 	bool ReadStatus(Cpu& cpu, uint32_t opcode)
 	{
 		const bool saved = (opcode & (1u << 22)) != 0;
@@ -238,12 +252,12 @@ namespace Gba::Op
 		const uint8_t rn = (opcode >> 12) & 15;
 		const uint8_t rs = (opcode >> 8) & 15;
 		const uint8_t rm = opcode & 15;
-		if (rd == 15 || rn == 15 || rs == 15 || rm == 15 || rd == rm || (!accumulate && rn != 0))
+		if (rd == 15 || rn == 15 || rs == 15 || rm == 15 || (!accumulate && rn != 0))
 		{
 			return false;
 		}
 
-		// MUL and MLA keep the low word, which is identical for signed and unsigned inputs.
+		// Read both operands before writeback. Some software uses MLA with Rd == Rm.
 		uint32_t result = cpu.GetRegister(rm) * cpu.GetRegister(rs);
 		if (accumulate)
 		{

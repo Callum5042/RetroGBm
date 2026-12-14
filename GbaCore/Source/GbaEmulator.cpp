@@ -63,6 +63,18 @@ namespace Gba
 			m_Blocked = true;
 			return std::nullopt;
 		}
+		// Approximate instruction cost until CPU and bus timing are modelled.
+		m_Bus.Video.Tick(4);
 		return opcode;
+	}
+
+	bool GbaEmulator::RunUntilVBlank()
+	{
+		const auto frame = m_Bus.Video.FrameNumber();
+		while (m_Bus.Video.FrameNumber() == frame)
+		{
+			if (!Tick()) return false;
+		}
+		return true;
 	}
 }

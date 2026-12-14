@@ -11,6 +11,12 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="Include\GbaCore\Display.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="Include\GbaCore\Ppu.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Include\GbaCore\Bus.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -29,6 +35,9 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\Instructions.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="Source\Ppu.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="Source\Bus.cpp">
