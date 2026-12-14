@@ -37,6 +37,11 @@ namespace GbaCoreTests
 			return ArmRomPath().parent_path().parent_path() / "ppu" / std::format("{}.gba", name);
 		}
 
+		static std::filesystem::path SuiteRomPath()
+		{
+			return ArmRomPath().parent_path().parent_path().parent_path() / "mgba/suite.gba";
+		}
+
 		static std::filesystem::path BiosRomPath()
 		{
 			return ArmRomPath().parent_path().parent_path() / "bios/bios.gba";
@@ -752,6 +757,143 @@ namespace GbaCoreTests
 			bus.Reset();
 			Assert::AreEqual(0u, bus.ReadWord(0x04000200).value());
 			Assert::AreEqual(0u, bus.ReadWord(0x04000208).value());
+		}
+
+		TEST_METHOD(Bus_SerialModeKeepsItsBitsAndKeyInputShowsNoKeysHeld)
+		{
+			Bus bus;
+			// RCNT bits 9-13 are unused.
+			Assert::IsTrue(bus.WriteHalfword(0x04000134, 0xFFFF));
+			Assert::AreEqual(0xC1FFu, uint32_t(bus.ReadHalfword(0x04000134).value()));
+			// KEYINPUT is read-only, and a clear bit means the key is held.
+			Assert::IsTrue(bus.WriteHalfword(0x04000130, 0));
+			Assert::AreEqual(0x03FFu, uint32_t(bus.ReadHalfword(0x04000130).value()));
+			bus.Reset();
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000134).value()));
+		}
+
+		TEST_METHOD(Bus_UnusedIoIgnoresWritesAndReadsThePrefetchedOpcodes)
+		{
+			std::vector<uint8_t> rom(0x400);
+			for (size_t i = 0; i < rom.size(); i += 2) rom[i] = static_cast<uint8_t>(i), rom[i + 1] = 0xA0;
+			Bus bus;
+			bus.LoadRom(rom);
+			Assert::IsTrue(bus.WriteHalfword(0x04FFF780, 0xC0DE));
+			Assert::IsTrue(bus.WriteByte(0x04FFF600, 0x41));
+			Assert::IsTrue(bus.WriteWord(0x04000400, 0x12345678));
+
+			// ARM sees the word two instructions ahead.
+			bus.BeginInstruction(RomBase + 0x10, 4);
+			Assert::AreEqual(0xA01AA018u, bus.ReadWord(0x04FFF780).value());
+			// Thumb in ROM repeats the halfword two instructions ahead.
+			bus.BeginInstruction(RomBase + 0x10, 2);
+			Assert::AreEqual(0xA014A014u, bus.ReadWord(0x04000400).value());
+			Assert::AreEqual(0xA014u, uint32_t(bus.ReadHalfword(0x04FFF780).value()));
+			Assert::AreEqual(uint8_t(0xA0), bus.ReadByte(0x04FFF783).value());
+
+			// Thumb in IWRAM fills the word from the aligned pair around it.
+			for (uint32_t i = 0; i < 8; i += 2) Assert::IsTrue(bus.WriteHalfword(0x03000000 + i, static_cast<uint16_t>(0xB000 + i)));
+			bus.BeginInstruction(0x03000000, 2);
+			Assert::AreEqual(0xB006B004u, bus.ReadWord(0x04FFF780).value());
+			bus.BeginInstruction(0x03000002, 2);
+			Assert::AreEqual(0xB006B004u, bus.ReadWord(0x04FFF780).value());
+		}
+
+		TEST_METHOD(Execute_HaltAndIntrWaitStopTheCpuUntilAnInterrupt)
+		{
+			constexpr uint32_t BiosFlags = 0x03007FF8;
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+
+			// Halt waits for IE & IF even with IME clear.
+			Assert::IsTrue(cpu.Execute(bus, 0xEF020000)); // SWI 02h (Halt)
+			Assert::AreEqual(RomBase + 4, cpu.ProgramCounter);
+			Assert::IsTrue(bus.IsHalted());
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			bus.Tick(Display::Height * Ppu::CyclesPerLine);
+			Assert::IsFalse(bus.IsHalted());
+
+			// IntrWait(0, mask) returns at once if the BIOS flags already hold a request.
+			Assert::IsTrue(bus.WriteHalfword(BiosFlags, 5));
+			cpu.Registers[0] = 0;
+			cpu.Registers[1] = 4;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF040000)); // SWI 04h (IntrWait)
+			Assert::AreEqual(RomBase + 8, cpu.ProgramCounter);
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(BiosFlags).value()));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000208).value()));
+			Assert::IsFalse(bus.IsHalted());
+
+			// IntrWait(1, mask) discards old requests, then halts on the SWI.
+			Assert::IsTrue(bus.WriteHalfword(BiosFlags, 4));
+			cpu.Registers[0] = 1;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF040000));
+			Assert::AreEqual(RomBase + 8, cpu.ProgramCounter);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(BiosFlags).value()));
+			Assert::IsTrue(bus.IsHalted());
+
+			// Run again after an IRQ, it keeps the new request it was waiting for.
+			Assert::IsTrue(bus.WriteHalfword(BiosFlags, 4));
+			Assert::IsTrue(cpu.Execute(bus, 0xEF040000));
+			Assert::AreEqual(RomBase + 12, cpu.ProgramCounter);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(BiosFlags).value()));
+			Assert::AreEqual(uint16_t(0), bus.IntrWaitMask);
+		}
+
+		TEST_METHOD(Tick_VBlankIntrWaitReturnsAfterTheVBlankIrq)
+		{
+			// Enable the VBlank IRQ, set an old request in the BIOS flags and
+			// wait. The handler acknowledges IF, sets the BIOS flag and counts in R6.
+			const uint32_t program[] = {
+				0xE3A00301, // MOV R0, #0x04000000
+				0xE3A01008, // MOV R1, #8
+				0xE1C010B4, // STRH R1, [R0, #4] (DISPSTAT)
+				0xE3A01001, // MOV R1, #1
+				0xE2802C02, // ADD R2, R0, #0x200
+				0xE1C210B0, // STRH R1, [R2] (IE)
+				0xE3A03302, // MOV R3, #0x08000000
+				0xE3833C02, // ORR R3, R3, #0x200
+				0xE5003004, // STR R3, [R0, #-4] (handler at 0x03007FFC)
+				0xE14010B8, // STRH R1, [R0, #-8] (BIOS flags)
+				0xEF050000, // SWI 05h (VBlankIntrWait)
+				0xE2877001, // ADD R7, R7, #1
+				0xEAFFFFFE, // B .
+			};
+			const uint32_t handler[] = {
+				0xE3A00301, // MOV R0, #0x04000000
+				0xE3A01001, // MOV R1, #1
+				0xE2802C02, // ADD R2, R0, #0x200
+				0xE1C210B2, // STRH R1, [R2, #2] (IF)
+				0xE14010B8, // STRH R1, [R0, #-8] (BIOS flags)
+				0xE2866001, // ADD R6, R6, #1
+				0xE12FFF1E, // BX LR
+			};
+			std::vector<uint8_t> rom(0x400);
+			const auto place = [&rom](uint32_t offset, std::initializer_list<uint32_t> words)
+			{
+				for (uint32_t word : words)
+				{
+					std::memcpy(&rom[offset], &word, 4);
+					offset += 4;
+				}
+			};
+			place(0, { 0xEA00002E }); // B 0xC0
+			for (size_t i = 0; i < std::size(program); ++i) place(0xC0 + 4 * static_cast<uint32_t>(i), { program[i] });
+			for (size_t i = 0; i < std::size(handler); ++i) place(0x200 + 4 * static_cast<uint32_t>(i), { handler[i] });
+
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			const uint32_t loop = RomBase + 0xC0 + 4 * (static_cast<uint32_t>(std::size(program)) - 1);
+			for (int steps = 0; steps < 100000 && emulator.GetPC() != loop; ++steps)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			Assert::AreEqual(loop, emulator.GetPC());
+			Assert::AreEqual(1u, emulator.GetRegister(6));
+			Assert::AreEqual(1u, emulator.GetRegister(7));
+			Assert::AreEqual(160u, uint32_t(emulator.ReadHalfword(0x04000006).value()));
+			Assert::AreEqual(0x1Fu, emulator.GetCpsr() & 0x1F);
 		}
 
 		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)
@@ -2437,6 +2579,50 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase, emulator.GetPC());
 			Assert::IsTrue(emulator.IsRunning());
 			Assert::AreEqual(0xCDCDCDCDu, emulator.ReadWord(RomBase).value());
+		}
+
+		// The text the mGBA suite has put on row y of its BG1 map, from column x.
+		// Each map entry's tile number is the character minus a space.
+		static std::string SuiteText(const GbaEmulator& emulator, int y, int x = 0)
+		{
+			std::string text;
+			for (int column = x; column < 30; ++column)
+			{
+				const uint16_t entry = emulator.ReadHalfword(0x06000800 + (y * 32 + column) * 2).value();
+				text += static_cast<char>(' ' + (entry & 0x3FF));
+			}
+			return text.substr(0, text.find_last_not_of(' ') + 1);
+		}
+
+		TEST_METHOD(SuiteGba_ShowsTheSuiteMenuAndLogsToSram)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int frame = 0; frame < 10; ++frame)
+			{
+				if (!emulator.RunUntilVBlank())
+				{
+					Assert::Fail(std::format(L"INCOMPLETE - suite.gba stopped at PC 0x{:08X}, opcode 0x{:08X}",
+						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
+				}
+			}
+
+			const auto expect = [&](int y, std::string_view text)
+			{
+				const auto actual = SuiteText(emulator, y);
+				Assert::AreEqual(std::wstring(text.begin(), text.end()), std::wstring(actual.begin(), actual.end()));
+			};
+			expect(0, "  Game Boy Advance Test Suite");
+			expect(1, "Select suite");
+			expect(3, ">Memory tests");
+			expect(4, " I/O read tests");
+			expect(16, " Video tests");
+
+			// The suite logs to SRAM as well as to mGBA's debug output. Save memory
+			// repeats each byte across the bus, so any width reads one byte.
+			std::string log;
+			for (uint32_t i = 0; i < 32; ++i) log += static_cast<char>(emulator.ReadWord(0x0E000000 + i).value());
+			Assert::AreEqual(std::string("Game Boy Advance Test Suite\n===\n"), log.substr(0, 32));
 		}
 	};
 }

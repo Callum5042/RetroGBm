@@ -30,6 +30,8 @@ namespace Gba
 		bool IsBlocked() const { return m_Blocked; }
 		std::optional<uint16_t> ReadHalfword(uint32_t address) const { return m_Bus.ReadHalfword(address); }
 		std::optional<uint32_t> ReadWord(uint32_t address) const { return m_Bus.ReadWord(address); }
+		// Run one instruction and return it. While the CPU is halted this
+		// advances the hardware and returns the instruction that runs next.
 		std::optional<uint32_t> Tick();
 		const Display& GetDisplay() const { return m_Bus.Video.GetDisplay(); }
 		bool RunUntilVBlank();

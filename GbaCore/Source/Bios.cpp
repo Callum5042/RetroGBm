@@ -52,12 +52,46 @@ namespace Gba::Op
 		cpu.Registers[0] = root;
 	}
 
+	// The BIOS IRQ flags. The cartridge's IRQ handler sets the bits IntrWait checks.
+	constexpr uint32_t BiosInterruptFlags = 0x03007FF8;
+	constexpr uint32_t InterruptMasterEnable = 0x04000208;
+
+	// Whether an IntrWait for the interrupts in mask has finished. If not, the
+	// CPU halts and the SWI runs again once the IRQ it was waiting for returns.
+	static bool IntrWait(Bus& bus, bool discard, uint16_t mask)
+	{
+		uint16_t flags = bus.ReadHalfword(BiosInterruptFlags).value();
+		// Only the first run discards requests that came before the call.
+		if (!bus.IntrWaitMask && discard) flags &= ~mask;
+		bus.WriteHalfword(InterruptMasterEnable, 1);
+		if (flags & mask)
+		{
+			bus.WriteHalfword(BiosInterruptFlags, flags & ~mask);
+			bus.IntrWaitMask = 0;
+			return true;
+		}
+		bus.WriteHalfword(BiosInterruptFlags, flags);
+		bus.IntrWaitMask = mask;
+		bus.Halt();
+		return false;
+	}
+
 	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function)
 	{
 		// The BIOS functions run here rather than as BIOS code, so the
 		// caller's registers and stack are left as the BIOS would leave them.
 		switch (function)
 		{
+			case 0x02:
+				bus.Halt();
+				break;
+			case 0x05:
+				// VBlankIntrWait is IntrWait(1, 1).
+				cpu.Registers[0] = cpu.Registers[1] = 1;
+				[[fallthrough]];
+			case 0x04:
+				if (!IntrWait(bus, cpu.Registers[0] != 0, static_cast<uint16_t>(cpu.Registers[1]))) return true;
+				break;
 			case 0x06:
 				if (!Divide(cpu)) return false;
 				break;

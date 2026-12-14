@@ -25,6 +25,11 @@ namespace Gba
 		void Tick(unsigned cycles);
 		// IME is set and an enabled interrupt has been requested.
 		bool InterruptPending() const { return m_InterruptMasterEnable && (m_InterruptEnable & m_InterruptFlags); }
+		// Stop the CPU until an enabled interrupt is requested, even with IME clear.
+		void Halt() { m_Halted = true; }
+		bool IsHalted() const { return m_Halted; }
+		// The interrupts a BIOS IntrWait is waiting for, while it waits.
+		uint16_t IntrWaitMask = 0;
 		// Call before each instruction. Only the BIOS can read the BIOS.
 		void BeginInstruction(uint32_t pc, uint32_t size);
 		// Instruction fetches read the BIOS wherever the CPU is running.
@@ -57,10 +62,17 @@ namespace Gba
 		// transfers run; channels timed to VBlank, HBlank or a special
 		// request stay enabled and wait.
 		void StartDma(int index);
+		uint16_t m_SerialMode = 0;
+		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
 		uint16_t m_InterruptMasterEnable = 0;
+		bool m_Halted = false;
 		bool m_ExecutingBios = false;
+		uint32_t m_InstructionAddress = 0;
+		bool m_InstructionThumb = false;
+		// What reads of unused addresses see: the prefetched opcodes.
+		uint32_t OpenBus() const;
 		uint32_t m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		// The BIOS word containing a data read: its contents while the BIOS
 		// runs, otherwise the word it last prefetched.

@@ -14,12 +14,21 @@ namespace Gba
 	constexpr uint32_t VerticalCount = 0x04000006;
 	constexpr uint32_t BackgroundControl = 0x04000008; // BG0CNT-BG3CNT
 	constexpr uint32_t BackgroundOffsets = 0x04000010; // BG0HOFS-BG3VOFS, write-only
+	constexpr uint32_t KeyInput = 0x04000130;
+	constexpr uint32_t SerialMode = 0x04000134; // RCNT
 	constexpr uint32_t InterruptEnable = 0x04000200;
 	constexpr uint32_t InterruptFlags = 0x04000202;
 	constexpr uint32_t InterruptMasterEnable = 0x04000208;
 	constexpr uint32_t PaletteBase = 0x05000000;
 	constexpr uint32_t VramBase = 0x06000000;
 	constexpr uint32_t OamBase = 0x07000000;
+
+	// Past the I/O registers nothing answers: writes are lost and reads see
+	// the open bus.
+	static bool IsUnusedIo(uint32_t address)
+	{
+		return address - 0x04000400 < 0x00FFFC00;
+	}
 
 	// Word accesses to these registers act as two halfword accesses.
 	static bool IsRegisterPair(uint32_t address, bool write)
@@ -70,6 +79,9 @@ namespace Gba
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		Save.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
+		m_SerialMode = 0;
+		m_Halted = false;
+		IntrWaitMask = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
@@ -118,10 +130,13 @@ namespace Gba
 	void Bus::Tick(unsigned cycles)
 	{
 		m_InterruptFlags |= Video.Tick(cycles);
+		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
 	}
 
 	void Bus::BeginInstruction(uint32_t pc, uint32_t size)
 	{
+		m_InstructionAddress = pc;
+		m_InstructionThumb = size == 2;
 		// The BIOS keeps the word two instructions ahead in its prefetch.
 		m_ExecutingBios = pc < BiosSize;
 		if (m_ExecutingBios) m_BiosLatch = BiosWord(pc + 2 * size);
@@ -141,6 +156,24 @@ namespace Gba
 		}
 		if (thumb) return ReadHalfword(address);
 		return ReadWord(address);
+	}
+
+	uint32_t Bus::OpenBus() const
+	{
+		// The last prefetched opcode (GBATEK "Unpredictable Things"). Thumb
+		// fills the word with one or two halfwords, depending on the region.
+		const uint32_t pc = m_InstructionAddress;
+		if (!m_InstructionThumb) return Fetch(pc + 8, false).value_or(0);
+		const auto half = [this](uint32_t address) { return Fetch(address, true).value_or(0); };
+		switch (pc >> 24)
+		{
+			case 0x00: case 0x03: case 0x07:
+				// BIOS, IWRAM and OAM. IWRAM really keeps an older halfword
+				// in place of the one before or after.
+				return (pc & 2) ? (half(pc + 4) << 16) | half(pc + 2) : (half(pc + 6) << 16) | half(pc + 4);
+			default:
+				return half(pc + 4) * 0x10001u;
+		}
 	}
 
 	uint32_t Bus::BiosData(uint32_t address) const
@@ -178,13 +211,14 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return IsRegisterPair(address, true) || SaveMemory::Contains(address) ||
+		return IsRegisterPair(address, true) || SaveMemory::Contains(address) || (IsUnusedIo(address) && !(address & 3)) ||
 			(!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
 	bool Bus::WriteByte(uint32_t address, uint8_t value)
 	{
 		address = Mirror(address);
+		if (IsUnusedIo(address)) return true;
 		if (SaveMemory::Contains(address))
 		{
 			Save.Write(address, value);
@@ -209,6 +243,7 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (SaveMemory::Contains(address)) return Save.Read(address);
+		if (IsUnusedIo(address)) return static_cast<uint8_t>(OpenBus() >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
 		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
 			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
@@ -230,6 +265,10 @@ namespace Gba
 		if (SaveMemory::Contains(address))
 		{
 			Save.Write(address, static_cast<uint8_t>(value));
+		}
+		else if (IsUnusedIo(address))
+		{
+			// Nothing is there to store it.
 		}
 		else if (address == DisplayControl)
 		{
@@ -265,6 +304,15 @@ namespace Gba
 			{
 				StartDma(static_cast<int>(offset / DmaChannel::Size));
 			}
+		}
+		else if (address == SerialMode)
+		{
+			// Bits 9-13 are unused.
+			m_SerialMode = value & 0xC1FF;
+		}
+		else if (address == KeyInput)
+		{
+			// KEYINPUT is read-only.
 		}
 		else if (address == InterruptEnable)
 		{
@@ -308,6 +356,7 @@ namespace Gba
 		}
 		if (address < BiosSize) return static_cast<uint16_t>(BiosData(address) >> ((address & 2) * 8));
 		if (SaveMemory::Contains(address)) return static_cast<uint16_t>(Save.Read(address) * 0x0101);
+		if (IsUnusedIo(address)) return static_cast<uint16_t>(OpenBus() >> ((address & 2) * 8));
 		const size_t offset = address - RomBase;
 		if (offset < m_Rom.size() && m_Rom.size() - offset >= 2)
 		{
@@ -326,6 +375,8 @@ namespace Gba
 			const uint32_t offset = address - DmaChannel::Base;
 			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
 		}
+		if (address == SerialMode) return m_SerialMode;
+		if (address == KeyInput) return static_cast<uint16_t>(~m_Keys & 0x3FF);
 		if (address == InterruptEnable) return m_InterruptEnable;
 		if (address == InterruptFlags) return m_InterruptFlags;
 		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
@@ -346,6 +397,7 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return !(address & 3);
 		if (SaveMemory::Contains(address)) return true;
+		if (IsUnusedIo(address)) return !(address & 3);
 		if (IsRegisterPair(address, false) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
@@ -366,6 +418,7 @@ namespace Gba
 
 		if (address < BiosSize) return BiosData(address);
 		if (SaveMemory::Contains(address)) return Save.Read(address) * 0x01010101u;
+		if (IsUnusedIo(address)) return OpenBus();
 		if (IsRegisterPair(address, false) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
@@ -400,6 +453,7 @@ namespace Gba
 	{
 		address = Mirror(address);
 		if (!CanWriteWord(address)) return false;
+		if (IsUnusedIo(address)) return true;
 		if (SaveMemory::Contains(address))
 		{
 			Save.Write(address, static_cast<uint8_t>(value));
