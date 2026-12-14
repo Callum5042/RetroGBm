@@ -321,16 +321,175 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + idle, emulator.GetPC());
 		}
 
-		TEST_METHOD(ShadesAndStripesGba_SetUpBg0InMode0)
+		static uint32_t Rgba(uint16_t colour)
 		{
-			// Mode 0 with BG0 on: 4bpp tiles at 0x4000 and a 256x256 map at 0x800.
-			for (auto [name, idle] : { std::pair{ "shades", 0x15Cu }, std::pair{ "stripes", 0x140u } })
+			const auto expand = [](uint32_t c) { c &= 31; return (c << 3) | (c >> 2); };
+			return 0xFF000000u | expand(colour) | (expand(colour >> 5) << 8) | (expand(colour >> 10) << 16);
+		}
+
+		// The frame after the ROM idles must match its BGR555 picture exactly.
+		static void VerifyPicture(GbaEmulator& emulator, auto expected)
+		{
+			const auto& pixels = emulator.GetDisplay().pixels;
+			for (int y = 0; y < Display::Height; ++y)
 			{
-				GbaEmulator emulator;
-				RunToIdle(emulator, name, idle);
-				Assert::AreEqual(0x100u, uint32_t(emulator.ReadHalfword(0x04000000).value()));
-				Assert::AreEqual(0x104u, uint32_t(emulator.ReadHalfword(0x04000008).value()));
+				for (int x = 0; x < Display::Width; ++x)
+				{
+					if (pixels[y * Display::Width + x] != Rgba(expected(x, y)))
+					{
+						Assert::Fail(std::format(L"Unexpected pixel 0x{:08X} at ({}, {})", pixels[y * Display::Width + x], x, y).c_str());
+					}
+				}
 			}
+		}
+
+		TEST_METHOD(ShadesGba_DrawsSixteenShadesOfBlueIn16PixelBands)
+		{
+			// Mode 0 BG0: the map repeats each tile twice, and tile n is filled
+			// with palette entry n, blue level 2n. Tile 0 is transparent over
+			// the black backdrop.
+			GbaEmulator emulator;
+			RunToIdle(emulator, "shades", 0x15C);
+			VerifyPicture(emulator, [](int x, int) { return static_cast<uint16_t>(((x / 16) * 2) << 10); });
+		}
+
+		TEST_METHOD(StripesGba_DrawsGreenEveryOtherTileOverTheBackdrop)
+		{
+			// Even map columns use blank tile 1, so the backdrop shows through.
+			// Odd columns keep tile 0, filled with green palette entry 1.
+			GbaEmulator emulator;
+			RunToIdle(emulator, "stripes", 0x140);
+			VerifyPicture(emulator, [](int x, int) { return static_cast<uint16_t>((x / 8) % 2 ? 0x6290 : 0x560B); });
+		}
+
+		// BG tiles at 0x06004000 and a map at 0x06000800 for BG0.
+		static constexpr uint32_t TileBase = 0x06004000;
+		static constexpr uint32_t MapBase = 0x06000800;
+		static constexpr uint32_t Red = 0xFF0000FFu;
+		static constexpr uint32_t Green = 0xFF00FF00u;
+		static constexpr uint32_t Blue = 0xFFFF0000u;
+		static constexpr uint32_t White = 0xFFFFFFFFu;
+
+		// Fill a 4bpp tile with one palette entry.
+		static void FillTile(Bus& bus, uint32_t tile, uint8_t index)
+		{
+			for (uint32_t i = 0; i < 32; i += 2)
+			{
+				Assert::IsTrue(bus.WriteHalfword(TileBase + tile * 32 + i, static_cast<uint16_t>(index * 0x1111)));
+			}
+		}
+
+		TEST_METHOD(Ppu_TextBackgroundFlipsTilesAndUsesPaletteBanks)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x100);
+			bus.WriteHalfword(0x04000008, 0x104);
+			bus.WriteHalfword(0x05000000, 0x7FFF);
+			bus.WriteHalfword(0x05000042, 0x001F); // Bank 2, entries 1 to 3
+			bus.WriteHalfword(0x05000044, 0x03E0);
+			bus.WriteHalfword(0x05000046, 0x7C00);
+			// Tile 1: entries 1 and 2 at the top left, entry 3 at the bottom left.
+			bus.WriteHalfword(TileBase + 32, 0x0021);
+			bus.WriteHalfword(TileBase + 32 + 28, 0x0003);
+			bus.WriteHalfword(MapBase, 0x2001);
+			bus.WriteHalfword(MapBase + 2, 0x2401); // Horizontal flip
+			bus.WriteHalfword(MapBase + 4, 0x2801); // Vertical flip
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
+			Assert::AreEqual(Red, at(0, 0));
+			Assert::AreEqual(Green, at(1, 0));
+			Assert::AreEqual(White, at(2, 0));
+			Assert::AreEqual(Blue, at(0, 7));
+			Assert::AreEqual(Red, at(15, 0));
+			Assert::AreEqual(Green, at(14, 0));
+			Assert::AreEqual(Blue, at(16, 0));
+			Assert::AreEqual(Red, at(16, 7));
+			Assert::AreEqual(Green, at(17, 7));
+			Assert::AreEqual(White, at(24, 0));
+		}
+
+		TEST_METHOD(Ppu_TextBackgroundEightBitTilesIgnorePaletteBanks)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x100);
+			bus.WriteHalfword(0x04000008, 0x184);
+			bus.WriteHalfword(0x05000102, 0x001F); // Entry 0x81
+			bus.WriteHalfword(TileBase + 64, 0x0081);
+			bus.WriteHalfword(MapBase, 0xF001);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			Assert::AreEqual(Red, pixels[0]);
+			Assert::AreEqual(0xFF000000u, pixels[1]);
+		}
+
+		TEST_METHOD(Ppu_TextBackgroundScrollsAndWrapsAcrossWideMaps)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x100);
+			bus.WriteHalfword(0x04000008, 0x4104); // 512 x 256
+			bus.WriteHalfword(0x05000002, 0x001F);
+			bus.WriteHalfword(0x05000004, 0x03E0);
+			FillTile(bus, 1, 1);
+			FillTile(bus, 2, 2);
+			bus.WriteHalfword(MapBase, 1); // Left screen, top left
+			bus.WriteHalfword(MapBase + 0x800, 2); // Right screen, top left
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto draw = [&](uint16_t x, uint16_t y)
+			{
+				bus.WriteHalfword(0x04000010, x);
+				bus.WriteHalfword(0x04000012, y);
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			draw(0, 0);
+			Assert::AreEqual(Red, pixels[7]);
+			Assert::AreEqual(0xFF000000u, pixels[8]);
+			draw(256, 0);
+			Assert::AreEqual(Green, pixels[0]);
+			// Scrolling past the right edge wraps to the left screen.
+			draw(504, 0);
+			Assert::AreEqual(0xFF000000u, pixels[0]);
+			Assert::AreEqual(Red, pixels[8]);
+			// The map is 256 high, so line 8 at offset 248 shows row 0.
+			draw(0, 248);
+			Assert::AreEqual(0xFF000000u, pixels[0]);
+			Assert::AreEqual(Red, pixels[8 * Display::Width]);
+		}
+
+		TEST_METHOD(Ppu_BackgroundsDrawByPriorityThenNumber)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000002, 0x001F);
+			bus.WriteHalfword(0x05000004, 0x03E0);
+			FillTile(bus, 1, 1);
+			FillTile(bus, 2, 2);
+			bus.WriteHalfword(MapBase, 1); // BG0: tile 1 in columns 0 and 1
+			bus.WriteHalfword(MapBase + 2, 1);
+			bus.WriteHalfword(MapBase + 0x800, 2); // BG1: tile 2 in column 0
+			const auto& pixels = bus.Video.GetDisplay().pixels;
+			const auto draw = [&](uint16_t control, uint16_t priority0, uint16_t priority1)
+			{
+				bus.WriteHalfword(0x04000000, control);
+				bus.WriteHalfword(0x04000008, 0x104 | priority0);
+				bus.WriteHalfword(0x0400000A, 0x204 | priority1);
+				bus.Video.Tick(Ppu::CyclesPerFrame);
+			};
+
+			// At equal priority BG0 is in front.
+			draw(0x300, 0, 0);
+			Assert::AreEqual(Red, pixels[0]);
+			// A lower priority value is in front, and its transparent pixels
+			// show the background behind.
+			draw(0x300, 1, 0);
+			Assert::AreEqual(Green, pixels[0]);
+			Assert::AreEqual(Red, pixels[8]);
+			// A disabled background is not drawn.
+			draw(0x100, 1, 0);
+			Assert::AreEqual(Red, pixels[0]);
+			draw(0x200, 1, 0);
+			Assert::AreEqual(0xFF000000u, pixels[8]);
 		}
 
 		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)

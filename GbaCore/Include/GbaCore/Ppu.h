@@ -36,6 +36,9 @@ namespace Gba
 
 	private:
 		void DrawLine();
+		// Draw a mode 0 text background over the colours already in line.
+		// Colour 0 of each tile is transparent.
+		void DrawTextBackground(int background, std::array<uint16_t, Display::Width>& line) const;
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;
