@@ -8,6 +8,9 @@
 
 namespace Gba
 {
+	constexpr uint32_t RomBase = 0x08000000;
+	constexpr size_t MaxRomSize = 32 * 1024 * 1024;
+
 	// Save hardware on the cartridge. The header doesn't say which one a game uses, so it's
 	// found from the save library name Nintendo's SDK left in the ROM (e.g. "FLASH1M_V103").
 	enum class SaveType

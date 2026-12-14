@@ -1,4 +1,5 @@
 #include "GbaCore/Cartridge/CartridgeHeader.h"
+#include "GbaCore/Instructions.h"
 
 #include <algorithm>
 #include <array>
@@ -21,9 +22,6 @@ namespace
 		0x78, 0x00, 0x90, 0xCB, 0x88, 0x11, 0x3A, 0x94, 0x65, 0xC0, 0x7C, 0x63, 0x87, 0xF0, 0x3C, 0xAF,
 		0xD6, 0x25, 0xE4, 0x8B, 0x38, 0x0A, 0xAC, 0x72, 0x21, 0xD4, 0xF8, 0x07,
 	};
-
-	// The ROM is mapped here, so the entry point branch is relative to it
-	constexpr uint32_t RomBase = 0x08000000;
 
 	// Header text is ASCII; anything else is shown as a space so it can't break the UI
 	std::string ReadText(const std::vector<uint8_t>& filedata, size_t start, size_t length)
@@ -82,14 +80,12 @@ namespace Gba
 {
 	std::optional<uint32_t> CartridgeHeader::EntryPointAddress() const
 	{
-		// ARM "B" with the always condition: $EA, then a signed 24-bit word offset from PC + 8
-		if ((entry_instruction & 0xFF000000) != 0xEA000000)
+		if ((entry_instruction >> 24) != Op::BranchAlways)
 		{
 			return std::nullopt;
 		}
 
-		int32_t offset = static_cast<int32_t>(entry_instruction << 8) >> 8;
-		return static_cast<uint32_t>(RomBase + 8 + offset * 4);
+		return Op::BranchTarget(RomBase, entry_instruction);
 	}
 
 	std::optional<CartridgeHeader> ReadCartridgeHeader(const std::vector<uint8_t>& filedata)

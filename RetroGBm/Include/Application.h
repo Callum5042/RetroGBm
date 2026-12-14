@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <atomic>
 #include <thread>
 #include <vector>
 #include <chrono>
@@ -30,6 +31,7 @@
 #include "SettingsParser.h"
 
 #include <RetroGBm/Joypad.h>
+#include <GbaCore/GbaEmulator.h>
 
 class CgbEmulator;
 
@@ -47,6 +49,17 @@ public:
 	inline Render::RenderDevice* GetRenderDevice() { return m_RenderDevice.get(); }
 
 	void LoadRom(const std::string& file);
+	bool LoadGbaRom(const std::filesystem::path& file);
+	struct GbaFrame
+	{
+		Gba::Display display;
+		uint32_t pc;
+		bool running;
+		bool blocked;
+	};
+	bool HasGbaRom() const { return m_GbaEmulator != nullptr; }
+	std::shared_ptr<GbaFrame> GetGbaFrame() const { return m_GbaFrame.load(); }
+	void RestartGba();
 	void StopEmulator();
 
 	void CreateTileWindow();
@@ -151,6 +164,10 @@ private:
 
 	// Emulator
 	std::unique_ptr<CgbEmulator> m_Emulator;
+	std::unique_ptr<Gba::GbaEmulator> m_GbaEmulator;
+	std::atomic<std::shared_ptr<GbaFrame>> m_GbaFrame;
+	std::jthread m_GbaThread;
+	void StartGbaThread();
 	std::thread m_EmulatorThread;
 
 	// Input

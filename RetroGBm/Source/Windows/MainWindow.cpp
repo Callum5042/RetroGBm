@@ -94,6 +94,7 @@ void MainWindow::Create(const std::string& title, int width, int height)
 
 void MainWindow::Update()
 {
+	const auto gba = m_Application->GetGbaFrame();
 	// Calculate FPS
 	m_Timer.Tick();
 	m_FrameCount++;
@@ -112,6 +113,11 @@ void MainWindow::Update()
 		{
 			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
 		}
+		else if (gba)
+		{
+			SetStatusBarStats(std::format("PC: 0x{:08X}", gba->pc));
+			SetStatusBarState(gba->blocked ? "Unsupported" : gba->running ? "Running" : "End of ROM");
+		}
 	}
 
 	// The debugger pauses and resumes the game too
@@ -126,13 +132,15 @@ void MainWindow::Update()
 
 	// Update texture
 	m_MainRenderTarget->Clear();
-	if (m_Application->GetEmulator()->IsRunning())
+	if (gba || m_Application->GetEmulator()->IsRunning())
 	{
-		DisplayOutput::Frame frame = m_Application->m_DisplayOutput->GetFrame();
+		DisplayOutput::Frame frame = gba
+			? DisplayOutput::Frame{ gba->display.pixels.data(), Gba::Display::Width, Gba::Display::Height }
+			: m_Application->m_DisplayOutput->GetFrame();
 
 		if (frame.pixels != nullptr)
 		{
-			// The screen grows to 256x224 when a Super Game Boy border is shown
+			// Game Boy, Super Game Boy and GBA frames have different dimensions.
 			if (frame.width != m_MainRenderTexture->GetWidth() || frame.height != m_MainRenderTexture->GetHeight())
 			{
 				m_MainRenderTexture->Create(frame.width, frame.height);
@@ -743,7 +751,7 @@ void MainWindow::ToggleDebuggerWindowMenuItem(bool checked)
 
 void MainWindow::ShowGameProperties()
 {
-	if (m_Application->GetEmulator()->IsRunning() && !m_FilePath.empty())
+	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
 	{
 		m_Application->ShowPropertiesWindow(m_FilePath);
 	}
@@ -905,10 +913,16 @@ void MainWindow::RefreshRomList()
 
 void MainWindow::LoadRom(const std::string& path)
 {
-	// There is no GBA core yet. This also catches a .gba picked through All Files
-	if (std::filesystem::path(path).extension() == ".gba")
+	const bool gba = _wcsicmp(std::filesystem::path(path).extension().c_str(), L".gba") == 0;
+	if (gba && !FeatureFlags::GameBoyAdvance)
 	{
 		MessageBoxW(m_Hwnd, L"Game Boy Advance games can't be played yet.", L"Open ROM", MB_OK | MB_ICONINFORMATION);
+		return;
+	}
+
+	if (gba && !m_Application->LoadGbaRom(path))
+	{
+		MessageBoxW(m_Hwnd, L"Could not read the GBA ROM. Select a file between 192 bytes and 32 MiB.", L"Open ROM", MB_OK | MB_ICONERROR);
 		return;
 	}
 
@@ -925,19 +939,26 @@ void MainWindow::LoadRom(const std::string& path)
 	}
 
 	m_FilePath = path;
-	m_Application->LoadRom(path);
+	if (!gba)
+	{
+		m_Application->LoadRom(path);
+	}
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
-	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
-	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_ENABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, gba ? MF_DISABLED : MF_ENABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
 
 	std::string filename = std::filesystem::path(m_FilePath).filename().string();
 
 	this->SetStatusBarTitle(filename);
-	this->SetStatusBarState("Playing");
+	this->SetStatusBarStats("");
+	this->SetStatusBarState(gba ? "Running" : "Playing");
 	m_StatusPaused = false;
 
 	// Show savestate details
-	UpdateSaveStateDetails();
+	if (!gba)
+	{
+		UpdateSaveStateDetails();
+	}
 
 	// Show render window
 	ShowWindow(m_ListHwnd, SW_HIDE);
@@ -1192,6 +1213,11 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 
 void MainWindow::RestartEmulation()
 {
+	if (m_Application->HasGbaRom())
+	{
+		m_Application->RestartGba();
+		return;
+	}
 	if (m_Application->GetEmulator()->IsRunning())
 	{
 		m_Application->GetEmulator()->Restart();
@@ -1469,7 +1495,7 @@ void MainWindow::CreateRomListWindow()
 		for (const auto& entry : std::filesystem::directory_iterator(path))
 		{
 			std::filesystem::path extensions = entry.path().extension();
-			if (extensions == ".gbc" || extensions == ".gb" || (FeatureFlags::GameBoyAdvance && extensions == ".gba"))
+			if (extensions == ".gbc" || extensions == ".gb" || (FeatureFlags::GameBoyAdvance && _wcsicmp(extensions.c_str(), L".gba") == 0))
 			{
 				titles.push_back(entry.path().filename().wstring());
 

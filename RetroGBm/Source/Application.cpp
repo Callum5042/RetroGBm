@@ -225,8 +225,57 @@ void Application::LoadRom(const std::string& file)
 	});
 }
 
+bool Application::LoadGbaRom(const std::filesystem::path& file)
+{
+	auto gba = std::make_unique<Gba::GbaEmulator>();
+	if (!gba->LoadRom(file))
+	{
+		return false;
+	}
+
+	StopEmulator();
+	m_GbaEmulator = std::move(gba);
+	++m_GameNumber;
+	StartGbaThread();
+	return true;
+}
+
+void Application::StartGbaThread()
+{
+	m_GbaThread = std::jthread([this](std::stop_token stop)
+	{
+		using namespace std::chrono;
+		const auto period = duration_cast<steady_clock::duration>(duration<double>(Gba::Ppu::CyclesPerFrame / 16777216.0));
+		auto deadline = steady_clock::now();
+		while (!stop.stop_requested())
+		{
+			const bool running = m_GbaEmulator->RunUntilVBlank();
+			// Only publish snapshots. The next scanline can change the core's buffer.
+			m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
+				m_GbaEmulator->GetPC(), running, m_GbaEmulator->IsBlocked()));
+			if (!running) break;
+			deadline += period;
+			std::this_thread::sleep_until(deadline);
+			if (steady_clock::now() > deadline + period) deadline = steady_clock::now();
+		}
+	});
+}
+
+void Application::RestartGba()
+{
+	if (!m_GbaEmulator) return;
+	m_GbaThread = {}; // Request stop and join before resetting the core.
+	m_GbaFrame.store(nullptr);
+	m_GbaEmulator->Restart();
+	StartGbaThread();
+}
+
 void Application::StopEmulator()
 {
+	m_GbaThread = {};
+	m_GbaFrame.store(nullptr);
+	m_GbaEmulator.reset();
+
 	// The cheats window edits the running game's cheats, so close it with the game
 	if (CheatsWindow != nullptr)
 	{

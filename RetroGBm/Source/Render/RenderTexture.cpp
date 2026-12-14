@@ -106,7 +106,7 @@ void Render::RenderTexture::Update(void* video_buffer, int video_pitch)
 	// Update the texture
 	for (int row = 0; row < m_Height; ++row)
 	{
-		std::memcpy(dst, src, resource.RowPitch);
+		std::memcpy(dst, src, m_Width * sizeof(uint32_t));
 		src += video_pitch;
 		dst += resource.RowPitch;
 	}
