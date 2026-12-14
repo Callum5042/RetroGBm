@@ -14,13 +14,13 @@ namespace Gba::Op
 
 	static uint32_t Operand(const Cpu& cpu, uint8_t index)
 	{
-		return index == 15 ? cpu.ProgramCounter + (cpu.Thumb ? 4 : 8) : cpu.GetRegister(index);
+		return index == 15 ? cpu.ProgramCounter + (cpu.IsThumb() ? 4 : 8) : cpu.GetRegister(index);
 	}
 
 	void BranchExchange(Cpu& cpu, uint8_t source)
 	{
 		const uint32_t target = Operand(cpu, source);
-		cpu.Thumb = (target & 1) != 0;
+		cpu.SetThumb((target & 1) != 0);
 		cpu.SetRegister(15, target);
 	}
 
@@ -51,15 +51,25 @@ namespace Gba::Op
 		cpu.ProgramCounter += 2;
 	}
 
-	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode)
+	bool ReadStatus(Cpu& cpu, uint32_t opcode)
 	{
-		// MSR CPSR_f, #imm replaces all four condition flags.
-		const uint32_t value = Immediate(opcode);
-		for (CpuFlag flag : { CpuFlag::Negative, CpuFlag::Zero, CpuFlag::Carry, CpuFlag::Overflow })
-		{
-			cpu.SetFlag(flag, (value & static_cast<uint32_t>(flag)) != 0);
-		}
+		const bool saved = (opcode & (1u << 22)) != 0;
+		const uint8_t destination = (opcode >> 12) & 15;
+		if (destination == 15 || (saved && !cpu.HasSpsr())) return false;
+		cpu.SetRegister(destination, saved ? cpu.GetSpsr() : cpu.GetCpsr());
 		cpu.ProgramCounter += 4;
+		return true;
+	}
+
+	bool WriteStatus(Cpu& cpu, uint32_t opcode)
+	{
+		const bool saved = (opcode & (1u << 22)) != 0;
+		const bool immediate = (opcode & (1u << 25)) != 0;
+		if (!immediate && (opcode & 15) == 15) return false;
+		const uint32_t value = immediate ? Immediate(opcode) : cpu.GetRegister(opcode & 15);
+		if (!cpu.WriteStatus(saved, (opcode >> 16) & 15, value)) return false;
+		cpu.ProgramCounter += 4;
+		return true;
 	}
 
 	static void SetResultFlags(Cpu& cpu, uint32_t value, bool carry)
@@ -154,17 +164,25 @@ namespace Gba::Op
 		const bool immediate = (opcode & (1u << 25)) != 0;
 		const bool registerShift = !immediate && (opcode & 0x10);
 		const uint32_t operation = (opcode >> 21) & 15;
-		const bool setFlags = (opcode & (1u << 20)) != 0;
+		const bool s = (opcode & (1u << 20)) != 0;
 		const uint8_t source = (opcode >> 16) & 15;
 		const uint8_t destination = (opcode >> 12) & 15;
 		const bool testOnly = operation >= 8 && operation <= 11;
 
-		// Exclude status register transfers, unsupported exception returns
-		// and invalid register fields before modifying the CPU.
-		if (testOnly && (!setFlags || destination != 0)) return false;
-		if (setFlags && destination == 15) return false;
+		const bool restoreStatus = s && destination == 15;
+		const bool setFlags = s && !restoreStatus;
+		if (testOnly && (!s || (destination != 0 && destination != 15))) return false;
 		if ((operation == 0xD || operation == 0xF) && source != 0) return false;
 		if (registerShift && ((opcode >> 8) & 15) == 15) return false;
+
+		// Legacy test/compare encodings with Rd = PC restore the saved
+		// status when available, but never write an ALU result to PC.
+		if (testOnly && restoreStatus)
+		{
+			if (cpu.HasSpsr() && !cpu.RestoreStatus()) return false;
+			cpu.ProgramCounter += 4;
+			return true;
+		}
 
 		const uint32_t left = registerShift && source == 15 ? cpu.ProgramCounter + 12 : Operand(cpu, source);
 		const ShiftResult operand = immediate ? ShiftImmediate(cpu, opcode) : ShiftRegister(cpu, opcode);
@@ -206,6 +224,8 @@ namespace Gba::Op
 		}
 		else
 		{
+			// Read operands in the old bank, then align PC in the restored state.
+			if (restoreStatus && !cpu.RestoreStatus()) return false;
 			WriteDestination(cpu, opcode, result);
 		}
 		return true;

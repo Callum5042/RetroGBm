@@ -193,7 +193,7 @@ namespace GbaCoreTests
 			LoadArmRom(emulator);
 
 			// Each success branch skips the three words that report a failed check.
-			int remaining = 512;
+			int remaining = 1024;
 			for (uint32_t offset : branches)
 			{
 				const auto message = std::format(L"arm.gba check {} at PC 0x{:08X}", check, RomBase + offset);
@@ -291,11 +291,94 @@ namespace GbaCoreTests
 			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
 		}
 
+		TEST_METHOD(ArmGba_PassesModeAndPipelineChecks223Through235)
+		{
+			VerifyArmChecks(223, {
+				0xAFC, 0xB1C, 0xB3C, 0xB70, 0xB90, 0xBC8, 0xBEC,
+				0xC2C, 0xC54, 0xC9C, 0xCC4, 0xCFC, 0xD24
+			});
+		}
+
+		TEST_METHOD(ArmGba_PassesStatusRegisterChecks250Through254)
+		{
+			VerifyArmChecks(250, { 0xD50, 0xD74, 0xD9C, 0xDD4, 0xE00 });
+		}
+
+		TEST_METHOD(Execute_LegacyCompareRestoresStatusAndContinuesSequentially)
+		{
+			Cpu cpu;
+			Bus bus;
+			Assert::IsTrue(cpu.Execute(bus, 0xE329F011)); // Enter FIQ.
+			Assert::IsTrue(cpu.Execute(bus, 0xE369F01F)); // Save System mode with Z clear.
+			Assert::IsTrue(cpu.Execute(bus, 0xE15FF000));
+			Assert::AreEqual(0x1Fu, cpu.GetCpsr());
+			Assert::AreEqual(12u, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xE15FF000)); // System has no SPSR.
+			Assert::AreEqual(16u, cpu.ProgramCounter);
+			Assert::AreEqual(0x1Fu, cpu.GetCpsr());
+		}
+
+		TEST_METHOD(Execute_ExceptionBanksPreserveStackLinkAndSavedStatus)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.StackPointer = 0x03007F00;
+			cpu.LinkRegister = RomBase;
+			cpu.Registers[8] = 8;
+			cpu.Registers[12] = 12;
+			for (const uint32_t mode : { 0x11u, 0x12u, 0x13u, 0x17u, 0x1Bu })
+			{
+				Assert::IsTrue(cpu.Execute(bus, 0xE321F000 | mode));
+				if (mode == 0x11)
+				{
+					cpu.Registers[8] = 80;
+					cpu.Registers[12] = 120;
+				}
+				cpu.StackPointer = 0x03007000 + mode;
+				cpu.LinkRegister = RomBase + mode;
+				cpu.Registers[0] = 0xA0000000 | mode;
+				Assert::IsTrue(cpu.Execute(bus, 0xE169F000)); // MSR SPSR_fc, r0
+			}
+			for (const uint32_t mode : { 0x13u, 0x11u, 0x1Bu, 0x12u, 0x17u })
+			{
+				Assert::IsTrue(cpu.Execute(bus, 0xE321F000 | mode));
+				Assert::AreEqual(mode == 0x11 ? 80u : 8u, cpu.Registers[8]);
+				Assert::AreEqual(mode == 0x11 ? 120u : 12u, cpu.Registers[12]);
+				Assert::AreEqual(0x03007000u + mode, cpu.StackPointer);
+				Assert::AreEqual(RomBase + mode, cpu.LinkRegister);
+				Assert::IsTrue(cpu.Execute(bus, 0xE14F1000)); // MRS r1, SPSR
+				Assert::AreEqual(0xA0000000u | mode, cpu.Registers[1]);
+			}
+			Assert::IsTrue(cpu.Execute(bus, 0xE321F010)); // User shares System's SP and LR.
+			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
+			Assert::AreEqual(RomBase, cpu.LinkRegister);
+			Assert::IsFalse(cpu.HasSpsr());
+			Assert::IsTrue(cpu.Execute(bus, 0xE321F011)); // User can't switch to FIQ.
+			Assert::AreEqual(0x10u, cpu.GetCpsr());
+		}
+
+		TEST_METHOD(Execute_ExceptionReturnUsesBankedLRAndRestoresThumbBeforePC)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.LinkRegister = 0x1234;
+			Assert::IsTrue(cpu.Execute(bus, 0xE329F011)); // FIQ
+			cpu.LinkRegister = RomBase + 7;
+			cpu.Registers[0] = 0xB00000FF; // NZCV, IRQ/FIQ masks, Thumb, System
+			Assert::IsTrue(cpu.Execute(bus, 0xE169F000));
+			Assert::IsTrue(cpu.Execute(bus, 0xE25EF004)); // SUBS pc, lr, #4
+			Assert::AreEqual(RomBase + 2, cpu.ProgramCounter);
+			Assert::AreEqual(0x1234u, cpu.LinkRegister);
+			Assert::AreEqual(0xB00000FFu, cpu.GetCpsr());
+			Assert::IsTrue(cpu.IsThumb());
+		}
+
 		TEST_METHOD(Execute_DataProcessingRejectsOverlappingEncodings)
 		{
 			Cpu cpu;
 			Bus bus;
-			Assert::IsFalse(cpu.Execute(bus, 0xE329F011)); // MSR CPSR_fc, #0x11
+			Assert::IsFalse(cpu.Execute(bus, 0xE329F000)); // Invalid processor mode
+			Assert::IsFalse(cpu.Execute(bus, 0xE14F0000)); // No SPSR in System mode
 			Assert::IsFalse(cpu.Execute(bus, 0xE369F01F)); // MSR SPSR_fc, #0x1F
 			Assert::IsFalse(cpu.Execute(bus, 0xE0000291)); // MUL r0, r1, r2
 			Assert::IsFalse(cpu.Execute(bus, 0xE25FF004)); // SUBS pc, pc, #4

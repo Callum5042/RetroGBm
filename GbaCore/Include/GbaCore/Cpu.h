@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace Gba
@@ -22,7 +23,13 @@ namespace Gba
 		uint32_t StackPointer = 0; // R13
 		uint32_t ProgramCounter = 0;
 		uint32_t LinkRegister = 0; // R14
-		bool Thumb = false; // CPSR T bit
+		bool IsThumb() const { return (m_Cpsr & 0x20) != 0; }
+		void SetThumb(bool thumb);
+		uint32_t GetCpsr() const { return m_Cpsr; }
+		bool HasSpsr() const { return m_Bank != 0; }
+		uint32_t GetSpsr() const { return m_Banks[m_Bank].savedStatus; }
+		bool WriteStatus(bool saved, uint32_t fields, uint32_t value);
+		bool RestoreStatus();
 
 		uint32_t GetRegister(uint8_t index) const;
 		void SetRegister(uint8_t index, uint32_t value);
@@ -33,7 +40,17 @@ namespace Gba
 		bool Execute(Bus& bus, uint32_t opcode);
 
 	private:
-		uint32_t m_Flags = 0; // CPSR bits 31-28 (NZCV)
+		struct RegisterBank
+		{
+			uint32_t sp = 0;
+			uint32_t lr = 0;
+			uint32_t savedStatus = 0;
+		};
+		uint32_t m_Cpsr = 0x1F; // BIOS skipped, System mode in ARM state
+		std::size_t m_Bank = 0;
+		std::array<RegisterBank, 6> m_Banks = {};
+		std::array<uint32_t, 5> m_AlternateHigh = {}; // R8-R12 across FIQ transitions
+		bool SetCpsr(uint32_t value);
 		bool ConditionPassed(uint8_t condition) const;
 		bool ExecuteThumb(uint16_t opcode);
 	};

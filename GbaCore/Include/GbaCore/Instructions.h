@@ -13,7 +13,8 @@ namespace Gba::Op
 	// The cartridge header expects an unconditional B.
 	constexpr uint8_t BranchAlways = 0xEA;
 
-	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode);
+	bool ReadStatus(Cpu& cpu, uint32_t opcode);
+	bool WriteStatus(Cpu& cpu, uint32_t opcode);
 	bool DataProcessing(Cpu& cpu, uint32_t opcode);
 	void BranchExchange(Cpu& cpu, uint8_t source);
 	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode);

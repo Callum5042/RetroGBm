@@ -21,7 +21,8 @@ namespace Gba
 		uint32_t GetPC() const { return m_Cpu.ProgramCounter; }
 		uint32_t GetLR() const { return m_Cpu.LinkRegister; }
 		uint32_t GetSP() const { return m_Cpu.StackPointer; }
-		bool IsThumb() const { return m_Cpu.Thumb; }
+		bool IsThumb() const { return m_Cpu.IsThumb(); }
+		uint32_t GetCpsr() const { return m_Cpu.GetCpsr(); }
 		bool IsRunning() const { return !m_Blocked && FetchOpcode().has_value(); }
 		std::optional<uint32_t> FetchOpcode() const;
 		bool IsBlocked() const { return m_Blocked; }

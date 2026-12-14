@@ -1,6 +1,8 @@
 #include "GbaCore/Cpu.h"
 #include "GbaCore/Instructions.h"
 
+#include <utility>
+
 namespace Gba
 {
 	uint32_t Cpu::GetRegister(uint8_t index) const
@@ -20,20 +22,82 @@ namespace Gba
 		{
 			case 13: StackPointer = value; break;
 			case 14: LinkRegister = value; break;
-			case 15: ProgramCounter = value & (Thumb ? ~1u : ~3u); break;
+			case 15: ProgramCounter = value & (IsThumb() ? ~1u : ~3u); break;
 			default: Registers.at(index) = value; break;
 		}
 	}
 
 	bool Cpu::GetFlag(CpuFlag flag) const
 	{
-		return (m_Flags & static_cast<uint32_t>(flag)) != 0;
+		return (m_Cpsr & static_cast<uint32_t>(flag)) != 0;
 	}
 
 	void Cpu::SetFlag(CpuFlag flag, bool value)
 	{
 		const auto mask = static_cast<uint32_t>(flag);
-		m_Flags = value ? m_Flags | mask : m_Flags & ~mask;
+		m_Cpsr = value ? m_Cpsr | mask : m_Cpsr & ~mask;
+	}
+
+	void Cpu::SetThumb(bool thumb)
+	{
+		m_Cpsr = thumb ? m_Cpsr | 0x20u : m_Cpsr & ~0x20u;
+	}
+
+	bool Cpu::SetCpsr(uint32_t value)
+	{
+		size_t bank;
+		switch (value & 0x1F)
+		{
+			case 0x10: // User and System share registers.
+			case 0x1F: bank = 0; break;
+			case 0x11: bank = 1; break; // FIQ
+			case 0x12: bank = 2; break; // IRQ
+			case 0x13: bank = 3; break; // Supervisor
+			case 0x17: bank = 4; break; // Abort
+			case 0x1B: bank = 5; break; // Undefined
+			default: return false;
+		}
+
+		if (bank != m_Bank)
+		{
+			if (bank == 1 || m_Bank == 1)
+			{
+				for (size_t i = 0; i < m_AlternateHigh.size(); ++i)
+				{
+					std::swap(Registers[8 + i], m_AlternateHigh[i]);
+				}
+			}
+			m_Banks[m_Bank].sp = StackPointer;
+			m_Banks[m_Bank].lr = LinkRegister;
+			m_Bank = bank;
+			StackPointer = m_Banks[bank].sp;
+			LinkRegister = m_Banks[bank].lr;
+		}
+		m_Cpsr = value;
+		return true;
+	}
+
+	bool Cpu::WriteStatus(bool saved, uint32_t fields, uint32_t value)
+	{
+		if (saved && !HasSpsr()) return false;
+
+		uint32_t mask = (fields & 8) ? 0xF0000000u : 0;
+		if ((fields & 1) && (m_Cpsr & 0x1F) != 0x10)
+		{
+			// Only BX and exception returns can change the active T bit.
+			mask |= saved ? 0xFFu : 0xDFu;
+		}
+		if (saved)
+		{
+			m_Banks[m_Bank].savedStatus = (GetSpsr() & ~mask) | (value & mask);
+			return true;
+		}
+		return SetCpsr((m_Cpsr & ~mask) | (value & mask));
+	}
+
+	bool Cpu::RestoreStatus()
+	{
+		return HasSpsr() && SetCpsr(GetSpsr());
 	}
 
 	bool Cpu::ConditionPassed(uint8_t condition) const
@@ -90,7 +154,7 @@ namespace Gba
 
 	bool Cpu::Execute(Bus& bus, uint32_t opcode)
 	{
-		if (Thumb)
+		if (IsThumb())
 		{
 			return ExecuteThumb(static_cast<uint16_t>(opcode));
 		}
@@ -112,10 +176,13 @@ namespace Gba
 			Op::BranchExchange(*this, opcode & 15);
 			return true;
 		}
-		if ((opcode >> 12) == 0x328F)
+		if ((opcode & 0x0FBF0FFF) == 0x010F0000)
 		{
-			Op::WriteFlagsImmediate(*this, opcode);
-			return true;
+			return Op::ReadStatus(*this, opcode);
+		}
+		if ((opcode & 0x0FB0FFF0) == 0x0120F000 || (opcode & 0x0FB0F000) == 0x0320F000)
+		{
+			return Op::WriteStatus(*this, opcode);
 		}
 
 		// Bits 7 and 4 both set in the register form select other instruction
