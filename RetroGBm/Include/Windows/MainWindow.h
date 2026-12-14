@@ -171,6 +171,6 @@ private:
 	void UpdateSaveStateDetails();
 
 	// ROM Directories
-	std::filesystem::path m_RomPath = "ROMS";
+	std::filesystem::path GetRomDirectory() const;
 	void RefreshRomList();
 };

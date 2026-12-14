@@ -45,7 +45,7 @@ struct RecentLinkAddress
 // Device specific settings, kept out of profile.json so the profile can be shared between platforms
 struct Settings
 {
-	std::string rom_directories = "RomData";
+	std::string rom_directories = "ROMS";
 	bool dmg_colourisation = true;
 	bool sgb_border = false;
 
