@@ -58,6 +58,11 @@ namespace Gba
 		{
 			return std::nullopt;
 		}
+		const size_t offset = address - RomBase;
+		if (offset < m_Rom.size() && m_Rom.size() - offset >= 2)
+		{
+			return static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
+		}
 		if (address == DisplayControl)
 		{
 			return m_DisplayControl;

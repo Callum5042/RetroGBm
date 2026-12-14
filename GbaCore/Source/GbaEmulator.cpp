@@ -42,9 +42,18 @@ namespace Gba
 		m_Cpu.ProgramCounter = RomBase;
 	}
 
+	std::optional<uint32_t> GbaEmulator::FetchOpcode() const
+	{
+		if (IsThumb())
+		{
+			return ReadHalfword(GetPC());
+		}
+		return ReadWord(GetPC());
+	}
+
 	std::optional<uint32_t> GbaEmulator::Tick()
 	{
-		const auto opcode = ReadWord(m_Cpu.ProgramCounter);
+		const auto opcode = FetchOpcode();
 		if (!opcode || m_Blocked)
 		{
 			return std::nullopt;

@@ -14,7 +14,41 @@ namespace Gba::Op
 
 	static uint32_t Operand(const Cpu& cpu, uint8_t index)
 	{
-		return index == 15 ? cpu.ProgramCounter + 8 : cpu.GetRegister(index);
+		return index == 15 ? cpu.ProgramCounter + (cpu.Thumb ? 4 : 8) : cpu.GetRegister(index);
+	}
+
+	void BranchExchange(Cpu& cpu, uint8_t source)
+	{
+		const uint32_t target = Operand(cpu, source);
+		cpu.Thumb = (target & 1) != 0;
+		cpu.SetRegister(15, target);
+	}
+
+	void ThumbMoveImmediate(Cpu& cpu, uint16_t opcode)
+	{
+		const uint32_t value = opcode & 0xFF;
+		cpu.SetRegister((opcode >> 8) & 7, value);
+		cpu.SetFlag(CpuFlag::Negative, false);
+		cpu.SetFlag(CpuFlag::Zero, value == 0);
+		cpu.ProgramCounter += 2;
+	}
+
+	void ThumbMoveHigh(Cpu& cpu, uint16_t opcode)
+	{
+		const uint8_t destination = ((opcode >> 4) & 8) | (opcode & 7);
+		cpu.SetRegister(destination, Operand(cpu, (opcode >> 3) & 15));
+		if (destination != 15)
+		{
+			cpu.ProgramCounter += 2;
+		}
+	}
+
+	void ThumbLoadAddress(Cpu& cpu, uint16_t opcode)
+	{
+		// PC-relative Thumb addresses use the word-aligned visible PC.
+		const uint32_t base = (opcode & 0x800) ? cpu.StackPointer : ((cpu.ProgramCounter + 4) & ~3u);
+		cpu.SetRegister((opcode >> 8) & 7, base + (opcode & 0xFF) * 4);
+		cpu.ProgramCounter += 2;
 	}
 
 	void WriteFlagsImmediate(Cpu& cpu, uint32_t opcode)
@@ -28,7 +62,7 @@ namespace Gba::Op
 		cpu.ProgramCounter += 4;
 	}
 
-	static void WriteLogicalResult(Cpu& cpu, uint32_t opcode, uint32_t value, bool carry)
+	static void WriteResult(Cpu& cpu, uint32_t opcode, uint32_t value, bool carry)
 	{
 		const uint8_t destination = (opcode >> 12) & 0xF;
 		cpu.SetRegister(destination, value);
@@ -44,6 +78,19 @@ namespace Gba::Op
 		}
 	}
 
+	void AddImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		const uint32_t left = Operand(cpu, (opcode >> 16) & 15);
+		const uint32_t right = Immediate(opcode);
+		const uint32_t result = left + right;
+		if (opcode & (1u << 20))
+		{
+			// Signed overflow requires equal input signs and a different result sign.
+			cpu.SetFlag(CpuFlag::Overflow, (~(left ^ right) & (left ^ result) & 0x80000000u) != 0);
+		}
+		WriteResult(cpu, opcode, result, result < left);
+	}
+
 	static bool ImmediateCarry(const Cpu& cpu, uint32_t opcode, uint32_t immediate)
 	{
 		return (opcode & 0xF00) ? (immediate >> 31) != 0 : cpu.GetFlag(CpuFlag::Carry);
@@ -52,14 +99,14 @@ namespace Gba::Op
 	void MoveImmediate(Cpu& cpu, uint32_t opcode)
 	{
 		const uint32_t value = Immediate(opcode);
-		WriteLogicalResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, value));
+		WriteResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, value));
 	}
 
 	void OrImmediate(Cpu& cpu, uint32_t opcode)
 	{
 		const uint32_t immediate = Immediate(opcode);
 		const uint32_t value = Operand(cpu, (opcode >> 16) & 15) | immediate;
-		WriteLogicalResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, immediate));
+		WriteResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, immediate));
 	}
 
 	void MoveShiftLeft(Cpu& cpu, uint32_t opcode)
@@ -67,7 +114,7 @@ namespace Gba::Op
 		const uint32_t value = Operand(cpu, opcode & 15);
 		const uint32_t shift = (opcode >> 7) & 31;
 		const bool carry = shift ? ((value >> (32 - shift)) & 1) != 0 : cpu.GetFlag(CpuFlag::Carry);
-		WriteLogicalResult(cpu, opcode, value << shift, carry);
+		WriteResult(cpu, opcode, value << shift, carry);
 	}
 
 	bool StoreHalfword(Cpu& cpu, Bus& bus, uint32_t opcode)

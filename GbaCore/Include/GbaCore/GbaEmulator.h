@@ -21,7 +21,9 @@ namespace Gba
 		uint32_t GetPC() const { return m_Cpu.ProgramCounter; }
 		uint32_t GetLR() const { return m_Cpu.LinkRegister; }
 		uint32_t GetSP() const { return m_Cpu.StackPointer; }
-		bool IsRunning() const { return !m_Blocked && m_Bus.CanReadWord(GetPC()); }
+		bool IsThumb() const { return m_Cpu.Thumb; }
+		bool IsRunning() const { return !m_Blocked && FetchOpcode().has_value(); }
+		std::optional<uint32_t> FetchOpcode() const;
 		bool IsBlocked() const { return m_Blocked; }
 		std::optional<uint16_t> ReadHalfword(uint32_t address) const { return m_Bus.ReadHalfword(address); }
 		std::optional<uint32_t> ReadWord(uint32_t address) const { return m_Bus.ReadWord(address); }

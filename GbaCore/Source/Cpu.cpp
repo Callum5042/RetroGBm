@@ -20,7 +20,7 @@ namespace Gba
 		{
 			case 13: StackPointer = value; break;
 			case 14: LinkRegister = value; break;
-			case 15: ProgramCounter = value & ~3u; break; // ARM state
+			case 15: ProgramCounter = value & (Thumb ? ~1u : ~3u); break;
 			default: Registers.at(index) = value; break;
 		}
 	}
@@ -63,8 +63,38 @@ namespace Gba
 		}
 	}
 
+	bool Cpu::ExecuteThumb(uint16_t opcode)
+	{
+		if ((opcode & 0xF800) == 0x2000)
+		{
+			Op::ThumbMoveImmediate(*this, opcode);
+			return true;
+		}
+		if ((opcode & 0xFF00) == 0x4600 && (opcode & 0xC0) != 0)
+		{
+			Op::ThumbMoveHigh(*this, opcode);
+			return true;
+		}
+		if ((opcode & 0xFF87) == 0x4700)
+		{
+			Op::BranchExchange(*this, (opcode >> 3) & 15);
+			return true;
+		}
+		if ((opcode & 0xF000) == 0xA000)
+		{
+			Op::ThumbLoadAddress(*this, opcode);
+			return true;
+		}
+		return false;
+	}
+
 	bool Cpu::Execute(Bus& bus, uint32_t opcode)
 	{
+		if (Thumb)
+		{
+			return ExecuteThumb(static_cast<uint16_t>(opcode));
+		}
+
 		const uint8_t condition = static_cast<uint8_t>(opcode >> 28);
 		if (condition == 0xF) // Reserved on ARMv4T
 		{
@@ -77,6 +107,11 @@ namespace Gba
 		}
 
 		opcode &= 0x0FFFFFFF;
+		if ((opcode & 0x0FFFFFF0) == 0x012FFF10)
+		{
+			Op::BranchExchange(*this, opcode & 15);
+			return true;
+		}
 		if ((opcode >> 12) == 0x328F)
 		{
 			Op::WriteFlagsImmediate(*this, opcode);
@@ -85,6 +120,12 @@ namespace Gba
 
 		// S with destination PC requires restoring the saved status register.
 		const bool restoreStatus = (opcode & 0x0010F000) == 0x0010F000;
+		if ((opcode & 0x0FE00000) == 0x02800000 && !restoreStatus)
+		{
+			Op::AddImmediate(*this, opcode);
+			return true;
+		}
+
 		if ((opcode & 0x0FEF0000) == 0x03A00000 && !restoreStatus)
 		{
 			Op::MoveImmediate(*this, opcode);

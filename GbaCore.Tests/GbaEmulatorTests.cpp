@@ -45,7 +45,7 @@ namespace GbaCoreTests
 						Assert::Fail(std::format(L"Unmapped fetch at PC 0x{:08X}", pc).c_str());
 					}
 					Assert::Fail(std::format(L"INCOMPLETE - arm.gba stopped after {} instructions at PC 0x{:08X}, opcode 0x{:08X} (unsupported instruction or access)",
-						steps, pc, emulator.ReadWord(pc).value()).c_str());
+						steps, pc, emulator.FetchOpcode().value()).c_str());
 				}
 				if (emulator.GetPC() == result)
 				{
@@ -101,6 +101,109 @@ namespace GbaCoreTests
 			}
 			Assert::AreEqual(0x08000284u, emulator.GetPC());
 			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(ArmGba_SwitchesToThumbAndReturnsThroughBranchChecks)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+			for (int i = 0; i < 100 && emulator.GetPC() != RomBase + 0x288; ++i)
+			{
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			Assert::AreEqual(RomBase + 0x288, emulator.GetPC());
+			Assert::AreEqual(0xE28F0001u, emulator.Tick().value()); // ADD r0, pc, #1
+			Assert::AreEqual(RomBase + 0x291, emulator.GetRegister(0));
+			Assert::AreEqual(0xE12FFF10u, emulator.Tick().value());
+			Assert::IsTrue(emulator.IsThumb());
+			Assert::AreEqual(RomBase + 0x290, emulator.GetPC());
+
+			Assert::AreEqual(0x2033u, emulator.Tick().value());
+			Assert::AreEqual(0x4684u, emulator.Tick().value());
+			Assert::AreEqual(51u, emulator.GetRegister(12));
+			Assert::AreEqual(0xA000u, emulator.Tick().value());
+			Assert::AreEqual(RomBase + 0x298, emulator.GetRegister(0));
+			Assert::AreEqual(0x4700u, emulator.Tick().value());
+			Assert::IsFalse(emulator.IsThumb());
+
+			// Follow the ROM's ARM BX, forward/backward B, BL and MOV pc, lr.
+			for (uint32_t offset : { 0x298, 0x29C, 0x2A0, 0x2A4, 0x2A8, 0x2B4, 0x2B8,
+				0x2AC, 0x2B0, 0x2C4, 0x2C8, 0x2BC, 0x2C0, 0x2CC })
+			{
+				Assert::AreEqual(RomBase + offset, emulator.GetPC());
+				Assert::IsTrue(emulator.Tick().has_value());
+			}
+			Assert::AreEqual(RomBase + 0x2D0, emulator.GetPC());
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Tick_ThumbFetchUsesLastHalfwordAndRestartRestoresArm)
+		{
+			GbaEmulator emulator;
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			// ADD r0, pc, #0xB7 points to the final halfword with bit 0 set.
+			rom[0] = 0xB7;
+			rom[2] = 0x8F;
+			rom[3] = 0xE2;
+			rom[4] = 0x10;
+			rom[5] = 0xFF;
+			rom[6] = 0x2F;
+			rom[7] = 0xE1;
+			rom[0xBE] = 0x42;
+			rom[0xBF] = 0x21;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			emulator.Tick();
+			emulator.Tick();
+			Assert::IsTrue(emulator.IsRunning());
+			Assert::AreEqual(0x2142u, emulator.Tick().value());
+			Assert::AreEqual(0x42u, emulator.GetRegister(1));
+			Assert::IsFalse(emulator.IsRunning());
+			emulator.Restart();
+			Assert::IsFalse(emulator.IsThumb());
+			Assert::AreEqual(0xE28F00B7u, emulator.FetchOpcode().value());
+		}
+
+		TEST_METHOD(Execute_ThumbAddressAlignmentAndFlags)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = RomBase + 3;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			cpu.SetFlag(CpuFlag::Overflow, true);
+			cpu.SetFlag(CpuFlag::Negative, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xE12FFF10));
+			Assert::AreEqual(RomBase + 2, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.Execute(bus, 0xA101)); // ADD r1, pc, #4
+			Assert::AreEqual(RomBase + 8, cpu.Registers[1]);
+			Assert::IsTrue(cpu.Execute(bus, 0x2000));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.Execute(bus, 0x4780)); // BLX is not ARMv4T
+			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_AddImmediateDistinguishesCarryAndOverflow)
+		{
+			Cpu cpu;
+			Bus bus;
+			cpu.Registers[0] = 0x7FFFFFFF;
+			Assert::IsTrue(cpu.Execute(bus, 0xE2900001));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.Execute(bus, 0xE2900102)); // ADDS r0, r0, #0x80000000
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			cpu.Registers[0] = 0xFFFFFFFF;
+			Assert::IsTrue(cpu.Execute(bus, 0xE2900001));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsTrue(cpu.Execute(bus, 0xE2800001)); // ADD preserves flags
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
 		}
 
 		TEST_METHOD(Tick_BundledArmRomBranchesToEntryPointAndCallsSubroutine)
