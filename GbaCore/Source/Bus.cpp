@@ -25,6 +25,11 @@ namespace Gba
 	static bool IsRegisterPair(uint32_t address, bool write)
 	{
 		if (address == InterruptEnable || address == InterruptMasterEnable) return true;
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size && !(address & 3))
+		{
+			// Only the word holding the count and control can be read.
+			return write || (address - DmaChannel::Base) % DmaChannel::Size == 8;
+		}
 		if (address - DisplayControl >= 0x20 || (address & 3)) return false;
 		return write || address < BackgroundOffsets;
 	}
@@ -60,6 +65,7 @@ namespace Gba
 	{
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
+		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
@@ -154,7 +160,7 @@ namespace Gba
 		address = Mirror(address);
 		if (address < BiosSize) return static_cast<uint8_t>(BiosData(address) >> ((address & 3) * 8));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 ||
+		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
 			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
 		{
 			const auto value = ReadHalfword(address & ~1u);
@@ -194,6 +200,11 @@ namespace Gba
 		else if (address == DisplayStatus)
 		{
 			Video.StatusControl = value & 0xFF38;
+		}
+		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			m_Dma[offset / DmaChannel::Size].WriteRegister(offset % DmaChannel::Size, value);
 		}
 		else if (address == InterruptEnable)
 		{
@@ -249,6 +260,11 @@ namespace Gba
 		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
 		if (address == DisplayStatus) return Video.Status();
 		if (address == VerticalCount) return Video.Line();
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
+		}
 		if (address == InterruptEnable) return m_InterruptEnable;
 		if (address == InterruptFlags) return m_InterruptFlags;
 		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;

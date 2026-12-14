@@ -168,6 +168,7 @@
     <ClInclude Include="Include\GbaCore\Bios.h" />
     <ClInclude Include="Include\GbaCore\Bus.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />
+    <ClInclude Include="Include\GbaCore\Dma.h" />
     <ClInclude Include="Include\GbaCore\Instructions.h" />
     <ClInclude Include="Include\GbaCore\GbaEmulator.h" />
     <ClInclude Include="Include\GbaCore\Cartridge\CartridgeHeader.h" />
@@ -177,6 +178,7 @@
     <ClCompile Include="Source\Bios.cpp" />
     <ClCompile Include="Source\Bus.cpp" />
     <ClCompile Include="Source\Cpu.cpp" />
+    <ClCompile Include="Source\Dma.cpp" />
     <ClCompile Include="Source\Instructions.cpp" />
     <ClCompile Include="Source\Thumb.cpp" />
     <ClCompile Include="Source\GbaEmulator.cpp" />

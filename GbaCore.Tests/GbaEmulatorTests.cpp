@@ -154,6 +154,8 @@ namespace GbaCoreTests
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
 		// bios.gba also waits for a VBlank in check 3.
 		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
+		// nes.gba idles in its VRAM copy. Its font is still in the ROM.
+		static constexpr ResultLayout NesResult = { NesCodeBase + 0x35C, RomBase + 0x410 };
 		// hello.gba writes white text and leaves palette entry 0 black.
 		static constexpr ResultLayout HelloResult = { RomBase + 0x160, RomBase + 0x214, 1, 0xFFFFFFFFu, 0xFF000000u };
 
@@ -1961,6 +1963,52 @@ namespace GbaCoreTests
 		TEST_METHOD(NesGba_PassesPipelineCheck1)
 		{
 			VerifyNesChecksBefore(0x170, L"pipeline");
+		}
+
+		TEST_METHOD(NesGba_WithoutDmaTransfersReportsFailure2)
+		{
+			// The DMA registers accept the block store, but nothing copies
+			// the data word to the pass word yet.
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(NesRomPath()));
+			VerifyResultFrame(emulator, "Failed test 002", NesResult);
+			Assert::AreEqual(2u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_DmaRegistersMaskAddressesAndOnlyControlReadsBack)
+		{
+			Bus bus;
+			for (uint32_t channel = 0; channel < 4; ++channel)
+			{
+				const uint32_t base = 0x040000B0 + channel * 12;
+				Assert::IsTrue(bus.WriteWord(base, 0xFFFFFFFF));
+				Assert::IsTrue(bus.WriteWord(base + 4, 0xFFFFFFFF));
+				Assert::IsTrue(bus.WriteWord(base + 8, 0x7FFFFFFF));
+			}
+			// Each channel reaches a different part of the address space.
+			Assert::AreEqual(0x07FFFFFFu, bus.Dma(0).Source);
+			Assert::AreEqual(0x0FFFFFFFu, bus.Dma(1).Source);
+			Assert::AreEqual(0x07FFFFFFu, bus.Dma(2).Destination);
+			Assert::AreEqual(0x0FFFFFFFu, bus.Dma(3).Destination);
+			Assert::AreEqual(0x3FFFu, uint32_t(bus.Dma(2).Count));
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.Dma(3).Count));
+			// Only DMA3 keeps the Game Pak request bit.
+			Assert::AreEqual(0x77E0u, uint32_t(bus.Dma(0).Control));
+			Assert::AreEqual(0x7FE0u, uint32_t(bus.Dma(3).Control));
+
+			// Halfword writes set each half of an address.
+			Assert::IsTrue(bus.WriteHalfword(0x040000BC, 0x1234));
+			Assert::IsTrue(bus.WriteHalfword(0x040000BE, 0x0200));
+			Assert::AreEqual(0x02001234u, bus.Dma(1).Source);
+
+			// The word count reads as zero and the addresses can't be read.
+			Assert::AreEqual(0x77E00000u, bus.ReadWord(0x040000B8).value());
+			Assert::AreEqual(uint8_t(0x7F), bus.ReadByte(0x040000DF).value());
+			Assert::IsFalse(bus.ReadWord(0x040000B0).has_value());
+			Assert::IsFalse(bus.ReadHalfword(0x040000D6).has_value());
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x040000DC).value());
+			Assert::AreEqual(0u, bus.Dma(3).Source);
 		}
 
 		TEST_METHOD(Tick_PrefetchedInstructionsIgnoreStoresUntilAJump)
