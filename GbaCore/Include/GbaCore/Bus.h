@@ -44,6 +44,10 @@ namespace Gba
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
 		std::array<DmaChannel, 4> m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
+		// Copy a DMA channel's data once it is enabled. Only immediate
+		// transfers run; channels timed to VBlank, HBlank or a special
+		// request stay enabled and wait.
+		void StartDma(int index);
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
 		uint16_t m_InterruptMasterEnable = 0;

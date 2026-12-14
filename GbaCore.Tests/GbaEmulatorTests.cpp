@@ -1965,14 +1965,73 @@ namespace GbaCoreTests
 			VerifyNesChecksBefore(0x170, L"pipeline");
 		}
 
-		TEST_METHOD(NesGba_WithoutDmaTransfersReportsFailure2)
+		TEST_METHOD(NesGba_DisplaysAllTestsPassed)
 		{
-			// The DMA registers accept the block store, but nothing copies
-			// the data word to the pass word yet.
+			// The STMDA writes the DMA addresses before the control word that
+			// starts the transfer, so the data goes to the pass word.
 			GbaEmulator emulator;
 			Assert::IsTrue(emulator.LoadRom(NesRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", NesResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(NesGba_InvertingFinalConditionReportsFailure2)
+		{
+			std::ifstream file(NesRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 2 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x1CB) == 0x1A);
+			rom[0x1CB] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
 			VerifyResultFrame(emulator, "Failed test 002", NesResult);
 			Assert::AreEqual(2u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Bus_ImmediateDmaCopiesWithAddressControlAndRequestsIrq)
+		{
+			Bus bus;
+			for (uint32_t i = 0; i < 4; ++i)
+			{
+				Assert::IsTrue(bus.WriteWord(0x02000000 + i * 4, 0x11111111 * (i + 1)));
+			}
+
+			// DMA3: two words, both addresses incrementing, then an IRQ.
+			Assert::IsTrue(bus.WriteWord(0x040000D4, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000D8, 0x03000000));
+			Assert::IsTrue(bus.WriteWord(0x040000DC, 0xC4000002));
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x22222222u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(0x4400u, uint32_t(bus.Dma(3).Control));
+			Assert::AreEqual(0x800u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// DMA1: halfwords from a decrementing source to a fixed destination.
+			Assert::IsTrue(bus.WriteWord(0x040000BC, 0x0200000E));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000010));
+			Assert::IsTrue(bus.WriteWord(0x040000C4, 0x80C00003));
+			Assert::AreEqual(0x3333u, uint32_t(bus.ReadHalfword(0x03000010).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x03000012).value()));
+			Assert::AreEqual(0u, uint32_t(bus.Dma(1).Control & 0x8000));
+
+			// A count of zero is the channel's largest: 0x4000 halfwords for DMA0.
+			Assert::IsTrue(bus.WriteHalfword(0x02007FFE, 0xABCD));
+			Assert::IsTrue(bus.WriteHalfword(0x02008000, 0xEF01));
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B4, 0x06000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B8, 0x80000000));
+			Assert::AreEqual(0x1111u, uint32_t(bus.ReadHalfword(0x06000000).value()));
+			Assert::AreEqual(0x4444u, uint32_t(bus.ReadHalfword(0x0600000E).value()));
+			Assert::AreEqual(0xABCDu, uint32_t(bus.ReadHalfword(0x06007FFE).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x06008000).value()));
+
+			// A VBlank-timed transfer waits.
+			Assert::IsTrue(bus.WriteWord(0x040000C8, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000CC, 0x03000100));
+			Assert::IsTrue(bus.WriteWord(0x040000D0, 0x90000001));
+			Assert::AreEqual(0u, bus.ReadWord(0x03000100).value());
+			Assert::AreEqual(0x9000u, uint32_t(bus.Dma(2).Control));
 		}
 
 		TEST_METHOD(Bus_DmaRegistersMaskAddressesAndOnlyControlReadsBack)

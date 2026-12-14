@@ -72,6 +72,46 @@ namespace Gba
 		Video.Reset();
 	}
 
+	void Bus::StartDma(int index)
+	{
+		auto& channel = m_Dma[index];
+		if (channel.Control & 0x3000) return;
+
+		const bool words = (channel.Control & 0x400) != 0;
+		const uint32_t unit = words ? 4 : 2;
+		const auto step = [unit](unsigned control)
+		{
+			// Increment, decrement, fixed, or increment (and reload, for the destination).
+			return control == 1 ? 0u - unit : control == 2 ? 0u : unit;
+		};
+		const uint32_t sourceStep = step((channel.Control >> 7) & 3);
+		const uint32_t destinationStep = step((channel.Control >> 5) & 3);
+		uint32_t source = channel.Source & ~(unit - 1);
+		uint32_t destination = channel.Destination & ~(unit - 1);
+		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
+
+		// An unreadable source repeats the last value the channel moved.
+		uint32_t value = 0;
+		for (uint32_t i = 0; i < count; ++i)
+		{
+			if (words)
+			{
+				value = ReadWord(source).value_or(value);
+				WriteWord(destination, value);
+			}
+			else
+			{
+				value = ReadHalfword(source).value_or(static_cast<uint16_t>(value));
+				WriteHalfword(destination, static_cast<uint16_t>(value));
+			}
+			source += sourceStep;
+			destination += destinationStep;
+		}
+
+		channel.Control &= ~DmaChannel::Enable;
+		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
+	}
+
 	void Bus::Tick(unsigned cycles)
 	{
 		m_InterruptFlags |= Video.Tick(cycles);
@@ -204,7 +244,13 @@ namespace Gba
 		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
 		{
 			const uint32_t offset = address - DmaChannel::Base;
-			m_Dma[offset / DmaChannel::Size].WriteRegister(offset % DmaChannel::Size, value);
+			auto& channel = m_Dma[offset / DmaChannel::Size];
+			const bool enabled = channel.Control & DmaChannel::Enable;
+			channel.WriteRegister(offset % DmaChannel::Size, value);
+			if (!enabled && (channel.Control & DmaChannel::Enable))
+			{
+				StartDma(static_cast<int>(offset / DmaChannel::Size));
+			}
 		}
 		else if (address == InterruptEnable)
 		{
