@@ -117,6 +117,11 @@ namespace
 		}
 
 		ReadValue(doc, "romDirectories", &settings.rom_directories);
+		if (settings.rom_directories == "RomData")
+		{
+			// Older versions defaulted to the battery save folder, which holds no ROMs
+			settings.rom_directories = Settings().rom_directories;
+		}
 		ReadValue(doc, "dmgColourisation", &settings.dmg_colourisation);
 		ReadValue(doc, "sgbBorder", &settings.sgb_border);
 

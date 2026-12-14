@@ -170,17 +170,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 				if (item->iItem != -1)
 				{
-					int row = item->iItem;
-
-					// Optional: Get text from that row
-					WCHAR buf[256];
-					ListView_GetItemText(m_ListHwnd, row, 0, buf, 256);
-
-					std::wstring filename(buf);
-					std::filesystem::path rom_path("ROMS");
-					rom_path.append(filename);
-
-					this->LoadRom(rom_path.string());
+					this->LoadRom(GetRomListItemPath(item->iItem).string());
 				}
 			}
 			return 0;
@@ -297,24 +287,25 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			if (m_ListIsEmpty)
 			{
 				// Create a modern font (Segoe UI, 20pt)
-				HFONT hFont = CreateFontA(
+				HFONT hFont = CreateFontW(
 					0, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-					ANSI_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+					DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
 					DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
-					"Segoe UI"
+					L"Segoe UI"
 				);
 
 				// Select it into the DC
 				HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
 
-				LPCSTR text = "No 'ROMS' directory found";
+				const std::wstring text = L"ROM folder not found: " + GetRomDirectory().wstring()
+					+ L". Choose one with File > Open ROM Directory.";
 
 				// Get client rectangle of parent window
 				RECT rect;
 				GetClientRect(hwnd, &rect);
 
 				// Set text format options
-				DrawTextA(hdc, text, -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+				DrawTextW(hdc, text.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
 				// Clean up: restore old font and delete new font
 				SelectObject(hdc, hOldFont);
@@ -773,8 +764,6 @@ void MainWindow::OpenDialogRomDirectory()
 	{
 		m_Application->AppSettings.rom_directories = path;
 		SaveSettings("settings.json", m_Application->AppSettings);
-
-		m_RomPath = path;
 		this->RefreshRomList();
 	}
 }
@@ -789,10 +778,14 @@ std::filesystem::path MainWindow::GetRomListItemPath(int row)
 	WCHAR buf[MAX_PATH];
 	ListView_GetItemText(m_ListHwnd, row, 0, buf, MAX_PATH);
 
-	// The list is filled from the ROM directory in the profile
+	return GetRomDirectory() / buf;
+}
+
+std::filesystem::path MainWindow::GetRomDirectory() const
+{
+	// The ROM list checks, lists and loads from this one folder
 	const std::string& directory = m_Application->AppSettings.rom_directories;
-	std::filesystem::path path = directory.empty() ? m_RomPath : std::filesystem::path(directory);
-	return path / buf;
+	return directory.empty() ? std::filesystem::path(Settings().rom_directories) : std::filesystem::path(directory);
 }
 
 void MainWindow::ShowRomListProperties()
@@ -922,7 +915,11 @@ void MainWindow::LoadRom(const std::string& path)
 
 	if (gba && !m_Application->LoadGbaRom(path))
 	{
-		MessageBoxW(m_Hwnd, L"Could not read the GBA ROM. Select a file between 192 bytes and 32 MiB.", L"Open ROM", MB_OK | MB_ICONERROR);
+		std::error_code error;
+		const wchar_t* message = std::filesystem::is_regular_file(path, error)
+			? L"Could not read the GBA ROM. Select a file between 192 bytes and 32 MiB."
+			: L"Could not find the GBA ROM. Check that the file still exists.";
+		MessageBoxW(m_Hwnd, message, L"Open ROM", MB_OK | MB_ICONERROR);
 		return;
 	}
 
@@ -1452,7 +1449,11 @@ void MainWindow::CreateRomListWindow()
 	InitCommonControlsEx(&icex);
 
 	// Populate ROM paths
-	if (std::filesystem::exists(m_RomPath))
+	m_ListHwnd = NULL;
+	m_ListIsEmpty = false;
+	const std::filesystem::path rom_directory = GetRomDirectory();
+	std::error_code error;
+	if (std::filesystem::is_directory(rom_directory, error))
 	{
 		int width, height;
 		ComputeRenderWindowSize(&width, &height);
@@ -1486,16 +1487,13 @@ void MainWindow::CreateRomListWindow()
 		std::vector<std::wstring> times;
 		std::vector<std::wstring> history;
 
-		std::string path;
-		if (!m_Application->AppSettings.rom_directories.empty())
+		// Stop at the first error, such as the folder going away, rather than throwing
+		const std::filesystem::directory_iterator end;
+		for (auto it = std::filesystem::directory_iterator(rom_directory, error); !error && it != end; it.increment(error))
 		{
-			path = m_Application->AppSettings.rom_directories;
-		}
-
-		for (const auto& entry : std::filesystem::directory_iterator(path))
-		{
-			std::filesystem::path extensions = entry.path().extension();
-			if (extensions == ".gbc" || extensions == ".gb" || (FeatureFlags::GameBoyAdvance && _wcsicmp(extensions.c_str(), L".gba") == 0))
+			const std::filesystem::directory_entry& entry = *it;
+			const std::wstring extension = entry.path().extension().wstring();
+			if (_wcsicmp(extension.c_str(), L".gb") == 0 || _wcsicmp(extension.c_str(), L".gbc") == 0 || (FeatureFlags::GameBoyAdvance && _wcsicmp(extension.c_str(), L".gba") == 0))
 			{
 				titles.push_back(entry.path().filename().wstring());
 
@@ -1571,7 +1569,9 @@ void MainWindow::CreateRomListWindow()
 	}
 	else
 	{
+		// The main window paints a message in place of the list
 		m_ListIsEmpty = true;
+		InvalidateRect(m_Hwnd, NULL, TRUE);
 	}
 }
 
