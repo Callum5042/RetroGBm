@@ -62,33 +62,71 @@ namespace Gba::Op
 		cpu.ProgramCounter += 4;
 	}
 
-	static void WriteResult(Cpu& cpu, uint32_t opcode, uint32_t value, bool carry)
+	static void SetResultFlags(Cpu& cpu, uint32_t value, bool carry)
+	{
+		cpu.SetFlag(CpuFlag::Negative, (value >> 31) != 0);
+		cpu.SetFlag(CpuFlag::Zero, value == 0);
+		cpu.SetFlag(CpuFlag::Carry, carry);
+	}
+
+	static void WriteDestination(Cpu& cpu, uint32_t opcode, uint32_t value)
 	{
 		const uint8_t destination = (opcode >> 12) & 0xF;
 		cpu.SetRegister(destination, value);
-		if (opcode & (1u << 20))
-		{
-			cpu.SetFlag(CpuFlag::Negative, (value >> 31) != 0);
-			cpu.SetFlag(CpuFlag::Zero, value == 0);
-			cpu.SetFlag(CpuFlag::Carry, carry);
-		}
 		if (destination != 15)
 		{
 			cpu.ProgramCounter += 4;
 		}
 	}
 
-	void AddImmediate(Cpu& cpu, uint32_t opcode)
+	static uint32_t AddWithCarry(Cpu& cpu, uint32_t opcode, uint32_t right, bool carryIn)
 	{
 		const uint32_t left = Operand(cpu, (opcode >> 16) & 15);
-		const uint32_t right = Immediate(opcode);
-		const uint32_t result = left + right;
+		const uint64_t sum = uint64_t(left) + right + carryIn;
+		const uint32_t result = static_cast<uint32_t>(sum);
 		if (opcode & (1u << 20))
 		{
+			SetResultFlags(cpu, result, (sum >> 32) != 0);
 			// Signed overflow requires equal input signs and a different result sign.
 			cpu.SetFlag(CpuFlag::Overflow, (~(left ^ right) & (left ^ result) & 0x80000000u) != 0);
 		}
-		WriteResult(cpu, opcode, result, result < left);
+		return result;
+	}
+
+	void AddImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		WriteDestination(cpu, opcode, AddWithCarry(cpu, opcode, Immediate(opcode), false));
+	}
+
+	void AddWithCarryImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		WriteDestination(cpu, opcode, AddWithCarry(cpu, opcode, Immediate(opcode), cpu.GetFlag(CpuFlag::Carry)));
+	}
+
+	void SubtractImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		// A - B = A + ~B + 1. Carry out means no borrow.
+		WriteDestination(cpu, opcode, AddWithCarry(cpu, opcode, ~Immediate(opcode), true));
+	}
+
+	void SubtractWithCarryImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		WriteDestination(cpu, opcode, AddWithCarry(cpu, opcode, ~Immediate(opcode), cpu.GetFlag(CpuFlag::Carry)));
+	}
+
+	void CompareImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		AddWithCarry(cpu, opcode, ~Immediate(opcode), true);
+		cpu.ProgramCounter += 4;
+	}
+
+	static void WriteResult(Cpu& cpu, uint32_t opcode, uint32_t value, bool carry)
+	{
+		if (opcode & (1u << 20))
+		{
+			SetResultFlags(cpu, value, carry);
+		}
+		WriteDestination(cpu, opcode, value);
 	}
 
 	static bool ImmediateCarry(const Cpu& cpu, uint32_t opcode, uint32_t immediate)
@@ -100,6 +138,12 @@ namespace Gba::Op
 	{
 		const uint32_t value = Immediate(opcode);
 		WriteResult(cpu, opcode, value, ImmediateCarry(cpu, opcode, value));
+	}
+
+	void MoveNotImmediate(Cpu& cpu, uint32_t opcode)
+	{
+		const uint32_t value = Immediate(opcode);
+		WriteResult(cpu, opcode, ~value, ImmediateCarry(cpu, opcode, value));
 	}
 
 	void OrImmediate(Cpu& cpu, uint32_t opcode)

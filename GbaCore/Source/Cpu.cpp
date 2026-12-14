@@ -118,23 +118,33 @@ namespace Gba
 			return true;
 		}
 
-		// S with destination PC requires restoring the saved status register.
 		const bool restoreStatus = (opcode & 0x0010F000) == 0x0010F000;
-		if ((opcode & 0x0FE00000) == 0x02800000 && !restoreStatus)
+		// Immediate data processing. S with destination PC requires an SPSR.
+		if ((opcode >> 25) == 1 && !restoreStatus)
 		{
-			Op::AddImmediate(*this, opcode);
-			return true;
-		}
-
-		if ((opcode & 0x0FEF0000) == 0x03A00000 && !restoreStatus)
-		{
-			Op::MoveImmediate(*this, opcode);
-			return true;
-		}
-
-		if ((opcode & 0x0FE00000) == 0x03800000 && !restoreStatus)
-		{
-			Op::OrImmediate(*this, opcode);
+			const uint32_t operation = (opcode >> 21) & 15;
+			if ((operation == 0xD || operation == 0xF) && (opcode & 0x000F0000))
+			{
+				return false; // MOV and MVN require Rn = 0.
+			}
+			switch (operation)
+			{
+				case 0x2: Op::SubtractImmediate(*this, opcode); break;
+				case 0x4: Op::AddImmediate(*this, opcode); break;
+				case 0x5: Op::AddWithCarryImmediate(*this, opcode); break;
+				case 0x6: Op::SubtractWithCarryImmediate(*this, opcode); break;
+				case 0xA:
+					if ((opcode & 0x0010F000) != 0x00100000)
+					{
+						return false; // CMP requires S = 1 and Rd = 0.
+					}
+					Op::CompareImmediate(*this, opcode);
+					break;
+				case 0xC: Op::OrImmediate(*this, opcode); break;
+				case 0xD: Op::MoveImmediate(*this, opcode); break;
+				case 0xF: Op::MoveNotImmediate(*this, opcode); break;
+				default: return false;
+			}
 			return true;
 		}
 

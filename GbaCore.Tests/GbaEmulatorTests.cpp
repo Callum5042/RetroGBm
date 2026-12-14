@@ -185,6 +185,111 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 6, cpu.ProgramCounter);
 		}
 
+		TEST_METHOD(ArmGba_PassesFlagChecks100Through109)
+		{
+			GbaEmulator emulator;
+			LoadArmRom(emulator);
+
+			// Each success branch skips the three words that report a failed check.
+			constexpr uint32_t branches[] = {
+				0x2E0, 0x300, 0x328, 0x35C, 0x390, 0x3D0, 0x404, 0x440, 0x468, 0x4A4
+			};
+			int check = 100;
+			int remaining = 256;
+			for (uint32_t offset : branches)
+			{
+				const auto message = std::format(L"arm.gba flag check {} at PC 0x{:08X}", check, RomBase + offset);
+				while (emulator.GetPC() != RomBase + offset)
+				{
+					Assert::IsTrue(remaining-- > 0 && emulator.Tick().has_value(), message.c_str());
+				}
+				Assert::AreEqual(0xEA000002u, emulator.Tick().value(), message.c_str());
+				Assert::AreEqual(RomBase + offset + 16, emulator.GetPC(), message.c_str());
+				Assert::AreEqual(0u, emulator.GetRegister(12), message.c_str());
+				++check;
+			}
+			Assert::AreEqual(RomBase + 0x4B4, emulator.GetPC());
+		}
+
+		TEST_METHOD(Execute_AdcAndSbcUseIncomingCarryAtWordBoundaries)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.Registers[1] = 0xFFFFFFFF;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xE2B12000)); // ADCS r2, r1, #0
+			Assert::AreEqual(0u, cpu.Registers[2]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Overflow));
+
+			Assert::IsTrue(cpu.Execute(bus, 0xE2D23000)); // SBCS r3, r2, #0, no borrow
+			Assert::AreEqual(0u, cpu.Registers[3]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			cpu.SetFlag(CpuFlag::Carry, false);
+			Assert::IsTrue(cpu.Execute(bus, 0xE2D23000)); // With borrow
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[3]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.Execute(bus, 0xE2B12000)); // ADCS with carry clear
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[2]);
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Carry));
+		}
+
+		TEST_METHOD(Execute_ArithmeticWithoutSLeavesFlagsIntact)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.SetFlag(CpuFlag::Carry, true);
+			cpu.SetFlag(CpuFlag::Overflow, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xE2400001)); // SUB r0, r0, #1
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::IsTrue(cpu.Execute(bus, 0xE2A00000)); // ADC r0, r0, #0
+			Assert::AreEqual(0u, cpu.Registers[0]);
+			Assert::IsTrue(cpu.Execute(bus, 0xE2C00001)); // SBC r0, r0, #1
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Zero));
+			Assert::AreEqual(12u, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_CompareUpdatesFlagsWithoutWritingRegisters)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.Registers[0] = 42;
+			cpu.Registers[1] = 0x80000000;
+			Assert::IsTrue(cpu.Execute(bus, 0xE3510001)); // CMP r1, #1
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.Execute(bus, 0xE3510102)); // CMP r1, #0x80000000
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Zero));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::AreEqual(42u, cpu.Registers[0]);
+			Assert::AreEqual(0x80000000u, cpu.Registers[1]);
+			Assert::AreEqual(8u, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(Execute_MvnUsesCarryBeforeInversion)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.SetFlag(CpuFlag::Overflow, true);
+			Assert::IsTrue(cpu.Execute(bus, 0xE3E00000)); // MVN r0, #0
+			Assert::AreEqual(0xFFFFFFFFu, cpu.Registers[0]);
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+			Assert::IsTrue(cpu.Execute(bus, 0xE3F01102)); // MVNS r1, #0x80000000
+			Assert::AreEqual(0x7FFFFFFFu, cpu.Registers[1]);
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Carry));
+			Assert::IsTrue(cpu.GetFlag(CpuFlag::Overflow));
+			Assert::IsFalse(cpu.GetFlag(CpuFlag::Negative));
+		}
+
 		TEST_METHOD(Execute_AddImmediateDistinguishesCarryAndOverflow)
 		{
 			Cpu cpu;
