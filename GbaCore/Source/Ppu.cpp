@@ -23,16 +23,22 @@ namespace Gba
 		return StatusControl | (vblank ? 1 : 0) | (m_Cycles >= 1006 ? 2 : 0) | (match ? 4 : 0);
 	}
 
-	void Ppu::Tick(unsigned cycles)
+	uint16_t Ppu::Tick(unsigned cycles)
 	{
+		uint16_t requests = 0;
 		m_Cycles += cycles;
 		while (m_Cycles >= CyclesPerLine)
 		{
 			m_Cycles -= CyclesPerLine;
 			if (m_Line < Display::Height) DrawLine();
-			if (++m_Line == Display::Height) ++m_FrameNumber;
+			if (++m_Line == Display::Height)
+			{
+				++m_FrameNumber;
+				if (StatusControl & 8) requests |= VBlankInterrupt;
+			}
 			if (m_Line == LinesPerFrame) m_Line = 0;
 		}
+		return requests;
 	}
 
 	static uint32_t Expand(uint32_t component)

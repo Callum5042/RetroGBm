@@ -35,36 +35,39 @@ namespace Gba
 	void GbaEmulator::Restart()
 	{
 		// Skip BIOS startup. The first fetch is the cartridge header's entry word.
-		m_Cpu = {};
+		m_Cpu.SkipBios();
 		m_Blocked = false;
 		m_Bus.Reset();
-		m_Cpu.StackPointer = 0x03007F00;
 		m_Cpu.ProgramCounter = RomBase;
 	}
 
 	std::optional<uint32_t> GbaEmulator::FetchOpcode() const
 	{
-		if (IsThumb())
-		{
-			return ReadHalfword(GetPC());
-		}
-		return ReadWord(GetPC());
+		// Nothing runs, not even the BIOS, until a ROM is loaded.
+		if (!m_Bus.HasRom()) return std::nullopt;
+		return m_Bus.Fetch(GetPC(), IsThumb());
 	}
 
 	std::optional<uint32_t> GbaEmulator::Tick()
 	{
+		if (m_Blocked) return std::nullopt;
+		if (m_Bus.InterruptPending() && !m_Cpu.IrqDisabled())
+		{
+			m_Cpu.EnterIrq();
+		}
 		const auto opcode = FetchOpcode();
-		if (!opcode || m_Blocked)
+		if (!opcode)
 		{
 			return std::nullopt;
 		}
+		m_Bus.BeginInstruction(GetPC(), m_Cpu.InstructionSize());
 		if (!m_Cpu.Execute(m_Bus, *opcode))
 		{
 			m_Blocked = true;
 			return std::nullopt;
 		}
 		// Approximate instruction cost until CPU and bus timing are modelled.
-		m_Bus.Video.Tick(4);
+		m_Bus.Tick(4);
 		return opcode;
 	}
 

@@ -1,4 +1,5 @@
 #include "GbaCore/Cpu.h"
+#include "GbaCore/Bios.h"
 #include "GbaCore/Instructions.h"
 
 #include <utility>
@@ -117,6 +118,23 @@ namespace Gba
 		return HasSpsr() && SetCpsr(GetSpsr());
 	}
 
+	void Cpu::SkipBios()
+	{
+		*this = {};
+		m_Banks[2].sp = 0x03007FA0; // IRQ
+		m_Banks[3].sp = 0x03007FE0; // Supervisor
+		StackPointer = 0x03007F00; // System
+	}
+
+	void Cpu::EnterIrq()
+	{
+		const uint32_t status = m_Cpsr;
+		SetCpsr((status & ~0x3Fu) | 0x80u | 0x12u);
+		m_Banks[m_Bank].savedStatus = status;
+		LinkRegister = ProgramCounter + 4;
+		ProgramCounter = IrqVector;
+	}
+
 	bool Cpu::ConditionPassed(uint8_t condition) const
 	{
 		const bool n = GetFlag(CpuFlag::Negative);
@@ -165,6 +183,10 @@ namespace Gba
 			Op::ThumbAdjustStack(*this, opcode);
 			return true;
 		}
+		if ((opcode & 0xFF00) == 0xDF00)
+		{
+			return Op::SoftwareInterrupt(*this, bus, static_cast<uint8_t>(opcode));
+		}
 		if ((opcode & 0xF000) == 0xD000)
 		{
 			return Op::ThumbConditionalBranch(*this, opcode);
@@ -207,9 +229,9 @@ namespace Gba
 	bool Cpu::ExecuteArm(Bus& bus, uint32_t opcode)
 	{
 		opcode &= 0x0FFFFFFF;
-		if (opcode == 0x0F060000) // BIOS SWI 06h (Div), ARM encoding
+		if ((opcode >> 24) == 0xF) // SWI, with the function in the comment's top byte
 		{
-			return Op::Divide(*this);
+			return Op::SoftwareInterrupt(*this, bus, static_cast<uint8_t>(opcode >> 16));
 		}
 		if ((opcode & 0x0FFFFFF0) == 0x012FFF10)
 		{

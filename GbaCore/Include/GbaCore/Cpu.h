@@ -31,6 +31,12 @@ namespace Gba
 		uint32_t GetSpsr() const { return m_Banks[m_Bank].savedStatus; }
 		bool WriteStatus(bool saved, uint32_t fields, uint32_t value);
 		bool RestoreStatus();
+		// The registers the BIOS leaves before it jumps to the cartridge.
+		void SkipBios();
+		bool IrqDisabled() const { return (m_Cpsr & 0x80) != 0; }
+		// Enter IRQ mode in ARM state at the IRQ vector. Returning with
+		// SUBS PC, LR, #4 resumes at the current PC.
+		void EnterIrq();
 
 		uint32_t GetRegister(uint8_t index) const;
 		void SetRegister(uint8_t index, uint32_t value);

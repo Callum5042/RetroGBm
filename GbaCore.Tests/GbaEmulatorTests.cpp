@@ -31,33 +31,49 @@ namespace GbaCoreTests
 			return ArmRomPath().parent_path().parent_path() / "memory/memory.gba";
 		}
 
-		// Run memory.gba (jsmolka/gba-tests a7113b67) from reset to the start
-		// of the check at the given offset. A failed check sets R12 and
-		// branches to the result instead.
-		static void VerifyMemoryChecksBefore(uint32_t end, std::wstring_view checks)
+		static std::filesystem::path BiosRomPath()
 		{
-			constexpr uint32_t result = RomBase + 0x350;
+			return ArmRomPath().parent_path().parent_path() / "bios/bios.gba";
+		}
+
+		// Run an ARM test ROM (jsmolka/gba-tests a7113b67) from reset to the
+		// start of the check at the given offset. A failed check sets R12 and
+		// branches to the result at the given offset instead.
+		static void VerifyChecksBefore(const std::filesystem::path& path, uint32_t result, uint32_t end, std::wstring_view checks, int budget = 1000)
+		{
+			const auto name = path.filename().wstring();
 			GbaEmulator emulator;
-			Assert::IsTrue(emulator.LoadRom(MemoryRomPath()));
-			for (int steps = 0; steps < 1000; ++steps)
+			Assert::IsTrue(emulator.LoadRom(path));
+			for (int steps = 0; steps < budget; ++steps)
 			{
 				const uint32_t pc = emulator.GetPC();
 				if (pc == RomBase + end)
 				{
-					Assert::AreEqual(0u, emulator.GetRegister(12), std::format(L"memory.gba {} checks", checks).c_str());
+					Assert::AreEqual(0u, emulator.GetRegister(12), std::format(L"{} {} checks", name, checks).c_str());
 					return;
 				}
-				if (pc == result)
+				if (pc == RomBase + result)
 				{
-					Assert::Fail(std::format(L"memory.gba failed test {}", emulator.GetRegister(12)).c_str());
+					Assert::Fail(std::format(L"{} failed test {}", name, emulator.GetRegister(12)).c_str());
 				}
 				if (!emulator.Tick())
 				{
-					Assert::Fail(std::format(L"INCOMPLETE - memory.gba stopped in the {} checks after {} instructions at PC 0x{:08X}, opcode 0x{:08X}",
-						checks, steps, pc, emulator.FetchOpcode().value_or(0)).c_str());
+					Assert::Fail(std::format(L"INCOMPLETE - {} stopped in the {} checks after {} instructions at PC 0x{:08X}, opcode 0x{:08X}",
+						name, checks, steps, pc, emulator.FetchOpcode().value_or(0)).c_str());
 				}
 			}
-			Assert::Fail(std::format(L"memory.gba exceeded the instruction budget at PC 0x{:08X}", emulator.GetPC()).c_str());
+			Assert::Fail(std::format(L"{} exceeded the instruction budget at PC 0x{:08X}", name, emulator.GetPC()).c_str());
+		}
+
+		static void VerifyMemoryChecksBefore(uint32_t end, std::wstring_view checks)
+		{
+			VerifyChecksBefore(MemoryRomPath(), 0x350, end, checks);
+		}
+
+		// bios.gba branches to its result at 244 after a failed check.
+		static void VerifyBiosChecksBefore(uint32_t end, std::wstring_view checks)
+		{
+			VerifyChecksBefore(BiosRomPath(), 0x244, end, checks, 200000);
 		}
 
 		static void LoadArmRom(GbaEmulator& emulator)
@@ -103,21 +119,25 @@ namespace GbaCoreTests
 			return 0xFFFFFFFFu;
 		}
 
-		// Where each test ROM idles after drawing its result, and its 8x8 font.
+		// Where each test ROM idles after drawing its result, its 8x8 font,
+		// and how many VBlanks pass before it draws.
 		struct ResultLayout
 		{
 			uint32_t idle;
 			uint32_t glyphs;
+			int vblanks = 1;
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
+		// bios.gba also waits for a VBlank in check 3.
+		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
 			// The ROM waits for VBlank before writing its characters. The following
 			// visible frame must contain the exact 8x8 glyphs from its font.
-			for (int i = 0; i < 2; ++i)
+			for (int i = 0; i <= layout.vblanks; ++i)
 			{
 				if (!emulator.RunUntilVBlank())
 				{
@@ -275,6 +295,176 @@ namespace GbaCoreTests
 			Assert::IsTrue(emulator.LoadRom(rom));
 			VerifyResultFrame(emulator, "Failed test 054", MemoryResult);
 			Assert::AreEqual(54u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(BiosGba_PassesStartupOpenBusCheck1)
+		{
+			VerifyBiosChecksBefore(0x124, L"startup open bus");
+		}
+
+		TEST_METHOD(Bus_BiosReadsOutsideTheBiosSeeItsLastPrefetchedWord)
+		{
+			Bus bus;
+			// After startup the BIOS last prefetched the word at DC + 8.
+			Assert::AreEqual(0xE129F000u, bus.ReadWord(0x00000000).value());
+			Assert::AreEqual(0xE129F000u, bus.ReadWord(0x00003FFC).value());
+			Assert::AreEqual(0xF000u, uint32_t(bus.ReadHalfword(0x00000100).value()));
+			Assert::AreEqual(uint8_t(0xE1), bus.ReadByte(0x00000003).value());
+			Assert::AreEqual(0x00E129F0u, bus.ReadArmData(0x00000001, false, RomBase).value());
+			Assert::AreEqual(0xF0u, bus.ReadArmData(0x00000001, true, RomBase).value());
+			// While the BIOS runs it reads its own words, and the latch follows
+			// the word two instructions ahead.
+			bus.BeginInstruction(BiosStartupExit - 8, 4);
+			Assert::AreEqual(0u, bus.ReadWord(0x00000000).value());
+			Assert::AreEqual(0xE129F000u, bus.ReadWord(BiosStartupExit + 8).value());
+			bus.BeginInstruction(0x00000000, 4);
+			bus.BeginInstruction(RomBase, 4);
+			Assert::AreEqual(0u, bus.ReadWord(BiosStartupExit + 8).value());
+			// Fetches always see the BIOS. Reset restores the startup latch.
+			Assert::AreEqual(0xE129F000u, bus.Fetch(BiosStartupExit + 8, false).value());
+			Assert::AreEqual(0xE129u, bus.Fetch(BiosStartupExit + 10, true).value());
+			bus.Reset();
+			Assert::AreEqual(0xE129F000u, bus.ReadWord(0x00000000).value());
+		}
+
+		TEST_METHOD(BiosGba_PassesSwiOpenBusCheck2)
+		{
+			VerifyBiosChecksBefore(0x154, L"SWI open bus");
+		}
+
+		TEST_METHOD(Execute_SoftwareInterruptRunsDivAndSqrtInArmAndThumb)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = 0xFFFFFFFF;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF080000)); // SWI 08h (Sqrt)
+			Assert::AreEqual(0xFFFFu, cpu.Registers[0]);
+			Assert::AreEqual(RomBase + 4, cpu.ProgramCounter);
+			// Reads of the BIOS now see the word after its SWI return.
+			Assert::AreEqual(0xE3A02004u, bus.ReadWord(0x00000000).value());
+			cpu.Registers[0] = 24;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF080000));
+			Assert::AreEqual(4u, cpu.Registers[0]);
+
+			cpu.SetThumb(true);
+			cpu.Registers[0] = static_cast<uint32_t>(-7);
+			cpu.Registers[1] = 2;
+			Assert::IsTrue(cpu.Execute(bus, 0xDF06)); // SWI 06h (Div)
+			Assert::AreEqual(static_cast<uint32_t>(-3), cpu.Registers[0]);
+			Assert::AreEqual(static_cast<uint32_t>(-1), cpu.Registers[1]);
+			Assert::AreEqual(3u, cpu.Registers[3]);
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+
+			// The BIOS hangs on a division by zero, and other functions are unsupported.
+			cpu.Registers[1] = 0;
+			Assert::IsFalse(cpu.Execute(bus, 0xDF06));
+			Assert::IsFalse(cpu.Execute(bus, 0xDF00));
+			cpu.SetThumb(false);
+			Assert::IsFalse(cpu.Execute(bus, 0xEF000000));
+			Assert::AreEqual(RomBase + 10, cpu.ProgramCounter);
+			cpu.SetFlag(CpuFlag::Zero, true);
+			Assert::IsTrue(cpu.Execute(bus, 0x1F000000)); // SWINE is skipped
+			Assert::AreEqual(RomBase + 14, cpu.ProgramCounter);
+		}
+
+		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
+		{
+			VerifyBiosChecksBefore(0x21C, L"IRQ open bus");
+		}
+
+		TEST_METHOD(BiosGba_DisplaysAllTestsPassed)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(BiosRomPath()));
+			VerifyResultFrame(emulator, "All tests passed", BiosResult);
+			Assert::AreEqual(0u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(BiosGba_InvertingFinalConditionReportsFailure4)
+		{
+			std::ifstream file(BiosRomPath(), std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			std::vector<uint8_t> rom(std::istreambuf_iterator<char>{file}, {});
+			// Invert the BNE in check 4 to BEQ so the ROM reports it as failed.
+			Assert::IsTrue(rom.at(0x23B) == 0x1A);
+			rom[0x23B] = 0x0A;
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(rom));
+			VerifyResultFrame(emulator, "Failed test 004", BiosResult);
+			Assert::AreEqual(4u, emulator.GetRegister(12));
+		}
+
+		TEST_METHOD(Execute_IrqEntryBanksStateAndSubsReturnRestoresThumb)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.SkipBios();
+			cpu.ProgramCounter = RomBase + 0x102;
+			cpu.SetThumb(true);
+			cpu.SetFlag(CpuFlag::Carry, true);
+			Assert::IsFalse(cpu.IrqDisabled());
+
+			// IRQ mode in ARM state with IRQs off, on the stack the BIOS set up.
+			cpu.EnterIrq();
+			Assert::AreEqual(0x20000092u, cpu.GetCpsr());
+			Assert::AreEqual(0x2000003Fu, cpu.GetSpsr());
+			Assert::AreEqual(RomBase + 0x106, cpu.LinkRegister);
+			Assert::AreEqual(0x03007FA0u, cpu.StackPointer);
+			Assert::AreEqual(0x18u, cpu.ProgramCounter);
+			Assert::IsTrue(cpu.IrqDisabled());
+
+			cpu.ProgramCounter = 0x13C;
+			Assert::IsTrue(cpu.Execute(bus, 0xE25EF004)); // SUBS PC, LR, #4
+			Assert::AreEqual(0x2000003Fu, cpu.GetCpsr());
+			Assert::AreEqual(RomBase + 0x102, cpu.ProgramCounter);
+			Assert::AreEqual(0x03007F00u, cpu.StackPointer);
+		}
+
+		TEST_METHOD(Bus_InterruptPendingNeedsImeAndAnEnabledRequest)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(Display::Height * Ppu::CyclesPerLine);
+			Assert::IsFalse(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsFalse(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+			Assert::IsTrue(bus.InterruptPending());
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 1));
+			Assert::IsFalse(bus.InterruptPending());
+		}
+
+		TEST_METHOD(Bus_InterruptRegistersRequestVBlankAndAcknowledgeWithOnes)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 0xFFFF));
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 0xFFFF));
+			Assert::AreEqual(0x3FFFu, uint32_t(bus.ReadHalfword(0x04000200).value()));
+			Assert::AreEqual(1u, bus.ReadWord(0x04000208).value());
+
+			// VBlank is requested at line 160 only while DISPSTAT enables it.
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(159 * Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0x00013FFFu, bus.ReadWord(0x04000200).value());
+			Assert::AreEqual(uint8_t(1), bus.ReadByte(0x04000202).value());
+
+			// Writing a 1 to IF clears that request. A word write to IE also writes IF.
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteWord(0x04000200, 0x00010001));
+			Assert::AreEqual(0x00000001u, bus.ReadWord(0x04000200).value());
+
+			// VCOUNT ignores the upper half of a word write to DISPSTAT.
+			Assert::IsTrue(bus.WriteWord(0x04000004, 0x00FF0008));
+			Assert::AreEqual(160u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			bus.Reset();
+			Assert::AreEqual(0u, bus.ReadWord(0x04000200).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x04000208).value());
 		}
 
 		TEST_METHOD(Bus_VramByteStoresSkipObjectTilesForTheDisplayMode)

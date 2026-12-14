@@ -165,6 +165,7 @@
   <ItemGroup>
     <ClInclude Include="Include\GbaCore\Display.h" />
     <ClInclude Include="Include\GbaCore\Ppu.h" />
+    <ClInclude Include="Include\GbaCore\Bios.h" />
     <ClInclude Include="Include\GbaCore\Bus.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />
     <ClInclude Include="Include\GbaCore\Instructions.h" />
@@ -173,6 +174,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="Source\Ppu.cpp" />
+    <ClCompile Include="Source\Bios.cpp" />
     <ClCompile Include="Source\Bus.cpp" />
     <ClCompile Include="Source\Cpu.cpp" />
     <ClCompile Include="Source\Instructions.cpp" />

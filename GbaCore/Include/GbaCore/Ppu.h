@@ -14,7 +14,9 @@ namespace Gba
 		static constexpr unsigned CyclesPerFrame = CyclesPerLine * LinesPerFrame;
 
 		void Reset();
-		void Tick(unsigned cycles);
+		// Interrupt request bits for IF raised while advancing.
+		static constexpr uint16_t VBlankInterrupt = 1;
+		uint16_t Tick(unsigned cycles);
 		uint16_t Status() const;
 		uint16_t Line() const { return m_Line; }
 		// OBJ tiles start after the BG data, which is larger in the bitmap modes.
