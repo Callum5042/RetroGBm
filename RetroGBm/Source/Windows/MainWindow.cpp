@@ -688,24 +688,23 @@ void MainWindow::ToggleEmulationPaused()
 void MainWindow::ToggleEmulationDoubleSpeed()
 {
 	CgbEmulator* emulator = m_Application->GetEmulator();
-	if (!emulator->IsRunning())
+	if (!emulator->IsRunning() && !m_Application->HasGbaRom())
 	{
 		return;
 	}
 
 	static bool checked = false;
-	if (checked)
+	checked = !checked;
+	CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
+
+	// The Game Boy takes a frame time multiplier, the GBA a speed
+	if (emulator->IsRunning())
 	{
-		CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | MF_UNCHECKED);
-		emulator->SetEmulationSpeedMultipler(1.0f);
-		checked = false;
+		emulator->SetEmulationSpeedMultipler(checked ? 0.5f : 1.0f);
 	}
-	else
-	{
-		CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | MF_CHECKED);
-		emulator->SetEmulationSpeedMultipler(0.5f);
-		checked = true;
-	}
+
+	// Always set, so a GBA game loaded later runs at the ticked speed
+	m_Application->SetGbaSpeed(checked ? 2.0 : 1.0);
 }
 
 void MainWindow::ToggleTileWindowMenuItem(bool checked)
