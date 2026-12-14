@@ -6,6 +6,7 @@
 #include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
 #include "GbaCore/SaveMemory.h"
+#include "GbaCore/Timers.h"
 
 #include <array>
 #include <cstdint>
@@ -20,6 +21,7 @@ namespace Gba
 		Ppu Video;
 		Apu Sound;
 		SaveMemory Save;
+		Timers Timer;
 		MgbaDebug Debug;
 		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
 		void SetKeys(uint16_t keys) { m_Keys = keys & 0x3FF; }
@@ -65,13 +67,25 @@ namespace Gba
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
 		std::array<DmaChannel, 4> m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
-		// Copy a DMA channel's data once it is enabled. Only immediate
-		// transfers run; channels timed to VBlank, HBlank or a special
-		// request stay enabled and wait.
+		// Load a DMA channel's addresses once it is enabled, and run it if it
+		// is immediate. Channels timed to VBlank or HBlank wait for them;
+		// special requests (sound FIFOs, video capture) aren't made yet.
 		void StartDma(int index);
+		// Copy a DMA channel's data. A repeating timed channel stays enabled.
+		void RunDma(int index);
+		// Run the enabled channels waiting for this timing.
+		void TriggerDma(unsigned timing);
 		// The last value DMA moved, shared by the channels.
 		uint32_t m_DmaLatch = 0;
 		uint16_t m_SerialMode = 0;
+		// SIODATA32 (or SIOMULTI0-3), SIOCNT and SIODATA8 at 0x04000120-0x0400012B.
+		std::array<uint16_t, 6> m_Serial = {};
+		// JOYCNT at 0x04000140, then JOY_RECV, JOY_TRANS and JOYSTAT at 0x04000150-0x04000159.
+		uint16_t m_JoyControl = 0;
+		std::array<uint16_t, 5> m_Joybus = {};
+		uint16_t m_KeyControl = 0;
+		uint16_t m_WaitControl = 0;
+		uint8_t m_PostBoot = 1; // The BIOS sets POSTFLG once it has booted
 		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
@@ -92,6 +106,10 @@ namespace Gba
 		// I/O register halfwords, at a known even address. A read of nullopt
 		// sees the open bus.
 		void WriteIo(uint32_t address, uint16_t value);
+		// A byte store to an I/O register, which keeps the register's other byte.
+		void WriteIoByte(uint32_t address, uint8_t value);
+		// What an I/O register holds, write-only bits included.
+		uint16_t IoLatch(uint32_t address) const;
 		std::optional<uint16_t> ReadIo(uint32_t address) const;
 		// Whether a word store to an already mirrored address is supported.
 		bool CanWriteWord(uint32_t address) const;

@@ -754,6 +754,189 @@ namespace GbaCoreTests
 			Assert::AreEqual(RomBase + 16, cpu.ProgramCounter);
 		}
 
+		// Run a BIOS function from ARM code, as SWI with the function in bits 16-23.
+		static void CallBios(Cpu& cpu, Bus& bus, uint8_t function)
+		{
+			const uint32_t pc = cpu.ProgramCounter;
+			Assert::IsTrue(cpu.Execute(bus, 0xEF000000u | (uint32_t(function) << 16)));
+			Assert::AreEqual(pc + 4, cpu.ProgramCounter);
+		}
+
+		static void WriteBytes(Bus& bus, uint32_t address, std::initializer_list<uint8_t> bytes)
+		{
+			for (const uint8_t byte : bytes) Assert::IsTrue(bus.WriteByte(address++, byte));
+		}
+
+		TEST_METHOD(Execute_RegisterRamResetClearsTheSelectedMemoryAndRegisters)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			for (const uint32_t address : { 0x02000000u, 0x03000000u, 0x03007E00u, 0x05000000u, 0x06000000u, 0x07000000u })
+			{
+				Assert::IsTrue(bus.WriteWord(address, 0x12345678));
+			}
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 0x0100));
+			Assert::IsTrue(bus.WriteHalfword(0x04000008, 0x1234));
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+
+			// EWRAM, palette and the registers other than sound and serial.
+			cpu.Registers[0] = 0x85;
+			CallBios(cpu, bus, 0x01);
+			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x05000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x06000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x07000000).value());
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000008).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000200).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000208).value()));
+			// The screen is always left in forced blank.
+			Assert::AreEqual(0x80u, uint32_t(bus.ReadHalfword(0x04000000).value()));
+
+			// IWRAM keeps its top 512 bytes, which hold the stacks.
+			cpu.Registers[0] = 0x1A;
+			CallBios(cpu, bus, 0x01);
+			Assert::AreEqual(0u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03007E00).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x06000000).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x07000000).value());
+		}
+
+		TEST_METHOD(Execute_DecompressionUnpacksLz77RunLengthAndHuffmanData)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			const auto text = [&bus](uint32_t address, size_t length)
+			{
+				std::string result;
+				for (size_t i = 0; i < length; ++i) result += static_cast<char>(bus.ReadByte(address + static_cast<uint32_t>(i)).value());
+				return result;
+			};
+
+			// LZ77: "ABC", then 6 bytes from 3 back, then "D".
+			Assert::IsTrue(bus.WriteWord(0x02000000, 0x00000A10));
+			WriteBytes(bus, 0x02000004, { 0x10, 'A', 'B', 'C', 0x30, 0x02, 'D' });
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x03000000;
+			CallBios(cpu, bus, 0x11);
+			Assert::AreEqual(std::string("ABCABCABCD"), text(0x03000000, 10));
+			// The VRAM form stores halfwords, so it reaches OBJ VRAM, which ignores bytes.
+			cpu.Registers[1] = 0x06010000;
+			CallBios(cpu, bus, 0x12);
+			Assert::AreEqual(std::string("ABCABCABCD"), text(0x06010000, 10));
+
+			// Run length: 'x' four times, then the literals "abc".
+			Assert::IsTrue(bus.WriteWord(0x02000020, 0x00000730));
+			WriteBytes(bus, 0x02000024, { 0x81, 'x', 0x02, 'a', 'b', 'c' });
+			cpu.Registers[0] = 0x02000020;
+			cpu.Registers[1] = 0x03000020;
+			CallBios(cpu, bus, 0x14);
+			Assert::AreEqual(std::string("xxxxabc"), text(0x03000020, 7));
+			cpu.Registers[1] = 0x06010020;
+			CallBios(cpu, bus, 0x15);
+			Assert::AreEqual(std::string("xxxxabc"), text(0x06010020, 7));
+
+			// Huffman, 8-bit: a root whose children are the leaves 'P' (0)
+			// and 'Q' (1), then the bits 0110 at the top of a word.
+			Assert::IsTrue(bus.WriteWord(0x02000040, 0x00000428));
+			WriteBytes(bus, 0x02000044, { 0x01, 0xC0, 'P', 'Q' });
+			Assert::IsTrue(bus.WriteWord(0x02000048, 0x60000000));
+			cpu.Registers[0] = 0x02000040;
+			cpu.Registers[1] = 0x03000040;
+			CallBios(cpu, bus, 0x13);
+			Assert::AreEqual(std::string("PQQP"), text(0x03000040, 4));
+		}
+
+		TEST_METHOD(Execute_BitUnPackWidensUnitsAndAddsTheOffset)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			Assert::IsTrue(bus.WriteByte(0x02000000, 0xB1));
+			// One source byte of 1-bit units to 4-bit units.
+			Assert::IsTrue(bus.WriteHalfword(0x02000010, 1));
+			WriteBytes(bus, 0x02000012, { 1, 4 });
+			Assert::IsTrue(bus.WriteWord(0x02000014, 0));
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x03000000;
+			cpu.Registers[2] = 0x02000010;
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x10110001u, bus.ReadWord(0x03000000).value());
+
+			// The offset goes on non-zero units, or on all of them with bit 31.
+			Assert::IsTrue(bus.WriteWord(0x02000014, 2));
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x30330003u, bus.ReadWord(0x03000000).value());
+			Assert::IsTrue(bus.WriteWord(0x02000014, 0x80000002));
+			CallBios(cpu, bus, 0x10);
+			Assert::AreEqual(0x32332223u, bus.ReadWord(0x03000000).value());
+		}
+
+		TEST_METHOD(Execute_AffineSetsScaleAndRotate)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			const auto half = [&bus](uint32_t address) { return static_cast<int16_t>(bus.ReadHalfword(address).value()); };
+
+			// ObjAffineSet: scale 1 at angle 0, then scale 1 a quarter turn
+			// round, into OAM's parameters 8 bytes apart.
+			for (const auto [address, value] : { std::pair{ 0x02000000u, 0x100 }, { 0x02000002u, 0x100 }, { 0x02000004u, 0 },
+				{ 0x02000008u, 0x100 }, { 0x0200000Au, 0x100 }, { 0x0200000Cu, 0x4000 } })
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>(value)));
+			}
+			cpu.Registers[0] = 0x02000000;
+			cpu.Registers[1] = 0x07000006;
+			cpu.Registers[2] = 2;
+			cpu.Registers[3] = 8;
+			CallBios(cpu, bus, 0x0F);
+			Assert::AreEqual(int16_t(0x100), half(0x07000006));
+			Assert::AreEqual(int16_t(0), half(0x0700000E));
+			Assert::AreEqual(int16_t(0), half(0x07000016));
+			Assert::AreEqual(int16_t(0x100), half(0x0700001E));
+			Assert::AreEqual(int16_t(0), half(0x07000026));
+			Assert::AreEqual(int16_t(-0x100), half(0x0700002E));
+			Assert::AreEqual(int16_t(0x100), half(0x07000036));
+			Assert::AreEqual(int16_t(0), half(0x0700003E));
+
+			// BgAffineSet: texture point (64, 32) at screen (10, 20), scale 2.
+			Assert::IsTrue(bus.WriteWord(0x02000020, 0x4000));
+			Assert::IsTrue(bus.WriteWord(0x02000024, 0x2000));
+			for (const auto [address, value] : { std::pair{ 0x02000028u, 10 }, { 0x0200002Au, 20 },
+				{ 0x0200002Cu, 0x200 }, { 0x0200002Eu, 0x200 }, { 0x02000030u, 0 } })
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>(value)));
+			}
+			cpu.Registers[0] = 0x02000020;
+			cpu.Registers[1] = 0x03000000;
+			cpu.Registers[2] = 1;
+			CallBios(cpu, bus, 0x0E);
+			Assert::AreEqual(int16_t(0x200), half(0x03000000));
+			Assert::AreEqual(int16_t(0), half(0x03000002));
+			Assert::AreEqual(int16_t(0), half(0x03000004));
+			Assert::AreEqual(int16_t(0x200), half(0x03000006));
+			Assert::AreEqual(0x2C00u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(static_cast<uint32_t>(-0x800), bus.ReadWord(0x0300000C).value());
+		}
+
+		TEST_METHOD(Execute_SoundBiasCentresOrZeroesTheBiasLevel)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			Assert::IsTrue(bus.WriteHalfword(0x04000088, 0x4200));
+			cpu.Registers[0] = 0;
+			CallBios(cpu, bus, 0x19);
+			Assert::AreEqual(0x4000u, uint32_t(bus.ReadHalfword(0x04000088).value()));
+			cpu.Registers[0] = 1;
+			CallBios(cpu, bus, 0x19);
+			Assert::AreEqual(0x4200u, uint32_t(bus.ReadHalfword(0x04000088).value()));
+		}
+
 		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
 		{
 			VerifyBiosChecksBefore(0x21C, L"IRQ open bus");
@@ -2555,6 +2738,108 @@ namespace GbaCoreTests
 			Assert::AreEqual(0x56785678u, bus.ReadWord(0x03000014).value());
 		}
 
+		TEST_METHOD(Bus_HBlankAndVCountRequestInterruptsWhenEnabled)
+		{
+			Bus bus;
+			const auto flags = [&bus] { return uint32_t(bus.ReadHalfword(0x04000202).value()); };
+			// HBlank starts 1006 cycles into each line.
+			bus.Tick(Ppu::HBlankStart - 1);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000004).value() & 2));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0x10));
+			bus.Tick(1);
+			Assert::AreEqual(2u, uint32_t(bus.ReadHalfword(0x04000004).value() & 2));
+			Assert::AreEqual(2u, flags());
+
+			// The HBlank IRQ comes in VBlank lines too.
+			bus.Tick(Ppu::CyclesPerLine * Display::Height);
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(161u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			Assert::AreEqual(2u, flags());
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, flags());
+
+			// VCount match, at the start of the line DISPSTAT's top byte names.
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 0xA520));
+			while (bus.ReadHalfword(0x04000006).value() != 0xA4) bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(0u, flags());
+			bus.Tick(Ppu::CyclesPerLine - Ppu::HBlankStart - 1);
+			Assert::AreEqual(0u, flags());
+			bus.Tick(1);
+			Assert::AreEqual(0xA5u, uint32_t(bus.ReadHalfword(0x04000006).value()));
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000004).value() & 4));
+			Assert::AreEqual(4u, flags());
+		}
+
+		TEST_METHOD(Bus_HBlankDmaRepeatsOnEachVisibleLine)
+		{
+			Bus bus;
+			for (uint32_t line = 0; line < 228; ++line)
+			{
+				Assert::IsTrue(bus.WriteHalfword(0x02000000 + line * 2, static_cast<uint16_t>(line + 1)));
+			}
+			// DMA0: one halfword a line from a table into BG0HOFS, repeating.
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000B4, 0x04000010));
+			Assert::IsTrue(bus.WriteWord(0x040000B8, 0xA2400001));
+			Assert::AreEqual(0u, uint32_t(bus.Video.HorizontalOffset[0]));
+
+			bus.Tick(Ppu::HBlankStart);
+			Assert::AreEqual(1u, uint32_t(bus.Video.HorizontalOffset[0]));
+			bus.Tick(Ppu::CyclesPerLine);
+			Assert::AreEqual(2u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0xA240u, uint32_t(bus.Dma(0).Control));
+
+			// No transfers in VBlank lines.
+			bus.Tick(Ppu::CyclesPerFrame - 2 * Ppu::CyclesPerLine);
+			Assert::AreEqual(160u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0x02000000u + 160 * 2, bus.Dma(0).CurrentSource);
+
+			// Without repeat the channel turns off after one line.
+			Assert::IsTrue(bus.WriteHalfword(0x040000BA, 0));
+			Assert::IsTrue(bus.WriteWord(0x040000B0, 0x02000010));
+			Assert::IsTrue(bus.WriteHalfword(0x040000BA, 0xA040));
+			bus.Tick(2 * Ppu::CyclesPerLine);
+			Assert::AreEqual(9u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::AreEqual(0x2040u, uint32_t(bus.Dma(0).Control));
+		}
+
+		TEST_METHOD(Bus_VBlankDmaRunsAtLine160AndCanReloadItsDestination)
+		{
+			Bus bus;
+			for (uint32_t i = 0; i < 8; ++i)
+			{
+				Assert::IsTrue(bus.WriteWord(0x02000000 + i * 4, 0x11111111 * (i + 1)));
+			}
+			// DMA1: two words each VBlank, repeating, with the destination reloaded.
+			Assert::IsTrue(bus.WriteWord(0x040000BC, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000000));
+			Assert::IsTrue(bus.WriteWord(0x040000C4, 0xD6600002));
+			bus.Tick(Ppu::CyclesPerLine * Display::Height - 1);
+			Assert::AreEqual(0u, bus.ReadWord(0x03000000).value());
+			bus.Tick(1);
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x22222222u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0x200u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(0x33333333u, bus.ReadWord(0x03000000).value());
+			Assert::AreEqual(0x44444444u, bus.ReadWord(0x03000004).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000008).value());
+			Assert::AreEqual(0xD660u, uint32_t(bus.Dma(1).Control));
+
+			// Without repeat it runs once and turns off.
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, 0x03000010));
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0x9400));
+			bus.Tick(2 * Ppu::CyclesPerFrame);
+			Assert::AreEqual(0x11111111u, bus.ReadWord(0x03000010).value());
+			Assert::AreEqual(0u, bus.ReadWord(0x03000018).value());
+			Assert::AreEqual(0x1400u, uint32_t(bus.Dma(1).Control));
+		}
+
 		TEST_METHOD(Bus_WindowAndBlendRegistersReadBackTheirBitsAndUnusedHalvesReadZero)
 		{
 			Bus bus;
@@ -2918,6 +3203,24 @@ namespace GbaCoreTests
 			VerifySuite(7, L"multiply long", 72, 72);
 		}
 
+		// The DMA suite only reaches its result once VBlank and HBlank DMA run.
+		TEST_METHOD(SuiteGba_DmaTestsPassAtLeast1184Of1244)
+		{
+			VerifySuite(9, L"DMA", 1184, 1244);
+		}
+
+		// Most timer checks count cycles exactly, which needs instruction and
+		// bus timing. Until then they finish with a partial score.
+		TEST_METHOD(SuiteGba_TimerCountUpTestsPassAtLeast183Of936)
+		{
+			VerifySuite(3, L"timer count-up", 183, 936);
+		}
+
+		TEST_METHOD(SuiteGba_TimerIrqTestsRunToTheirResult)
+		{
+			VerifySuite(4, L"timer IRQ", 0, 90);
+		}
+
 		TEST_METHOD(Execute_LongMultiplyCarryFollowsTheMultiplierArray)
 		{
 			// Hardware results from the mGBA suite. UMULLS R0, R1, R2, R3 and
@@ -2997,6 +3300,167 @@ namespace GbaCoreTests
 			// Keys stay held across a reset, as they are on the console.
 			bus.Reset();
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000130).value()));
+		}
+
+		TEST_METHOD(Bus_ByteStoresToIoRegistersKeepTheOtherByte)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000000, 0x1234));
+			Assert::IsTrue(bus.WriteByte(0x04000001, 0xAB));
+			Assert::AreEqual(0xAB34u, uint32_t(bus.ReadHalfword(0x04000000).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000208, 1));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000208).value()));
+
+			// Write-only registers keep the byte they were last given.
+			Assert::IsTrue(bus.WriteHalfword(0x04000010, 0x0155));
+			Assert::IsTrue(bus.WriteByte(0x04000010, 0x22));
+			Assert::AreEqual(0x0122u, uint32_t(bus.Video.HorizontalOffset[0]));
+			Assert::IsTrue(bus.WriteWord(0x040000D4, 0x02001234));
+			Assert::IsTrue(bus.WriteByte(0x040000D7, 0x03));
+			Assert::AreEqual(0x03001234u, bus.Dma(3).Source);
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0x80));
+			Assert::IsTrue(bus.WriteHalfword(0x04000064, 0x0456));
+			Assert::IsTrue(bus.WriteByte(0x04000065, 0x84));
+			Assert::IsTrue(bus.WriteByte(0x04000064, 0x78));
+			Assert::AreEqual(0x8478u, uint32_t(bus.Sound.Written(0x04000064)));
+
+			// A byte store to IF acknowledges only the bits it sets.
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			bus.Tick(Ppu::CyclesPerLine * Display::Height);
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0xFFFF));
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000203, 0xFF));
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000202, 1));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// VCOUNT stays read-only.
+			const uint16_t line = bus.ReadHalfword(0x04000006).value();
+			Assert::IsTrue(bus.WriteByte(0x04000006, 0x55));
+			Assert::AreEqual(uint32_t(line), uint32_t(bus.ReadHalfword(0x04000006).value()));
+		}
+
+		TEST_METHOD(Bus_SystemControlRegistersReadBackAndHaltcntHalts)
+		{
+			Bus bus;
+			// WAITCNT bit 15 is read-only and clear for a GBA cartridge.
+			Assert::IsTrue(bus.WriteHalfword(0x04000204, 0xFFFF));
+			Assert::AreEqual(0x5FFFu, uint32_t(bus.ReadHalfword(0x04000204).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000132, 0xFFFF));
+			Assert::AreEqual(0xC3FFu, uint32_t(bus.ReadHalfword(0x04000132).value()));
+
+			// POSTFLG is set once the BIOS has booted.
+			Assert::AreEqual(1u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000300, 0));
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsFalse(bus.IsHalted());
+
+			// HALTCNT halts until an enabled interrupt is requested.
+			Assert::IsTrue(bus.WriteByte(0x04000301, 0));
+			Assert::IsTrue(bus.IsHalted());
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x04000004, 8));
+			bus.Tick(Ppu::CyclesPerFrame);
+			Assert::IsFalse(bus.IsHalted());
+
+			bus.Reset();
+			Assert::AreEqual(1u, uint32_t(bus.ReadByte(0x04000300).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000204).value()));
+		}
+
+		TEST_METHOD(Bus_TimersCountAtTheirPrescalerAndReloadOnOverflow)
+		{
+			Bus bus;
+			// Timer 0 counts every cycle from its reload value and requests IRQ 3.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFF0));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0xC0));
+			Assert::AreEqual(0xFFF0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0xC0u, uint32_t(bus.ReadHalfword(0x04000102).value()));
+			bus.Tick(15);
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			// A new reload value waits for the overflow.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFF00));
+			bus.Tick(1);
+			Assert::AreEqual(0xFF00u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0x08u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// Stopping keeps the counter, and starting again reloads it.
+			bus.Tick(5);
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0));
+			bus.Tick(5);
+			Assert::AreEqual(0xFF05u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::IsTrue(bus.WriteByte(0x04000101, 0xEE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			Assert::AreEqual(0xEE00u, uint32_t(bus.ReadHalfword(0x04000100).value()));
+
+			// Timer 1 counts every 64 cycles.
+			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0x81));
+			bus.Tick(63);
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			bus.Tick(1);
+			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			bus.Tick(64 * 3);
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+		}
+
+		TEST_METHOD(Bus_CountUpTimersCountTheTimerBeforeOverflowing)
+		{
+			Bus bus;
+			// Timer 0 overflows every 2 cycles. Timer 0 ignores count-up.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x84));
+			// Timer 1 counts its overflows, and overflows itself on the second.
+			Assert::IsTrue(bus.WriteHalfword(0x04000104, 0xFFFE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0xC4));
+			// Timer 2 counts timer 1's overflows but is stopped.
+			Assert::IsTrue(bus.WriteHalfword(0x0400010A, 0x44));
+			bus.Tick(2);
+			Assert::AreEqual(0xFFFEu, uint32_t(bus.ReadHalfword(0x04000100).value()));
+			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			bus.Tick(2);
+			Assert::AreEqual(0xFFFEu, uint32_t(bus.ReadHalfword(0x04000104).value()));
+			Assert::AreEqual(0x10u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000108).value()));
+
+			// Several overflows in one step all count.
+			Assert::IsTrue(bus.WriteHalfword(0x04000108, 0));
+			Assert::IsTrue(bus.WriteHalfword(0x0400010A, 0x84));
+			// Timer 0 overflows 8 times and timer 1, from 0xFFFE, 4 times.
+			bus.Tick(16);
+			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000108).value()));
+		}
+
+		TEST_METHOD(Bus_SerialRegistersReadBackAndANormalTransferFinishesAlone)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x04000120, 0x89ABCDEF));
+			Assert::AreEqual(0x89ABCDEFu, bus.ReadWord(0x04000120).value());
+			Assert::IsTrue(bus.WriteHalfword(0x0400012A, 0x0042));
+			Assert::AreEqual(0x42u, uint32_t(bus.ReadHalfword(0x0400012A).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000140, 0xFFFF));
+			Assert::AreEqual(0x47u, uint32_t(bus.ReadHalfword(0x04000140).value()));
+			Assert::IsTrue(bus.WriteWord(0x04000154, 0x12345678));
+			Assert::AreEqual(0x12345678u, bus.ReadWord(0x04000154).value());
+
+			// With no cable, a normal mode transfer on the internal clock
+			// finishes at once and requests the serial IRQ.
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x4081));
+			Assert::AreEqual(0x4001u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::AreEqual(0x80u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+
+			// An external clock or multi-player mode waits for the other side.
+			Assert::IsTrue(bus.WriteHalfword(0x04000202, 0x80));
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x4080));
+			Assert::AreEqual(0x4080u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x6081));
+			Assert::AreEqual(0x6081u, uint32_t(bus.ReadHalfword(0x04000128).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
 		}
 
 	};

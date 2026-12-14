@@ -22,8 +22,15 @@ namespace Gba
 	constexpr uint32_t BlendControl = 0x04000050;
 	constexpr uint32_t BlendAlpha = 0x04000052;
 	constexpr uint32_t BlendBrightness = 0x04000054; // Write-only
+	constexpr uint32_t Serial = 0x04000120; // SIODATA32 to SIODATA8
+	constexpr uint32_t SerialControl = 0x04000128; // SIOCNT
 	constexpr uint32_t KeyInput = 0x04000130;
+	constexpr uint32_t KeyControl = 0x04000132;
 	constexpr uint32_t SerialMode = 0x04000134; // RCNT
+	constexpr uint32_t JoyControl = 0x04000140; // JOYCNT
+	constexpr uint32_t Joybus = 0x04000150; // JOY_RECV, JOY_TRANS and JOYSTAT
+	constexpr uint32_t WaitControl = 0x04000204; // WAITCNT
+	constexpr uint32_t PostBoot = 0x04000300; // POSTFLG, then HALTCNT
 	constexpr uint32_t InterruptEnable = 0x04000200;
 	constexpr uint32_t InterruptFlags = 0x04000202;
 	constexpr uint32_t InterruptMasterEnable = 0x04000208;
@@ -57,13 +64,20 @@ namespace Gba
 		const uint32_t offset = address - DisplayControl;
 		// Video, sound and DMA, with the unused halfwords between them.
 		if (offset < 0x100) return true;
+		if (Timers::Contains(address)) return true;
+		if (offset - 0x120 < 0x0C) return true; // Serial data and SIOCNT
+		if (offset - 0x150 < 0x0A) return true; // JOY_RECV, JOY_TRANS and JOYSTAT
 		switch (offset)
 		{
 			case 0x130: // KEYINPUT
+			case 0x132: // KEYCNT
 			case 0x134: // RCNT
+			case 0x140: // JOYCNT
 			case 0x200: // IE
 			case 0x202: // IF
+			case 0x204: // WAITCNT
 			case 0x208: // IME
+			case 0x300: // POSTFLG and HALTCNT
 			// Unused halfwords that read as zero.
 			case 0x136: case 0x142: case 0x15A: case 0x206: case 0x20A: case 0x302:
 				return true;
@@ -116,6 +130,13 @@ namespace Gba
 		Save.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_SerialMode = 0;
+		m_Serial.fill(0);
+		m_JoyControl = 0;
+		m_Joybus.fill(0);
+		m_KeyControl = m_WaitControl = 0;
+		// The BIOS sets POSTFLG once it has booted.
+		m_PostBoot = 1;
+		Timer.Reset();
 		Debug.Reset();
 		m_Halted = false;
 		IntrWaitMask = 0;
@@ -128,8 +149,23 @@ namespace Gba
 	void Bus::StartDma(int index)
 	{
 		auto& channel = m_Dma[index];
-		if (channel.Control & 0x3000) return;
+		channel.CurrentSource = channel.Source;
+		channel.CurrentDestination = channel.Destination;
+		if (channel.Timing() == 0) RunDma(index);
+	}
 
+	void Bus::TriggerDma(unsigned timing)
+	{
+		for (int index = 0; index < 4; ++index)
+		{
+			const auto& channel = m_Dma[index];
+			if ((channel.Control & DmaChannel::Enable) && channel.Timing() == timing) RunDma(index);
+		}
+	}
+
+	void Bus::RunDma(int index)
+	{
+		auto& channel = m_Dma[index];
 		const bool words = (channel.Control & 0x400) != 0;
 		const uint32_t unit = words ? 4 : 2;
 		const auto step = [unit](unsigned control)
@@ -137,10 +173,11 @@ namespace Gba
 			// Increment, decrement, fixed, or increment (and reload, for the destination).
 			return control == 1 ? 0u - unit : control == 2 ? 0u : unit;
 		};
+		const unsigned destinationControl = (channel.Control >> 5) & 3;
 		const uint32_t sourceStep = step((channel.Control >> 7) & 3);
-		const uint32_t destinationStep = step((channel.Control >> 5) & 3);
-		uint32_t source = channel.Source & ~(unit - 1);
-		uint32_t destination = channel.Destination & ~(unit - 1);
+		const uint32_t destinationStep = step(destinationControl);
+		uint32_t source = channel.CurrentSource & ~(unit - 1);
+		uint32_t destination = channel.CurrentDestination & ~(unit - 1);
 		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
 
 		// DMA can't read the BIOS. There, and from an unreadable source, it
@@ -162,14 +199,28 @@ namespace Gba
 			source += sourceStep;
 			destination += destinationStep;
 		}
+		channel.CurrentSource = source;
+		channel.CurrentDestination = destinationControl == 3 ? channel.Destination : destination;
 
-		channel.Control &= ~DmaChannel::Enable;
+		// A repeating channel waits for its next VBlank or HBlank.
+		if (!(channel.Control & 0x200) || channel.Timing() == 0) channel.Control &= ~DmaChannel::Enable;
 		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
 	}
 
 	void Bus::Tick(unsigned cycles)
 	{
-		m_InterruptFlags |= Video.Tick(cycles);
+		// Advance in steps shorter than HBlank, so each HBlank and VBlank
+		// runs its DMA before the next line.
+		constexpr unsigned MaxStep = 64;
+		while (cycles)
+		{
+			const unsigned step = std::min(cycles, MaxStep);
+			cycles -= step;
+			const auto video = Video.Tick(step);
+			m_InterruptFlags |= video.interrupts | Timer.Tick(step);
+			if (video.vblank) TriggerDma(1);
+			if (video.hblank) TriggerDma(2);
+		}
 		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
 	}
 
@@ -280,6 +331,11 @@ namespace Gba
 		if (address - VramBase < Video.Vram.size() || address - PaletteBase < 1024)
 		{
 			return WriteHalfword(address & ~1u, static_cast<uint16_t>(value * 0x101));
+		}
+		if (IsKnownIo(address & ~1u))
+		{
+			WriteIoByte(address, value);
+			return true;
 		}
 		uint8_t* ram = Ram(address, 1);
 		if (!ram) return false;
@@ -415,6 +471,45 @@ namespace Gba
 				StartDma(static_cast<int>(offset / DmaChannel::Size));
 			}
 		}
+		else if (Timers::Contains(address))
+		{
+			Timer.WriteHalfword(address, value);
+		}
+		else if (address - Serial < 2 * m_Serial.size())
+		{
+			// No link cable is connected. A normal mode transfer that the GBA
+			// clocks itself (SIOCNT bits 0 and 7) finishes at once.
+			const bool normalMode = !(m_SerialMode & 0x8000) && !(value & 0x2000);
+			if (address == SerialControl && normalMode && (value & 0x81) == 0x81)
+			{
+				value &= ~0x80;
+				if (value & 0x4000) m_InterruptFlags |= 0x80;
+			}
+			m_Serial[(address - Serial) / 2] = value;
+		}
+		else if (address == JoyControl)
+		{
+			m_JoyControl = value & 0x47;
+		}
+		else if (address - Joybus < 2 * m_Joybus.size())
+		{
+			m_Joybus[(address - Joybus) / 2] = value;
+		}
+		else if (address == KeyControl)
+		{
+			m_KeyControl = value & 0xC3FF;
+		}
+		else if (address == WaitControl)
+		{
+			// Bit 15 is read-only, and clear for a GBA cartridge.
+			m_WaitControl = value & 0x5FFF;
+		}
+		else if (address == PostBoot)
+		{
+			m_PostBoot = value & 1;
+			// The high byte is HALTCNT. Halt and stop both wait for an interrupt here.
+			Halt();
+		}
 		else if (address == SerialMode)
 		{
 			// Bits 9-13 are unused.
@@ -434,6 +529,58 @@ namespace Gba
 			m_InterruptMasterEnable = value & 1;
 		}
 		// VCOUNT and KEYINPUT are read-only, and nothing stores the unused halfwords.
+	}
+
+	void Bus::WriteIoByte(uint32_t address, uint8_t value)
+	{
+		const uint32_t even = address & ~1u;
+		const unsigned shift = (address & 1) * 8;
+		if (even == InterruptFlags)
+		{
+			// Only the bits written as 1 are acknowledged.
+			WriteIo(even, static_cast<uint16_t>(value << shift));
+		}
+		else if (even == PostBoot)
+		{
+			if (address & 1) Halt(); // HALTCNT
+			else m_PostBoot = value & 1;
+		}
+		else
+		{
+			const uint16_t mask = static_cast<uint16_t>(0xFF << shift);
+			WriteIo(even, static_cast<uint16_t>((IoLatch(even) & ~mask) | (value << shift)));
+		}
+	}
+
+	uint16_t Bus::IoLatch(uint32_t address) const
+	{
+		if (address - BackgroundOffsets < 16)
+		{
+			const auto& offsets = (address & 2) ? Video.VerticalOffset : Video.HorizontalOffset;
+			return offsets[(address - BackgroundOffsets) / 4];
+		}
+		if (address - Affine < 32) return Video.Affine[(address - Affine) / 2];
+		if (address - WindowBounds < 8) return Video.WindowBounds[(address - WindowBounds) / 2];
+		if (address == Mosaic) return Video.Mosaic;
+		if (address == BlendBrightness) return Video.BlendBrightness;
+		if (Apu::Contains(address)) return Sound.Written(address);
+		// The low half of a timer reads its counter, not the reload value.
+		if (Timers::Contains(address) && !(address & 2)) return Timer.Reload(address);
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
+		{
+			const uint32_t offset = address - DmaChannel::Base;
+			const auto& channel = m_Dma[offset / DmaChannel::Size];
+			switch (offset % DmaChannel::Size)
+			{
+				case 0: return static_cast<uint16_t>(channel.Source);
+				case 2: return static_cast<uint16_t>(channel.Source >> 16);
+				case 4: return static_cast<uint16_t>(channel.Destination);
+				case 6: return static_cast<uint16_t>(channel.Destination >> 16);
+				case 8: return channel.Count;
+				default: return channel.Control;
+			}
+		}
+		return ReadIo(address).value_or(0);
 	}
 
 	std::optional<uint16_t> Bus::ReadIo(uint32_t address) const
@@ -456,7 +603,14 @@ namespace Gba
 			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
 		}
 		if (address - DisplayControl < 0x100) return std::nullopt; // Unused after DMA3
+		if (Timers::Contains(address)) return Timer.ReadHalfword(address);
+		if (address - Serial < 2 * m_Serial.size()) return m_Serial[(address - Serial) / 2];
+		if (address == JoyControl) return m_JoyControl;
+		if (address - Joybus < 2 * m_Joybus.size()) return m_Joybus[(address - Joybus) / 2];
 		if (address == KeyInput) return static_cast<uint16_t>(~m_Keys & 0x3FF);
+		if (address == KeyControl) return m_KeyControl;
+		if (address == WaitControl) return m_WaitControl;
+		if (address == PostBoot) return m_PostBoot;
 		if (address == SerialMode) return m_SerialMode;
 		if (address == InterruptEnable) return m_InterruptEnable;
 		if (address == InterruptFlags) return m_InterruptFlags;

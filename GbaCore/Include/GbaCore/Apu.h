@@ -23,6 +23,9 @@ namespace Gba
 		// The readable bits of a register. Write-only registers and the
 		// unused halfwords after SOUNDBIAS give nullopt: they read the open bus.
 		std::optional<uint16_t> ReadHalfword(uint32_t address) const;
+		// The register as last written, write-only bits included, for byte
+		// stores that keep the other byte.
+		uint16_t Written(uint32_t address) const;
 
 	private:
 		static constexpr uint32_t ControlEnd = 0x04000090; // Past SOUNDBIAS's unused half
