@@ -426,7 +426,7 @@ namespace Gba
 		}
 		else if (address - Affine < 32)
 		{
-			Video.Affine[(address - Affine) / 2] = value;
+			Video.WriteAffine((address - Affine) / 2, value);
 		}
 		else if (address - WindowBounds < 8)
 		{

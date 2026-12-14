@@ -254,6 +254,8 @@ namespace Gba::Op
 		if (flags & 0x80)
 		{
 			for (uint32_t address = 0x04000002; address < 0x04000056; address += 2) bus.WriteHalfword(address, 0);
+			// BG2 and BG3 get the identity transform: PA and PD are 1.0.
+			for (const uint32_t address : { 0x04000020u, 0x04000026u, 0x04000030u, 0x04000036u }) bus.WriteHalfword(address, 0x100);
 			for (uint32_t address = 0x040000B0; address < 0x040000E0; address += 2) bus.WriteHalfword(address, 0);
 			for (uint32_t address = 0x04000100; address < 0x04000110; address += 2) bus.WriteHalfword(address, 0);
 			bus.WriteHalfword(0x04000132, 0);

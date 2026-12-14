@@ -41,9 +41,15 @@ namespace Gba
 		std::array<uint16_t, 4> BackgroundControl = {};
 		std::array<uint16_t, 4> HorizontalOffset = {};
 		std::array<uint16_t, 4> VerticalOffset = {};
-		// Stored, not yet drawn: BG2PA-BG3Y_H, WIN0H-WIN1V, WININ, WINOUT,
-		// MOSAIC, BLDCNT, BLDALPHA and BLDY.
-		std::array<uint16_t, 16> Affine = {};
+		// BG2PA-BG3Y_H as written: PA, PB, PC, PD, X_L, X_H, Y_L and Y_H for
+		// BG2, then for BG3. PA and PD start at 0x100, the identity transform.
+		static constexpr std::array<uint16_t, 16> AffineReset = { 0x100, 0, 0, 0x100, 0, 0, 0, 0, 0x100, 0, 0, 0x100 };
+		std::array<uint16_t, 16> Affine = AffineReset;
+		// Store one of BG2PA-BG3Y_H. Writing a reference point also reloads
+		// the internal one that drawing uses.
+		void WriteAffine(unsigned index, uint16_t value);
+		// Stored, not yet drawn: WIN0H-WIN1V, WININ, WINOUT, MOSAIC, BLDCNT,
+		// BLDALPHA and BLDY.
 		std::array<uint16_t, 4> WindowBounds = {};
 		uint16_t WindowInside = 0;
 		uint16_t WindowOutside = 0;
@@ -69,10 +75,21 @@ namespace Gba
 		// Draw a mode 0 text background over the pixels already in line.
 		// Colour 0 of each tile is transparent.
 		void DrawTextBackground(int background, Layer& line) const;
+		// Draw BG2 or BG3 as an affine background over the pixels already in
+		// line, from its internal reference point. Colour 0 is transparent.
+		void DrawAffineBackground(int background, Layer& line) const;
+		// Copy the written BGxX and BGxY of BG2 and BG3 to the internal
+		// reference points, all of them or one background's.
+		void ReloadReferencePoints();
+		void ReloadReferencePoint(unsigned affineBackground);
 		// Draw the regular and affine sprites on this line into an empty
 		// layer. Where sprites overlap, the lower priority value wins, then
 		// the lower OAM number.
 		void DrawSprites(Layer& sprites) const;
+		// The internal reference points of BG2 and BG3: signed 20.8 fixed
+		// point, advanced by PB and PD after each visible line.
+		std::array<int32_t, 2> m_ReferenceX = {};
+		std::array<int32_t, 2> m_ReferenceY = {};
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;
