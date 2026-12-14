@@ -2,6 +2,7 @@
 
 #include "GbaCore/Bios.h"
 #include "GbaCore/Dma.h"
+#include "GbaCore/MgbaDebug.h"
 #include "GbaCore/Ppu.h"
 #include "GbaCore/SaveMemory.h"
 
@@ -17,6 +18,9 @@ namespace Gba
 	public:
 		Ppu Video;
 		SaveMemory Save;
+		MgbaDebug Debug;
+		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
+		void SetKeys(uint16_t keys) { m_Keys = keys & 0x3FF; }
 		const DmaChannel& Dma(int index) const { return m_Dma.at(index); }
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }

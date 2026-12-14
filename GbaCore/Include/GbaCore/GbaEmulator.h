@@ -2,11 +2,15 @@
 
 #include "GbaCore/Bus.h"
 #include "GbaCore/Cpu.h"
+#include "GbaCore/Keypad.h"
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Gba
@@ -34,6 +38,10 @@ namespace Gba
 		// advances the hardware and returns the instruction that runs next.
 		std::optional<uint32_t> Tick();
 		const Display& GetDisplay() const { return m_Bus.Video.GetDisplay(); }
+		// The keys held, as Key bits.
+		void SetKeys(uint16_t keys) { m_Bus.SetKeys(keys); }
+		// Receives messages the game logs through mGBA's debug registers.
+		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
 		bool RunUntilVBlank();
 
 	private:
