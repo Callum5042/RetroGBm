@@ -178,36 +178,36 @@ namespace GbaCoreTests
 		}
 
 		// Where each test ROM idles after drawing its result, its 8x8 font,
-		// how many VBlanks pass before it draws, and its text and background colours.
+		// and its text and background colours.
 		struct ResultLayout
 		{
 			uint32_t idle;
 			uint32_t glyphs;
-			int vblanks = 1;
 			uint32_t ink = 0xFF000000u;
 			uint32_t paper = 0xFFFFFFFFu;
 		};
 		static constexpr ResultLayout ArmResult = { RomBase + 0x1EC4, RomBase + 0x1F78 };
 		static constexpr ResultLayout ThumbResult = { RomBase + 0xAAC, RomBase + 0xB60 };
 		static constexpr ResultLayout MemoryResult = { RomBase + 0x4C8, RomBase + 0x57C };
-		// bios.gba also waits for a VBlank in check 3.
-		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474, 2 };
+		static constexpr ResultLayout BiosResult = { RomBase + 0x3C0, RomBase + 0x474 };
 		// nes.gba idles in its VRAM copy. Its font is still in the ROM.
 		static constexpr ResultLayout NesResult = { NesCodeBase + 0x35C, RomBase + 0x410 };
 		// hello.gba writes white text and leaves palette entry 0 black.
-		static constexpr ResultLayout HelloResult = { RomBase + 0x160, RomBase + 0x214, 1, 0xFFFFFFFFu, 0xFF000000u };
+		static constexpr ResultLayout HelloResult = { RomBase + 0x160, RomBase + 0x214, 0xFFFFFFFFu, 0xFF000000u };
 
 		static void VerifyResultFrame(GbaEmulator& emulator, std::string_view text, ResultLayout layout = ArmResult)
 		{
-			// The ROM waits for VBlank before writing its characters. The following
-			// visible frame must contain the exact 8x8 glyphs from its font.
-			for (int i = 0; i <= layout.vblanks; ++i)
+			// The ROM waits for VBlank before writing its characters, then idles.
+			// The next visible frame must contain the exact 8x8 glyphs from its font.
+			for (int frame = 0; frame < 120; ++frame)
 			{
+				const bool idle = emulator.GetPC() == layout.idle;
 				if (!emulator.RunUntilVBlank())
 				{
 					Assert::Fail(std::format(L"Rendering stopped at PC 0x{:08X}, opcode 0x{:08X}",
 						emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
 				}
+				if (idle) break;
 			}
 			Assert::AreEqual(layout.idle, emulator.GetPC());
 			const auto& pixels = emulator.GetDisplay().pixels;
@@ -2024,12 +2024,97 @@ namespace GbaCoreTests
 			VerifySaveRom(SramSave, true);
 		}
 
-		TEST_METHOD(Flash64Gba_WithoutFlashFailsMirrorCheck2)
+		TEST_METHOD(Flash64Gba_DisplaysAllTestsPassed)
 		{
-			// Flash reads as erased but keeps nothing written to it yet.
+			VerifySaveRom(Flash64Save, false);
+		}
+
+		TEST_METHOD(Flash64Gba_InvertingFinalConditionReportsFailure11)
+		{
+			VerifySaveRom(Flash64Save, true);
+		}
+
+		TEST_METHOD(Flash128Gba_WithoutBanksFailsCheck12)
+		{
+			// The shared flash checks pass, but both banks are the same.
 			GbaEmulator emulator;
-			Assert::IsTrue(emulator.LoadRom(SaveRomPath("flash64")));
-			VerifyResultFrame(emulator, "Failed test 002", { RomBase + Flash64Save.idle, RomBase + Flash64Save.idle + 0xB4 });
+			Assert::IsTrue(emulator.LoadRom(SaveRomPath("flash128")));
+			VerifyResultFrame(emulator, "Failed test 012", { RomBase + Flash128Save.idle, RomBase + Flash128Save.idle + 0xB4 });
+		}
+
+		static void SendFlashCommand(Bus& bus, uint8_t command, uint32_t address = 0x0E005555)
+		{
+			Assert::IsTrue(bus.WriteByte(0x0E005555, 0xAA));
+			Assert::IsTrue(bus.WriteByte(0x0E002AAA, 0x55));
+			Assert::IsTrue(bus.WriteByte(address, command));
+		}
+
+		static Bus FlashBus(const char* library)
+		{
+			std::vector<uint8_t> rom(CartridgeHeaderEnd + 16);
+			std::memcpy(rom.data() + CartridgeHeaderEnd, library, std::strlen(library));
+			Bus bus;
+			bus.LoadRom(rom);
+			return bus;
+		}
+
+		TEST_METHOD(Bus_FlashWritesOnlyAfterTheCommandSequence)
+		{
+			Bus bus = FlashBus("FLASH512_V131");
+			Assert::IsTrue(bus.Save.Type() == SaveType::Flash64);
+
+			// A plain write, or a broken sequence, changes nothing.
+			Assert::IsTrue(bus.WriteByte(0x0E000010, 0x12));
+			Assert::IsTrue(bus.WriteByte(0x0E005555, 0xAA));
+			Assert::IsTrue(bus.WriteByte(0x0E002AAB, 0x55));
+			Assert::IsTrue(bus.WriteByte(0x0E005555, 0xA0));
+			Assert::IsTrue(bus.WriteByte(0x0E000010, 0x12));
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000010).value());
+
+			// 0xA0 programs exactly one byte, anywhere in the 64 KB window.
+			SendFlashCommand(bus, 0xA0);
+			Assert::IsTrue(bus.WriteByte(0x0F01FFFF, 0x34));
+			Assert::IsTrue(bus.WriteByte(0x0E000010, 0x56));
+			Assert::AreEqual(uint8_t(0x34), bus.ReadByte(0x0E00FFFF).value());
+			Assert::AreEqual(uint8_t(0xFF), bus.ReadByte(0x0E000010).value());
+		}
+
+		TEST_METHOD(Bus_FlashIdentifiesItselfAndErasesSectorsOrTheChip)
+		{
+			Bus bus = FlashBus("FLASH_V126");
+			for (uint32_t offset : { 0x0000u, 0x0FFFu, 0x1000u, 0xFFFFu })
+			{
+				SendFlashCommand(bus, 0xA0);
+				Assert::IsTrue(bus.WriteByte(0x0E000000 + offset, 0x00));
+			}
+
+			// ID mode shows the Panasonic chip at offsets 0 and 1.
+			SendFlashCommand(bus, 0x90);
+			Assert::AreEqual(0x32u, uint32_t(bus.ReadByte(0x0E000000).value()));
+			Assert::AreEqual(0x1Bu, uint32_t(bus.ReadByte(0x0E000001).value()));
+			SendFlashCommand(bus, 0xF0);
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x0E000000).value()));
+
+			// Erase needs 0x80 first. Sector erase clears the 4 KB around its address.
+			SendFlashCommand(bus, 0x30, 0x0E000123);
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x0E000000).value()));
+			SendFlashCommand(bus, 0x80);
+			SendFlashCommand(bus, 0x30, 0x0E000123);
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E000000).value()));
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E000FFF).value()));
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x0E001000).value()));
+
+			// A restart leaves ID mode and keeps the data.
+			SendFlashCommand(bus, 0x90);
+			bus.Reset();
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x0E001000).value()));
+
+			SendFlashCommand(bus, 0x10);
+			Assert::AreEqual(0u, uint32_t(bus.ReadByte(0x0E00FFFF).value()));
+			SendFlashCommand(bus, 0x80);
+			SendFlashCommand(bus, 0x10);
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E001000).value()));
+			Assert::AreEqual(0xFFu, uint32_t(bus.ReadByte(0x0E00FFFF).value()));
 		}
 
 		TEST_METHOD(Bus_SramHolds32KBOnAnEightBitBusAndKeepsItOnRestart)

@@ -18,12 +18,23 @@ namespace Gba
 		// Fit erased memory of the cartridge's save type.
 		void Insert(SaveType type);
 		SaveType Type() const { return m_Type; }
+		// A restart clears a flash chip's command state but keeps its data.
+		void Reset();
 
 		uint8_t Read(uint32_t address) const;
 		void Write(uint32_t address, uint8_t value);
 
 	private:
+		bool IsFlash() const { return m_Type == SaveType::Flash64 || m_Type == SaveType::Flash128; }
+		void WriteFlash(uint32_t offset, uint8_t value);
+
 		SaveType m_Type = SaveType::None;
 		std::vector<uint8_t> m_Data;
+
+		// Flash commands start with 0xAA at 0x5555 then 0x55 at 0x2AAA.
+		int m_Unlock = 0;
+		bool m_Identify = false; // Reads return the chip ID
+		bool m_EraseArmed = false; // 0x80 was sent, an erase command may follow
+		bool m_Program = false; // 0xA0 was sent, the next write stores a byte
 	};
 }

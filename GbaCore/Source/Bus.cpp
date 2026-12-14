@@ -68,6 +68,7 @@ namespace Gba
 		std::ranges::fill(m_Ewram, uint8_t(0));
 		m_Iwram.fill(0);
 		m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
+		Save.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
