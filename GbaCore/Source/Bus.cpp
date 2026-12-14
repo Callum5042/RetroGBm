@@ -14,6 +14,14 @@ namespace Gba
 	constexpr uint32_t VerticalCount = 0x04000006;
 	constexpr uint32_t BackgroundControl = 0x04000008; // BG0CNT-BG3CNT
 	constexpr uint32_t BackgroundOffsets = 0x04000010; // BG0HOFS-BG3VOFS, write-only
+	constexpr uint32_t Affine = 0x04000020; // BG2PA-BG3Y_H, write-only
+	constexpr uint32_t WindowBounds = 0x04000040; // WIN0H-WIN1V, write-only
+	constexpr uint32_t WindowInside = 0x04000048;
+	constexpr uint32_t WindowOutside = 0x0400004A;
+	constexpr uint32_t Mosaic = 0x0400004C; // Write-only
+	constexpr uint32_t BlendControl = 0x04000050;
+	constexpr uint32_t BlendAlpha = 0x04000052;
+	constexpr uint32_t BlendBrightness = 0x04000054; // Write-only
 	constexpr uint32_t KeyInput = 0x04000130;
 	constexpr uint32_t SerialMode = 0x04000134; // RCNT
 	constexpr uint32_t InterruptEnable = 0x04000200;
@@ -42,17 +50,32 @@ namespace Gba
 		return address < BiosSize || IsRom(address);
 	}
 
-	// Word accesses to these registers act as two halfword accesses.
-	static bool IsRegisterPair(uint32_t address, bool write)
+	// The I/O halfwords the bus handles, at an even address. The rest of
+	// the I/O registers are unsupported.
+	static bool IsKnownIo(uint32_t address)
 	{
-		if (address == InterruptEnable || address == InterruptMasterEnable) return true;
-		if (address - DmaChannel::Base < 4 * DmaChannel::Size && !(address & 3))
+		const uint32_t offset = address - DisplayControl;
+		// Video, sound and DMA, with the unused halfwords between them.
+		if (offset < 0x100) return true;
+		switch (offset)
 		{
-			// Only the word holding the count and control can be read.
-			return write || (address - DmaChannel::Base) % DmaChannel::Size == 8;
+			case 0x130: // KEYINPUT
+			case 0x134: // RCNT
+			case 0x200: // IE
+			case 0x202: // IF
+			case 0x208: // IME
+			// Unused halfwords that read as zero.
+			case 0x136: case 0x142: case 0x15A: case 0x206: case 0x20A: case 0x302:
+				return true;
+			default:
+				return false;
 		}
-		if (address - DisplayControl >= 0x20 || (address & 3)) return false;
-		return write || address < BackgroundOffsets;
+	}
+
+	// Word accesses to I/O registers act as two halfword accesses.
+	static bool IsRegisterPair(uint32_t address)
+	{
+		return !(address & 3) && IsKnownIo(address) && IsKnownIo(address + 2);
 	}
 
 	// Fold an address in a mirrored region onto the region's first copy.
@@ -99,6 +122,7 @@ namespace Gba
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
 		Video.Reset();
+		Sound.Reset();
 	}
 
 	void Bus::StartDma(int index)
@@ -235,7 +259,7 @@ namespace Gba
 
 	bool Bus::CanWriteWord(uint32_t address) const
 	{
-		return IsRegisterPair(address, true) || SaveMemory::Contains(address) || ((IsUnused(address) || IsReadOnly(address)) && !(address & 3)) ||
+		return IsRegisterPair(address) || SaveMemory::Contains(address) || ((IsUnused(address) || IsReadOnly(address)) && !(address & 3)) ||
 			(!(address & 3) && address - PaletteBase <= 1020) || Ram(address, 4);
 	}
 
@@ -270,8 +294,7 @@ namespace Gba
 		if (SaveMemory::Contains(address)) return Save.Read(address);
 		if (IsUnused(address)) return Debug.ReadByte(address).value_or(static_cast<uint8_t>(OpenBus() >> ((address & 3) * 8)));
 		if (const uint8_t* ram = Ram(address, 1)) return *ram;
-		if (address - PaletteBase < 1024 || address - DisplayControl < 0x10 || address - DmaChannel::Base < 4 * DmaChannel::Size ||
-			address - InterruptEnable < 4 || address - InterruptMasterEnable < 4)
+		if (address - PaletteBase < 1024 || IsKnownIo(address & ~1u))
 		{
 			const auto value = ReadHalfword(address & ~1u);
 			if (value) return static_cast<uint8_t>(*value >> ((address & 1) * 8));
@@ -299,13 +322,39 @@ namespace Gba
 		{
 			// Nothing is there to store it.
 		}
-		else if (address == DisplayControl)
+		else if (IsKnownIo(address))
+		{
+			WriteIo(address, value);
+		}
+		else if ((address - PaletteBase) / 2 < Video.Palette.size())
+		{
+			Video.Palette[(address - PaletteBase) / 2] = value;
+		}
+		else if (uint8_t* ram = Ram(address, 2))
+		{
+			ram[0] = static_cast<uint8_t>(value);
+			ram[1] = static_cast<uint8_t>(value >> 8);
+		}
+		else
+		{
+			return false;
+		}
+		return true;
+	}
+
+	void Bus::WriteIo(uint32_t address, uint16_t value)
+	{
+		if (address == DisplayControl)
 		{
 			Video.Control = value;
 		}
 		else if (address == DisplayControl + 2)
 		{
 			Video.GreenSwap = value & 1;
+		}
+		else if (address == DisplayStatus)
+		{
+			Video.StatusControl = value & 0xFF38;
 		}
 		else if (address - BackgroundControl < 8)
 		{
@@ -319,9 +368,41 @@ namespace Gba
 			auto& offsets = (address & 2) ? Video.VerticalOffset : Video.HorizontalOffset;
 			offsets[background] = value & 0x1FF;
 		}
-		else if (address == DisplayStatus)
+		else if (address - Affine < 32)
 		{
-			Video.StatusControl = value & 0xFF38;
+			Video.Affine[(address - Affine) / 2] = value;
+		}
+		else if (address - WindowBounds < 8)
+		{
+			Video.WindowBounds[(address - WindowBounds) / 2] = value;
+		}
+		else if (address == WindowInside)
+		{
+			Video.WindowInside = value & 0x3F3F;
+		}
+		else if (address == WindowOutside)
+		{
+			Video.WindowOutside = value & 0x3F3F;
+		}
+		else if (address == Mosaic)
+		{
+			Video.Mosaic = value;
+		}
+		else if (address == BlendControl)
+		{
+			Video.BlendControl = value & 0x3FFF;
+		}
+		else if (address == BlendAlpha)
+		{
+			Video.BlendAlpha = value & 0x1F1F;
+		}
+		else if (address == BlendBrightness)
+		{
+			Video.BlendBrightness = value & 0x1F;
+		}
+		else if (Apu::Contains(address))
+		{
+			Sound.WriteHalfword(address, value);
 		}
 		else if (address - DmaChannel::Base < 4 * DmaChannel::Size)
 		{
@@ -339,10 +420,6 @@ namespace Gba
 			// Bits 9-13 are unused.
 			m_SerialMode = value & 0xC1FF;
 		}
-		else if (address == KeyInput)
-		{
-			// KEYINPUT is read-only.
-		}
 		else if (address == InterruptEnable)
 		{
 			m_InterruptEnable = value & 0x3FFF;
@@ -356,24 +433,35 @@ namespace Gba
 		{
 			m_InterruptMasterEnable = value & 1;
 		}
-		else if (address == VerticalCount || address == InterruptMasterEnable + 2)
+		// VCOUNT and KEYINPUT are read-only, and nothing stores the unused halfwords.
+	}
+
+	std::optional<uint16_t> Bus::ReadIo(uint32_t address) const
+	{
+		if (address == DisplayControl) return Video.Control;
+		if (address == DisplayControl + 2) return Video.GreenSwap;
+		if (address == DisplayStatus) return Video.Status();
+		if (address == VerticalCount) return Video.Line();
+		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
+		if (address == WindowInside) return Video.WindowInside;
+		if (address == WindowOutside) return Video.WindowOutside;
+		if (address == BlendControl) return Video.BlendControl;
+		if (address == BlendAlpha) return Video.BlendAlpha;
+		// The other video registers are write-only, and the gaps between them unused.
+		if (address - DisplayControl < 0x60) return std::nullopt;
+		if (Apu::Contains(address)) return Sound.ReadHalfword(address);
+		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
 		{
-			// VCOUNT is read-only and the halfword after IME is unused.
+			const uint32_t offset = address - DmaChannel::Base;
+			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
 		}
-		else if ((address - PaletteBase) / 2 < Video.Palette.size())
-		{
-			Video.Palette[(address - PaletteBase) / 2] = value;
-		}
-		else if (uint8_t* ram = Ram(address, 2))
-		{
-			ram[0] = static_cast<uint8_t>(value);
-			ram[1] = static_cast<uint8_t>(value >> 8);
-		}
-		else
-		{
-			return false;
-		}
-		return true;
+		if (address - DisplayControl < 0x100) return std::nullopt; // Unused after DMA3
+		if (address == KeyInput) return static_cast<uint16_t>(~m_Keys & 0x3FF);
+		if (address == SerialMode) return m_SerialMode;
+		if (address == InterruptEnable) return m_InterruptEnable;
+		if (address == InterruptFlags) return m_InterruptFlags;
+		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
+		return uint16_t(0);
 	}
 
 	std::optional<uint16_t> Bus::ReadHalfword(uint32_t address) const
@@ -393,25 +481,7 @@ namespace Gba
 			return static_cast<uint16_t>(OpenBus() >> ((address & 2) * 8));
 		}
 		if (IsRom(address)) return RomHalfword(address - RomBase);
-		if (address == DisplayControl)
-		{
-			return Video.Control;
-		}
-		if (address == DisplayControl + 2) return Video.GreenSwap;
-		if (address - BackgroundControl < 8) return Video.BackgroundControl[(address - BackgroundControl) / 2];
-		if (address == DisplayStatus) return Video.Status();
-		if (address == VerticalCount) return Video.Line();
-		if (address - DmaChannel::Base < 4 * DmaChannel::Size)
-		{
-			const uint32_t offset = address - DmaChannel::Base;
-			return m_Dma[offset / DmaChannel::Size].ReadRegister(offset % DmaChannel::Size);
-		}
-		if (address == SerialMode) return m_SerialMode;
-		if (address == KeyInput) return static_cast<uint16_t>(~m_Keys & 0x3FF);
-		if (address == InterruptEnable) return m_InterruptEnable;
-		if (address == InterruptFlags) return m_InterruptFlags;
-		if (address == InterruptMasterEnable) return m_InterruptMasterEnable;
-		if (address == InterruptMasterEnable + 2) return uint16_t(0);
+		if (IsKnownIo(address)) return ReadIo(address).value_or(static_cast<uint16_t>(OpenBus() >> ((address & 2) * 8)));
 		if ((address - PaletteBase) / 2 < Video.Palette.size())
 		{
 			return Video.Palette[(address - PaletteBase) / 2];
@@ -429,7 +499,7 @@ namespace Gba
 		if (address < BiosSize) return !(address & 3);
 		if (SaveMemory::Contains(address)) return true;
 		if (IsUnused(address)) return !(address & 3);
-		if (IsRegisterPair(address, false) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
+		if (IsRegisterPair(address) || (address - PaletteBase <= 1020 && !(address & 3))) return true;
 		if (Ram(address, 4))
 		{
 			return true;
@@ -452,7 +522,7 @@ namespace Gba
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
-		if (IsRegisterPair(address, false) || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return uint32_t(ReadHalfword(address).value()) | (uint32_t(ReadHalfword(address + 2).value()) << 16);
 		}
@@ -501,7 +571,7 @@ namespace Gba
 			Save.Write(address, static_cast<uint8_t>(value));
 			return true;
 		}
-		if (IsRegisterPair(address, true) || address - PaletteBase <= 1020)
+		if (IsRegisterPair(address) || address - PaletteBase <= 1020)
 		{
 			return WriteHalfword(address, static_cast<uint16_t>(value)) &&
 				WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16));

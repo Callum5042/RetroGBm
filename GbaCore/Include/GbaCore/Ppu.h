@@ -30,6 +30,16 @@ namespace Gba
 		std::array<uint16_t, 4> BackgroundControl = {};
 		std::array<uint16_t, 4> HorizontalOffset = {};
 		std::array<uint16_t, 4> VerticalOffset = {};
+		// Stored, not yet drawn: BG2PA-BG3Y_H, WIN0H-WIN1V, WININ, WINOUT,
+		// MOSAIC, BLDCNT, BLDALPHA and BLDY.
+		std::array<uint16_t, 16> Affine = {};
+		std::array<uint16_t, 4> WindowBounds = {};
+		uint16_t WindowInside = 0;
+		uint16_t WindowOutside = 0;
+		uint16_t Mosaic = 0;
+		uint16_t BlendControl = 0;
+		uint16_t BlendAlpha = 0;
+		uint16_t BlendBrightness = 0;
 		std::array<uint16_t, 512> Palette = {};
 		std::vector<uint8_t> Vram = std::vector<uint8_t>(96 * 1024);
 		std::array<uint8_t, 1024> Oam = {};

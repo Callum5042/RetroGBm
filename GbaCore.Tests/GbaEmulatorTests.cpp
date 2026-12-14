@@ -574,14 +574,16 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xFFFFFFFFu, bus.ReadWord(0x0400000C).value());
 			Assert::AreEqual(uint8_t(0xDF), bus.ReadByte(0x04000009).value());
 
-			// Scroll offsets keep 9 bits and cannot be read back.
+			// Scroll offsets keep 9 bits and read as the open bus.
 			Assert::IsTrue(bus.WriteWord(0x04000014, 0x02340123));
 			Assert::IsTrue(bus.WriteHalfword(0x0400001E, 0xFFFF));
 			Assert::AreEqual(0x123u, uint32_t(bus.Video.HorizontalOffset[1]));
 			Assert::AreEqual(0x034u, uint32_t(bus.Video.VerticalOffset[1]));
 			Assert::AreEqual(0x1FFu, uint32_t(bus.Video.VerticalOffset[3]));
-			Assert::IsFalse(bus.ReadWord(0x04000014).has_value());
-			Assert::IsFalse(bus.ReadHalfword(0x04000010).has_value());
+			Assert::IsTrue(bus.WriteWord(0x03000008, 0xDEADBEEF));
+			bus.BeginInstruction(0x03000000, 4);
+			Assert::AreEqual(0xDEADBEEFu, bus.ReadWord(0x04000014).value());
+			Assert::AreEqual(0xBEEFu, uint32_t(bus.ReadHalfword(0x04000010).value()));
 
 			bus.Reset();
 			Assert::AreEqual(0u, bus.ReadWord(0x04000000).value());
@@ -2513,6 +2515,67 @@ namespace GbaCoreTests
 			Assert::AreEqual(0x56785678u, bus.ReadWord(0x03000014).value());
 		}
 
+		TEST_METHOD(Bus_WindowAndBlendRegistersReadBackTheirBitsAndUnusedHalvesReadZero)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteWord(0x04000048, 0xFFFFFFFF)); // WININ, WINOUT
+			Assert::IsTrue(bus.WriteWord(0x04000050, 0xFFFFFFFF)); // BLDCNT, BLDALPHA
+			Assert::IsTrue(bus.WriteWord(0x04000054, 0xFFFFFFFF)); // BLDY and an unused half
+			Assert::IsTrue(bus.WriteWord(0x04000040, 0x12345678)); // WIN0H, WIN1H
+			Assert::AreEqual(0x3F3F3F3Fu, bus.ReadWord(0x04000048).value());
+			Assert::AreEqual(0x1F1F3FFFu, bus.ReadWord(0x04000050).value());
+			Assert::AreEqual(0x1Fu, uint32_t(bus.Video.BlendBrightness));
+			Assert::AreEqual(0x1234u, uint32_t(bus.Video.WindowBounds[1]));
+
+			// Some unused halfwords past DMA read as zero and ignore writes.
+			for (uint32_t address : { 0x04000136u, 0x04000142u, 0x0400015Au, 0x04000206u, 0x0400020Au, 0x04000302u })
+			{
+				Assert::IsTrue(bus.WriteHalfword(address, 0xFFFF));
+				Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(address).value()));
+			}
+			// RCNT and the half after it read as a word.
+			Assert::IsTrue(bus.WriteWord(0x04000134, 0xFFFFFFFF));
+			Assert::AreEqual(0xC1FFu, bus.ReadWord(0x04000134).value());
+		}
+
+		TEST_METHOD(Bus_SoundRegistersReadBackTheirBitsWhileSoundIsOn)
+		{
+			Bus bus;
+			// SOUNDBIAS starts centred, as the BIOS leaves it.
+			Assert::AreEqual(0x200u, uint32_t(bus.ReadHalfword(0x04000088).value()));
+
+			// While the master enable is clear, the PSG registers ignore writes.
+			Assert::IsTrue(bus.WriteHalfword(0x04000062, 0xFFFF));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000062).value()));
+
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0xFFFF));
+			Assert::AreEqual(0x80u, uint32_t(bus.ReadHalfword(0x04000084).value()));
+			Assert::IsTrue(bus.WriteWord(0x04000060, 0xFFFFFFFF));
+			Assert::IsTrue(bus.WriteWord(0x04000064, 0xFFFFFFFF));
+			Assert::IsTrue(bus.WriteWord(0x04000080, 0xFFFFFFFF));
+			Assert::AreEqual(0xFFC0007Fu, bus.ReadWord(0x04000060).value());
+			Assert::AreEqual(0x4000u, bus.ReadWord(0x04000064).value());
+			Assert::AreEqual(0x770FFF77u, bus.ReadWord(0x04000080).value());
+
+			// The CPU sees the wave RAM bank that channel 3 isn't playing.
+			Assert::IsTrue(bus.WriteHalfword(0x04000090, 0x1234));
+			Assert::IsTrue(bus.WriteHalfword(0x04000070, 0x40));
+			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000090).value()));
+			Assert::IsTrue(bus.WriteHalfword(0x04000070, 0));
+			Assert::AreEqual(0x1234u, uint32_t(bus.ReadHalfword(0x04000090).value()));
+
+			// The FIFOs are write-only.
+			Assert::IsTrue(bus.WriteWord(0x03000008, 0xDEADBEEF));
+			bus.BeginInstruction(0x03000000, 4);
+			Assert::IsTrue(bus.WriteWord(0x040000A0, 0x01020304));
+			Assert::AreEqual(0xDEADBEEFu, bus.ReadWord(0x040000A0).value());
+
+			// Turning sound off clears the PSG registers but keeps wave RAM.
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0));
+			Assert::AreEqual(0u, bus.ReadWord(0x04000060).value());
+			Assert::AreEqual(0x1234u, uint32_t(bus.ReadHalfword(0x04000090).value()));
+		}
+
 		TEST_METHOD(Bus_DmaRegistersMaskAddressesAndOnlyControlReadsBack)
 		{
 			Bus bus;
@@ -2539,11 +2602,13 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x040000BE, 0x0200));
 			Assert::AreEqual(0x02001234u, bus.Dma(1).Source);
 
-			// The word count reads as zero and the addresses can't be read.
+			// The word count reads as zero and the addresses read as the open bus.
 			Assert::AreEqual(0x77E00000u, bus.ReadWord(0x040000B8).value());
 			Assert::AreEqual(uint8_t(0x7F), bus.ReadByte(0x040000DF).value());
-			Assert::IsFalse(bus.ReadWord(0x040000B0).has_value());
-			Assert::IsFalse(bus.ReadHalfword(0x040000D6).has_value());
+			Assert::IsTrue(bus.WriteWord(0x03000008, 0xDEADBEEF));
+			bus.BeginInstruction(0x03000000, 4);
+			Assert::AreEqual(0xDEADBEEFu, bus.ReadWord(0x040000B0).value());
+			Assert::AreEqual(0xDEADu, uint32_t(bus.ReadHalfword(0x040000D6).value()));
 			bus.Reset();
 			Assert::AreEqual(0u, bus.ReadWord(0x040000DC).value());
 			Assert::AreEqual(0u, bus.Dma(3).Source);
@@ -2719,6 +2784,8 @@ namespace GbaCoreTests
 			unsigned passes = 0;
 			unsigned total = 0;
 			std::wstring stop;
+			// The suite's log lines that report a failed check.
+			std::vector<std::string> failures;
 		};
 
 		static SuiteRun RunSuite(int index, int budget = 600)
@@ -2731,6 +2798,10 @@ namespace GbaCoreTests
 				if (message.starts_with("END: "))
 				{
 					run.finished = sscanf_s(std::string(message).c_str(), "END: %u/%u", &run.passes, &run.total) == 2;
+				}
+				else if (message.starts_with("FAIL") || message.ends_with("FAIL"))
+				{
+					run.failures.emplace_back(message);
 				}
 			});
 
@@ -2769,7 +2840,17 @@ namespace GbaCoreTests
 			const auto run = RunSuite(index);
 			if (!run.finished) Assert::Fail(std::format(L"INCOMPLETE - suite.gba {} {}", name, run.stop).c_str());
 			Assert::AreEqual(total, run.total, std::format(L"{} total", name).c_str());
-			Assert::IsTrue(run.passes >= passes, std::format(L"{} passed {}/{}, expected at least {}", name, run.passes, run.total, passes).c_str());
+			std::wstring failures;
+			for (size_t i = 0; i < run.failures.size() && i < 10; ++i)
+			{
+				failures += L"; " + std::wstring(run.failures[i].begin(), run.failures[i].end());
+			}
+			Assert::IsTrue(run.passes >= passes, std::format(L"{} passed {}/{}, expected at least {}{}", name, run.passes, run.total, passes, failures).c_str());
+		}
+
+		TEST_METHOD(SuiteGba_IoReadTestsPass130Of130)
+		{
+			VerifySuite(1, L"I/O read", 130, 130);
 		}
 
 		TEST_METHOD(SuiteGba_MemoryTestsPass1552Of1552)

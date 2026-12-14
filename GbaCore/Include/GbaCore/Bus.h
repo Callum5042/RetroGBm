@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GbaCore/Apu.h"
 #include "GbaCore/Bios.h"
 #include "GbaCore/Dma.h"
 #include "GbaCore/MgbaDebug.h"
@@ -17,6 +18,7 @@ namespace Gba
 	{
 	public:
 		Ppu Video;
+		Apu Sound;
 		SaveMemory Save;
 		MgbaDebug Debug;
 		// The keys held, as Key bits. KEYINPUT shows them as clear bits.
@@ -87,6 +89,10 @@ namespace Gba
 		// The BIOS word containing a data read: its contents while the BIOS
 		// runs, otherwise the word it last prefetched.
 		uint32_t BiosData(uint32_t address) const;
+		// I/O register halfwords, at a known even address. A read of nullopt
+		// sees the open bus.
+		void WriteIo(uint32_t address, uint16_t value);
+		std::optional<uint16_t> ReadIo(uint32_t address) const;
 		// Whether a word store to an already mirrored address is supported.
 		bool CanWriteWord(uint32_t address) const;
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.

@@ -163,6 +163,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="Include\GbaCore\Apu.h" />
     <ClInclude Include="Include\GbaCore\Display.h" />
     <ClInclude Include="Include\GbaCore\Ppu.h" />
     <ClInclude Include="Include\GbaCore\SaveMemory.h" />
@@ -177,6 +178,7 @@
     <ClInclude Include="Include\GbaCore\Cartridge\CartridgeHeader.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="Source\Apu.cpp" />
     <ClCompile Include="Source\Ppu.cpp" />
     <ClCompile Include="Source\SaveMemory.cpp" />
     <ClCompile Include="Source\Bios.cpp" />

@@ -10,6 +10,9 @@ namespace Gba
 		BackgroundControl.fill(0);
 		HorizontalOffset.fill(0);
 		VerticalOffset.fill(0);
+		Affine.fill(0);
+		WindowBounds.fill(0);
+		WindowInside = WindowOutside = Mosaic = BlendControl = BlendAlpha = BlendBrightness = 0;
 		m_Cycles = 0;
 		m_FrameNumber = 0;
 		Palette.fill(0);
