@@ -10,7 +10,9 @@ namespace Gba
 		BackgroundControl.fill(0);
 		HorizontalOffset.fill(0);
 		VerticalOffset.fill(0);
-		Affine.fill(0);
+		Affine = AffineReset;
+		m_ReferenceX.fill(0);
+		m_ReferenceY.fill(0);
 		WindowBounds.fill(0);
 		WindowInside = WindowOutside = Mosaic = BlendControl = BlendAlpha = BlendBrightness = 0;
 		m_Cycles = 0;
@@ -19,6 +21,32 @@ namespace Gba
 		std::fill(Vram.begin(), Vram.end(), 0);
 		Oam.fill(0);
 		std::fill(m_Display.pixels.begin(), m_Display.pixels.end(), 0xFFFFFFFF);
+	}
+
+	void Ppu::WriteAffine(unsigned index, uint16_t value)
+	{
+		Affine[index] = value;
+		// X_L, X_H, Y_L and Y_H are the last four halfwords of each group.
+		if (index % 8 >= 4) ReloadReferencePoint(index / 8);
+	}
+
+	void Ppu::ReloadReferencePoints()
+	{
+		ReloadReferencePoint(0);
+		ReloadReferencePoint(1);
+	}
+
+	void Ppu::ReloadReferencePoint(unsigned affineBackground)
+	{
+		// 28 bits, signed: 19 integer bits and 8 fraction bits.
+		const auto point = [this](unsigned index)
+		{
+			const uint32_t raw = Affine[index] | (static_cast<uint32_t>(Affine[index + 1]) << 16);
+			return static_cast<int32_t>(raw << 4) >> 4;
+		};
+		const unsigned group = affineBackground * 8;
+		m_ReferenceX[affineBackground] = point(group + 4);
+		m_ReferenceY[affineBackground] = point(group + 6);
 	}
 
 	uint16_t Ppu::Status() const
@@ -46,6 +74,12 @@ namespace Gba
 				{
 					DrawLine();
 					events.hblank = true;
+					// Each line moves the reference points by PB and PD.
+					for (unsigned i = 0; i < 2; ++i)
+					{
+						m_ReferenceX[i] += static_cast<int16_t>(Affine[i * 8 + 1]);
+						m_ReferenceY[i] += static_cast<int16_t>(Affine[i * 8 + 3]);
+					}
 				}
 				// The HBlank IRQ comes in VBlank lines too.
 				if (StatusControl & 0x10) events.interrupts |= HBlankInterrupt;
@@ -58,6 +92,8 @@ namespace Gba
 				{
 					++m_FrameNumber;
 					events.vblank = true;
+					// The next frame starts again from the written reference points.
+					ReloadReferencePoints();
 					if (StatusControl & 8) events.interrupts |= VBlankInterrupt;
 				}
 				if (m_Line == (StatusControl >> 8) && (StatusControl & 0x20)) events.interrupts |= VCountInterrupt;
@@ -93,16 +129,29 @@ namespace Gba
 		line.colours.fill(Palette[0]);
 		line.priorities.fill(Layer::None);
 		const unsigned mode = Control & 7;
-		if (mode == 0)
+		if (mode <= 2)
 		{
+			// Mode 0 has four text backgrounds, mode 1 text BG0 and BG1 with
+			// affine BG2, and mode 2 affine BG2 and BG3.
+			const auto affine = [mode](int background) { return background >= 2 && mode != 0; };
+			const auto present = [mode](int background)
+			{
+				return mode == 0 || (mode == 1 && background <= 2) || (mode == 2 && background >= 2);
+			};
+
 			// Draw back to front: priority 3 first, and within a priority the
 			// higher numbered background first.
 			for (int priority = 3; priority >= 0; --priority)
 			{
 				for (int background = 3; background >= 0; --background)
 				{
-					const bool enabled = (Control & (0x100 << background)) != 0;
-					if (enabled && (BackgroundControl[background] & 3) == priority)
+					const bool enabled = present(background) && (Control & (0x100 << background)) != 0;
+					if (!enabled || (BackgroundControl[background] & 3) != priority) continue;
+					if (affine(background))
+					{
+						DrawAffineBackground(background, line);
+					}
+					else
 					{
 						DrawTextBackground(background, line);
 					}
@@ -111,16 +160,7 @@ namespace Gba
 		}
 		else if (mode == 4 && (Control & 0x400))
 		{
-			// BG2, identity transform. Each page holds 240 x 160 palette indices.
-			const unsigned page = (Control & 0x10) ? 0xA000 : 0;
-			const uint8_t priority = BackgroundControl[2] & 3;
-			for (int x = 0; x < Display::Width; ++x)
-			{
-				// Index 0 is transparent and shows the backdrop, which is the same colour.
-				const uint8_t index = Vram[page + row + x];
-				line.colours[x] = Palette[index];
-				if (index) line.priorities[x] = priority;
-			}
+			DrawBitmapBackground(line);
 		}
 
 		if (Control & 0x1000)
@@ -286,6 +326,82 @@ namespace Gba
 				index = (Vram[address] >> ((tileX & 1) * 4)) & 15;
 				if (index) index |= (entry >> 12) << 4;
 			}
+			if (index)
+			{
+				line.colours[x] = Palette[index];
+				line.priorities[x] = priority;
+			}
+		}
+	}
+
+	void Ppu::DrawBitmapBackground(Layer& line) const
+	{
+		// Mode 4: each page holds 240 x 160 palette indices.
+		const uint32_t page = (Control & 0x10) ? 0xA000 : 0;
+		const uint8_t priority = BackgroundControl[2] & 3;
+
+		// BG2's transform picks each pixel, as for an affine background.
+		const int32_t pa = static_cast<int16_t>(Affine[0]);
+		const int32_t pc = static_cast<int16_t>(Affine[2]);
+		int32_t pointX = m_ReferenceX[0];
+		int32_t pointY = m_ReferenceY[0];
+
+		for (unsigned x = 0; x < Display::Width; ++x, pointX += pa, pointY += pc)
+		{
+			// Bitmaps never repeat: pixels outside are transparent, whatever
+			// BG2CNT bit 13 says.
+			const int bitmapX = pointX >> 8;
+			const int bitmapY = pointY >> 8;
+			if (bitmapX < 0 || bitmapY < 0 || bitmapX >= Display::Width || bitmapY >= Display::Height) continue;
+
+			// Index 0 is transparent.
+			const uint8_t index = Vram[page + bitmapY * Display::Width + bitmapX];
+			if (index)
+			{
+				line.colours[x] = Palette[index];
+				line.priorities[x] = priority;
+			}
+		}
+	}
+
+	void Ppu::DrawAffineBackground(int background, Layer& line) const
+	{
+		const uint16_t control = BackgroundControl[background];
+		const uint8_t priority = control & 3;
+		const uint32_t tileBase = ((control >> 2) & 3) * 0x4000;
+		const uint32_t mapBase = ((control >> 8) & 0x1F) * 0x800;
+		// Square maps of 128, 256, 512 or 1024 pixels, one byte per tile.
+		const int size = 128 << (control >> 14);
+		// Bit 13 repeats the map; without it, pixels outside are transparent.
+		const bool wrap = (control & 0x2000) != 0;
+
+		// Each pixel along the line moves the map position by PA and PC.
+		const unsigned affineBackground = background - 2;
+		const int32_t pa = static_cast<int16_t>(Affine[affineBackground * 8]);
+		const int32_t pc = static_cast<int16_t>(Affine[affineBackground * 8 + 2]);
+		int32_t pointX = m_ReferenceX[affineBackground];
+		int32_t pointY = m_ReferenceY[affineBackground];
+
+		for (unsigned x = 0; x < Display::Width; ++x, pointX += pa, pointY += pc)
+		{
+			int mapX = pointX >> 8;
+			int mapY = pointY >> 8;
+			if (wrap)
+			{
+				mapX &= size - 1;
+				mapY &= size - 1;
+			}
+			else if (mapX < 0 || mapY < 0 || mapX >= size || mapY >= size)
+			{
+				continue;
+			}
+
+			// Neither the map nor the 8bpp tiles can reach into OBJ VRAM.
+			const uint32_t entryAddress = mapBase + (mapY / 8) * (size / 8) + mapX / 8;
+			if (entryAddress >= 0x10000) continue;
+			const uint32_t address = tileBase + Vram[entryAddress] * 64 + (mapY & 7) * 8 + (mapX & 7);
+			if (address >= 0x10000) continue;
+			const uint8_t index = Vram[address];
 			if (index)
 			{
 				line.colours[x] = Palette[index];

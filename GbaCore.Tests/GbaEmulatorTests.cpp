@@ -2,6 +2,7 @@
 
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 #include <GbaCore/GbaEmulator.h>
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -879,6 +880,258 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xFF000000u, at(3, 0));
 		}
 
+		// Mode 2 with BG2 on, 8bpp tiles at 0x06004000 and a map at 0x06000800.
+		// Palette entry n is BGR555 colour n, so a pixel's colour names its
+		// index. Tile 1 holds indices 1 to 64 row by row; tile 2 is all 100.
+		static void SetUpAffineBackground(Bus& bus, uint16_t control = 0x0104)
+		{
+			bus.WriteHalfword(0x04000000, 0x402);
+			bus.WriteHalfword(0x0400000C, control);
+			for (unsigned n = 0; n < 256; ++n) bus.Video.Palette[n] = static_cast<uint16_t>(n);
+			for (unsigned i = 0; i < 64; ++i)
+			{
+				bus.Video.Vram[0x4000 + 64 + i] = static_cast<uint8_t>(1 + i);
+				bus.Video.Vram[0x4000 + 128 + i] = 100;
+			}
+		}
+
+		// Affine maps hold one byte per tile, size / 8 tiles to a row.
+		static void SetAffineMapEntry(Bus& bus, unsigned size, unsigned tileX, unsigned tileY, uint8_t tile)
+		{
+			bus.Video.Vram[0x800 + tileY * (size / 8) + tileX] = tile;
+		}
+
+		static void WriteReferencePoint(Bus& bus, uint32_t address, uint32_t value)
+		{
+			Assert::IsTrue(bus.WriteHalfword(address, static_cast<uint16_t>(value)));
+			Assert::IsTrue(bus.WriteHalfword(address + 2, static_cast<uint16_t>(value >> 16)));
+		}
+
+		static uint32_t PixelAt(const Bus& bus, int x, int y)
+		{
+			return bus.Video.GetDisplay().pixels[y * Display::Width + x];
+		}
+
+		TEST_METHOD(Ppu_AffineBackgroundIdentityDrawsTheMapAndWrapsWithBit13)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus);
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 1, 0, 2);
+			SetAffineMapEntry(bus, 128, 15, 15, 2);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			for (int y = 0; y < 8; ++y)
+			{
+				for (int x = 0; x < 8; ++x) Assert::AreEqual(Rgba(static_cast<uint16_t>(1 + x + y * 8)), PixelAt(bus, x, y));
+			}
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 15, 7));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 16, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 8));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 127, 127));
+			// Past the 128 pixel map nothing draws.
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 128, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 128));
+
+			// With bit 13 the map repeats.
+			bus.WriteHalfword(0x0400000C, 0x2104);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 128, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 128));
+			Assert::AreEqual(Rgba(64), PixelAt(bus, 135, 135));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 239, 0));
+		}
+
+		TEST_METHOD(Ppu_AffineBackgroundScalesMirrorsAndRotatesWithPaAndPc)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus);
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 1, 0, 2);
+
+			// PA 0.5: each map pixel covers two screen pixels.
+			bus.WriteHalfword(0x04000020, 0x80);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 2, 0));
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 15, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 16, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 31, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 32, 0));
+
+			// PA -1 from X 7 mirrors the tile, and the map's left edge ends it.
+			bus.WriteHalfword(0x04000020, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 7 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 7, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 8, 0));
+
+			// PA 0 and PC 1: each line runs down the map's first column.
+			bus.WriteHalfword(0x04000020, 0);
+			bus.WriteHalfword(0x04000024, 0x100);
+			WriteReferencePoint(bus, 0x04000028, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(9), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(57), PixelAt(bus, 7, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(9), PixelAt(bus, 0, 1));
+			Assert::AreEqual(Rgba(57), PixelAt(bus, 6, 1));
+		}
+
+		TEST_METHOD(Ppu_AffineReferencePointsAdvanceByPbAndPdEachLine)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus);
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+
+			// PD 2: each line skips a map row.
+			bus.WriteHalfword(0x04000026, 0x200);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(17), PixelAt(bus, 0, 1));
+			Assert::AreEqual(Rgba(49), PixelAt(bus, 0, 3));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 4));
+
+			// PB 1 and PD 0: each line starts a pixel further right on row 0.
+			bus.WriteHalfword(0x04000022, 0x100);
+			bus.WriteHalfword(0x04000026, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(6), PixelAt(bus, 0, 5));
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 2, 5));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 3, 5));
+		}
+
+		TEST_METHOD(Ppu_AffineReferencePointsReloadWhenWrittenAndAtVBlank)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus);
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 0, 1, 2);
+
+			// Lines 0 to 3 are drawn by the HBlank of line 3. Writing Y then
+			// moves line 4 to map row 8.
+			const unsigned toLine3HBlank = 3 * Ppu::CyclesPerLine + Ppu::HBlankStart;
+			bus.Video.Tick(toLine3HBlank);
+			WriteReferencePoint(bus, 0x0400002C, 8 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame - toLine3HBlank);
+			Assert::AreEqual(Rgba(25), PixelAt(bus, 0, 3));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 4));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 11));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 12));
+
+			// VBlank reloads Y, so the next frame starts at row 8.
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 7));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 8));
+		}
+
+		TEST_METHOD(Ppu_AffineReferencePointsAreSigned28BitValues)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus);
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+
+			// -8.0 with bit 27 set; bits 28 to 31 are ignored.
+			WriteReferencePoint(bus, 0x04000028, 0xFFFFF800);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 7, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 15, 0));
+
+			// With bit 27 clear the same low bits are far past the map.
+			WriteReferencePoint(bus, 0x04000028, 0xF7FFF800);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 8, 0));
+		}
+
+		TEST_METHOD(Ppu_AffineMapSizesSetTilesPerRowAndWhereTheyWrap)
+		{
+			// 256 pixel map: 32 tiles to a row.
+			Bus bus;
+			SetUpAffineBackground(bus, 0x4104);
+			SetAffineMapEntry(bus, 256, 16, 0, 2);
+			SetAffineMapEntry(bus, 256, 0, 1, 1);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 128, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 8));
+
+			// 1024 pixel map at 0x8000, repeating: 128 tiles to a row.
+			bus.Reset();
+			SetUpAffineBackground(bus, 0xF004);
+			bus.Video.Vram[0x8000 + 127] = 2;
+			bus.Video.Vram[0x8000 + 128] = 1;
+			WriteReferencePoint(bus, 0x04000028, 1016 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 7, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 8, 8));
+		}
+
+		TEST_METHOD(Ppu_Mode2DrawsOnlyBg2AndBg3ByPriority)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus, 0x0105); // BG2 at priority 1
+			bus.WriteHalfword(0x04000000, 0xF02);
+			// BG3 at priority 0 with its map at 0x1000.
+			bus.WriteHalfword(0x0400000E, 0x0204);
+			bus.Video.Vram[0x1000] = 2;
+			// BG0 would draw tile 1 at priority 0 as a text background.
+			bus.WriteHalfword(0x04000008, 0x0384);
+			bus.Video.Vram[0x1800] = 1;
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 1, 0, 1);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 8, 0));
+
+			// At the same priority BG2 is in front of BG3.
+			bus.WriteHalfword(0x0400000E, 0x0205);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 0));
+		}
+
+		TEST_METHOD(Ppu_Mode1DrawsTextBg0AndBg1WithAffineBg2)
+		{
+			Bus bus;
+			SetUpAffineBackground(bus, 0x0105); // BG2 at priority 1
+			bus.WriteHalfword(0x04000000, 0xF01);
+			// Text BG0 at priority 0 with tile 2 in its first map entry.
+			bus.WriteHalfword(0x04000008, 0x0384);
+			bus.Video.Vram[0x1800] = 2;
+			// Text BG1 at priority 2 with tile 1 in its second and third entries.
+			bus.WriteHalfword(0x0400000A, 0x0486);
+			bus.Video.Vram[0x2002] = 1;
+			bus.Video.Vram[0x2004] = 1;
+			// BG3 would draw tile 2 in its fourth entry at priority 0.
+			bus.WriteHalfword(0x0400000E, 0x0584);
+			bus.Video.Vram[0x2806] = 2;
+			// BG2's byte map: as a text map its second entry would be empty.
+			SetAffineMapEntry(bus, 128, 0, 0, 1);
+			SetAffineMapEntry(bus, 128, 1, 0, 2);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+
+			// BG0 in front of BG2, BG2 in front of BG1, then BG1 alone.
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(100), PixelAt(bus, 8, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 16, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 17, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 24, 0));
+
+			// BG2 follows its transform: PA 0.5 stretches tile 1 over 16 pixels.
+			bus.WriteHalfword(0x04000008, 0);
+			bus.WriteHalfword(0x04000020, 0x80);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 15, 0));
+		}
+
 		TEST_METHOD(Bus_DisplayAndBackgroundRegistersAcceptWordWrites)
 		{
 			Bus bus;
@@ -1099,10 +1352,14 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x04000008, 0x1234));
 			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
 			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x04000020, 0x55));
+			Assert::IsTrue(bus.WriteHalfword(0x04000022, 0x1234));
 
 			// EWRAM, palette and the registers other than sound and serial.
 			cpu.Registers[0] = 0x85;
 			CallBios(cpu, bus, 0x01);
+			// BG2 and BG3 get the identity transform.
+			Assert::IsTrue(std::ranges::equal(Ppu::AffineReset, bus.Video.Affine));
 			Assert::AreEqual(0u, bus.ReadWord(0x02000000).value());
 			Assert::AreEqual(0x12345678u, bus.ReadWord(0x03000000).value());
 			Assert::AreEqual(0u, bus.ReadWord(0x05000000).value());
@@ -1537,6 +1794,64 @@ namespace GbaCoreTests
 			Assert::AreEqual(0xFF0000FFu, pixels[1]);
 			bus.Reset();
 			Assert::AreEqual(0u, bus.ReadWord(0x0600A000).value());
+		}
+
+		TEST_METHOD(Ppu_Mode4FollowsTheBg2TransformAndClipsToTheBitmap)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x04000000, 0x404);
+			for (unsigned n = 0; n < 256; ++n) bus.Video.Palette[n] = static_cast<uint16_t>(n);
+			const auto setPixel = [&](uint32_t page, int x, int y, uint8_t index) { bus.Video.Vram[page + y * Display::Width + x] = index; };
+			setPixel(0, 0, 0, 1);
+			setPixel(0, 1, 0, 2);
+			setPixel(0, 239, 0, 3);
+			setPixel(0, 0, 159, 4);
+			setPixel(0, 10, 5, 5);
+			setPixel(0, 0, 1, 6);
+			// Just past the bitmap, before the second page.
+			bus.Video.Vram[160 * Display::Width] = 7;
+			setPixel(0xA000, 10, 5, 8);
+
+			// PA -1 from X 239 mirrors each line.
+			bus.WriteHalfword(0x04000020, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 239 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(3), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 238, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 239, 0));
+
+			// PD -1 from Y 159 flips the picture upside down.
+			bus.WriteHalfword(0x04000020, 0x100);
+			bus.WriteHalfword(0x04000026, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 0);
+			WriteReferencePoint(bus, 0x0400002C, 159 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(4), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 0, 159));
+
+			// Pixels past the right and bottom edges are transparent, even
+			// with BG2CNT bit 13 set, rather than reading the next row.
+			bus.WriteHalfword(0x0400000C, 0x2000);
+			bus.WriteHalfword(0x04000026, 0x100);
+			WriteReferencePoint(bus, 0x04000028, 1 << 8);
+			WriteReferencePoint(bus, 0x0400002C, 0);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 239, 0));
+			WriteReferencePoint(bus, 0x04000028, 0);
+			WriteReferencePoint(bus, 0x0400002C, 1 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(6), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 159));
+
+			// The reference point moves both pages.
+			WriteReferencePoint(bus, 0x04000028, 10 << 8);
+			WriteReferencePoint(bus, 0x0400002C, 5 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(5), PixelAt(bus, 0, 0));
+			bus.WriteHalfword(0x04000000, 0x414);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(8), PixelAt(bus, 0, 0));
 		}
 
 		TEST_METHOD(ArmGba_AllCpuChecksPass)
