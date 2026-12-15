@@ -2257,6 +2257,106 @@ namespace GbaCoreTests
 		// mode5.gba, built by make_mode5.py next to it, draws a gradient on
 		// page 1 and a checkerboard on page 2. A shows page 2, B stretches
 		// the page over the screen.
+		// effects.gba, built by make_effects.py next to it, has 9 window and
+		// blending cases. Each draws its Actual picture with the PPU, and
+		// holding A shows its Expected picture, worked out by the script, as a
+		// mode 3 bitmap. Right and Left step through the cases.
+		struct EffectsRom
+		{
+			GbaEmulator emulator;
+			static constexpr int Cases = 9;
+
+			EffectsRom()
+			{
+				const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/effects.gba";
+				Assert::IsTrue(emulator.LoadRom(path));
+				Hold(10, 0);
+			}
+
+			void Hold(int frames, uint16_t keys)
+			{
+				emulator.SetKeys(keys);
+				for (int i = 0; i < frames; ++i) Assert::IsTrue(emulator.RunUntilVBlank());
+			}
+
+			void Press(uint16_t key)
+			{
+				Hold(2, key);
+				Hold(10, 0);
+			}
+
+			std::vector<uint32_t> Actual() const { return emulator.GetDisplay().pixels; }
+
+			std::vector<uint32_t> Expected()
+			{
+				Hold(12, Key::A);
+				auto pixels = emulator.GetDisplay().pixels;
+				Hold(10, 0);
+				return pixels;
+			}
+		};
+
+		TEST_METHOD(EffectsGba_StepsThroughItsCasesAndShowsEachPicture)
+		{
+			EffectsRom rom;
+			std::vector<std::vector<uint32_t>> expected;
+			for (int n = 0; n < EffectsRom::Cases; ++n)
+			{
+				if (n) rom.Press(Key::Right);
+				const auto actual = rom.Actual();
+				expected.push_back(rom.Expected());
+				// Letting go of A draws the case's Actual picture again.
+				Assert::IsTrue(actual == rom.Actual(), std::format(L"case {} Actual after Expected", n + 1).c_str());
+			}
+			for (int n = 0; n < EffectsRom::Cases; ++n)
+			{
+				for (int m = 0; m < n; ++m)
+				{
+					Assert::IsFalse(expected[n] == expected[m], std::format(L"cases {} and {} look the same", m + 1, n + 1).c_str());
+				}
+			}
+
+			// Right from the last case wraps to the first, Left from the first to the last.
+			rom.Press(Key::Right);
+			Assert::IsTrue(expected[0] == rom.Expected());
+			rom.Press(Key::Left);
+			Assert::IsTrue(expected[EffectsRom::Cases - 1] == rom.Expected());
+		}
+
+		// Shows each listed case (numbered from 1, as in make_effects.py) and
+		// checks its Actual picture matches its Expected one pixel by pixel.
+		static void VerifyEffectsCases(std::initializer_list<int> cases)
+		{
+			EffectsRom rom;
+			int shown = 1;
+			for (int number : cases)
+			{
+				for (; shown < number; ++shown) rom.Press(Key::Right);
+				const auto actual = rom.Actual();
+				const auto expected = rom.Expected();
+				for (size_t i = 0; i < actual.size(); ++i)
+				{
+					if (actual[i] == expected[i]) continue;
+					Assert::Fail(std::format(L"effects.gba case {}: pixel ({}, {}) is 0x{:08X}, expected 0x{:08X}",
+						number, i % Display::Width, i / Display::Width, actual[i], expected[i]).c_str());
+				}
+			}
+		}
+
+		TEST_METHOD(EffectsGba_WindowsMatchExpected)
+		{
+			// WIN0, WIN0 over WIN1, window edges that wrap or run off the
+			// screen, and the OBJ window.
+			VerifyEffectsCases({ 1, 2, 3, 4 });
+		}
+
+		TEST_METHOD(EffectsGba_BlendingMatchesExpected)
+		{
+			// Alpha blending, brightness up and down, a semi-transparent
+			// sprite, and effects turned off inside a window.
+			VerifyEffectsCases({ 5, 6, 7, 8, 9 });
+		}
+
 		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithB)
 		{
 			const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/mode5.gba";
