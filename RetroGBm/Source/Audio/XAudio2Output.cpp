@@ -3,6 +3,10 @@
 #include "RetroGBm/Logger.h"
 #include "RetroGBm/Constants.h"
 
+#include <GbaCore/Apu.h>
+
+#include <algorithm>
+
 XAudio2Output::XAudio2Output()
 {
 	m_Divider = GameBoy::TicksPerSec / SampleRate;
@@ -18,6 +22,11 @@ XAudio2Output::XAudio2Output()
 
 XAudio2Output::~XAudio2Output()
 {
+	if (m_GbaVoice)
+	{
+		m_GbaVoice->DestroyVoice();
+	}
+
 	if (m_SourceVoice)
 	{
 		m_SourceVoice->DestroyVoice();
@@ -46,6 +55,59 @@ void XAudio2Output::Stop()
 void XAudio2Output::SetFrequencyRatio(float ratio)
 {
 	m_SourceVoice->SetFrequencyRatio(ratio);
+}
+
+void XAudio2Output::PlayGbaFrame(std::span<const int16_t> samples, double speed)
+{
+	if (!m_GbaVoice || !EnableAudio || samples.empty())
+	{
+		return;
+	}
+
+	const float ratio = static_cast<float>(speed);
+	if (ratio != m_GbaRatio && SUCCEEDED(m_GbaVoice->SetFrequencyRatio(ratio)))
+	{
+		m_GbaRatio = ratio;
+	}
+
+	XAUDIO2_VOICE_STATE state = {};
+	m_GbaVoice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+	if (state.BuffersQueued >= GbaMaxQueued)
+	{
+		return;
+	}
+
+	// The queue ran dry, at the start or after the emulation fell behind,
+	// so a frame of silence ahead of this one keeps the next late frame
+	// from cutting out.
+	if (state.BuffersQueued == 0)
+	{
+		SubmitGba(nullptr, samples.size());
+	}
+	SubmitGba(samples.data(), samples.size());
+}
+
+void XAudio2Output::SubmitGba(const int16_t* samples, size_t count)
+{
+	std::vector<int16_t>& buffer = m_GbaBuffers[m_GbaNextBuffer];
+	if (samples)
+	{
+		buffer.assign(samples, samples + count);
+	}
+	else
+	{
+		buffer.assign(count, 0);
+	}
+
+	XAUDIO2_BUFFER xaudioBuffer = {};
+	xaudioBuffer.pAudioData = reinterpret_cast<const BYTE*>(buffer.data());
+	xaudioBuffer.AudioBytes = static_cast<UINT32>(buffer.size() * sizeof(int16_t));
+	if (FAILED(m_GbaVoice->SubmitSourceBuffer(&xaudioBuffer)))
+	{
+		Logger::Error("SubmitSourceBuffer failed for GBA sound");
+		return;
+	}
+	m_GbaNextBuffer = (m_GbaNextBuffer + 1) % GbaBufferCount;
 }
 
 void XAudio2Output::Play(int left, int right)
@@ -135,6 +197,25 @@ void XAudio2Output::Initialise()
 	}
 
 	m_SourceVoice->Start(0);
+
+	WAVEFORMATEX gbaFormat = {};
+	gbaFormat.wFormatTag = WAVE_FORMAT_PCM;
+	gbaFormat.nChannels = 2;
+	gbaFormat.nSamplesPerSec = Gba::Apu::SampleRate;
+	gbaFormat.wBitsPerSample = 16;
+	gbaFormat.nBlockAlign = gbaFormat.nChannels * (gbaFormat.wBitsPerSample / 8);
+	gbaFormat.nAvgBytesPerSec = gbaFormat.nSamplesPerSec * gbaFormat.nBlockAlign;
+
+	// No callback: the voice's state says how many buffers are queued.
+	hr = m_Audio->CreateSourceVoice(&m_GbaVoice, &gbaFormat, 0, 4.0f);
+	if (FAILED(hr))
+	{
+		Logger::Error("IXAudio2::CreateSourceVoice failed for GBA sound");
+		m_GbaVoice = nullptr;
+		return;
+	}
+
+	m_GbaVoice->Start(0);
 }
 
 void __stdcall XAudio2Output::OnVoiceProcessingPassStart(UINT32 BytesRequired)
