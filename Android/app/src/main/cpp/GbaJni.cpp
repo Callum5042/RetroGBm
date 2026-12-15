@@ -3,6 +3,7 @@
 
 #include <jni.h>
 
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,13 @@ namespace
         std::string result(chars);
         env->ReleaseStringUTFChars(text, chars);
         return result;
+    }
+
+    // Kotlin catches this and shows the message, rather than the app aborting
+    // on a C++ exception.
+    void ThrowRuntimeException(JNIEnv* env, const char* message)
+    {
+        env->ThrowNew(env->FindClass("java/lang/RuntimeException"), message);
     }
 }
 
@@ -77,6 +85,34 @@ extern "C"
     Java_com_retrogbm_EmulatorWrapper_gbaRestart(JNIEnv*, jobject, jlong ptr)
     {
         if (GbaSession* session = ToSession(ptr)) session->Restart();
+    }
+
+    JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_gbaSaveState(JNIEnv* env, jobject, jlong ptr, jstring path)
+    {
+        GbaSession* session = ToSession(ptr);
+        if (session == nullptr) return;
+
+        if (!session->SaveState(ToString(env, path)))
+        {
+            ThrowRuntimeException(env, "Unable to write the save state");
+        }
+    }
+
+    JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_gbaLoadState(JNIEnv* env, jobject, jlong ptr, jstring path)
+    {
+        GbaSession* session = ToSession(ptr);
+        if (session == nullptr) return;
+
+        try
+        {
+            session->LoadState(ToString(env, path));
+        }
+        catch (const std::exception& ex)
+        {
+            ThrowRuntimeException(env, ex.what());
+        }
     }
 
     JNIEXPORT void JNICALL
