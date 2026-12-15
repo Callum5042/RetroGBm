@@ -9,9 +9,9 @@ What the ROM shows (BG2 in mode 5, 160 x 128 pixels):
   rest of the screen is the dark grey backdrop.
 - Hold A: page 2 at VRAM 0xA000, an 8 x 8 checkerboard of blue and
   yellow inside a white border.
-- Hold R: BG2 is scaled (PA = 0xAB, PD = 0xCD) so the 160 x 128 page
-  fills the whole 240 x 160 screen. Hold A and R together for page 2
-  scaled.
+- Hold B: BG2 is scaled (PA = 0xAB, PD = 0xCD) so the 160 x 128 page
+  fills the whole 240 x 160 screen. Hold A and B together for page 2
+  scaled. (B rather than R, which not every frontend binds.)
 
 The header has no Nintendo logo, so it boots in emulators that skip
 the BIOS intro, not on hardware or with a real BIOS file.
@@ -129,7 +129,7 @@ def build():
         code.append(strh(7, 0))                        # DISPCNT
         code.append(mov(8, 0x100))                     # PA and PD 1.0
         code.append(mov(9, 0x100))
-        code.append(tst(5, 0x100))                     # R: fill the screen
+        code.append(tst(5, 0x002))                     # B: fill the screen
         code.append(mov(8, 0xAB, EQ))
         code.append(mov(9, 0xCD, EQ))
         code.append(strh(8, 0, 0x20))                  # BG2PA

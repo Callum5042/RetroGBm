@@ -1972,9 +1972,9 @@ namespace GbaCoreTests
 		}
 
 		// mode5.gba, built by make_mode5.py next to it, draws a gradient on
-		// page 1 and a checkerboard on page 2. A shows page 2, R stretches
+		// page 1 and a checkerboard on page 2. A shows page 2, B stretches
 		// the page over the screen.
-		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithR)
+		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithB)
 		{
 			const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/mode5.gba";
 			GbaEmulator emulator;
@@ -2003,8 +2003,8 @@ namespace GbaCoreTests
 			Assert::AreEqual(yellow, pixel(8, 1));
 			Assert::AreEqual(backdrop, pixel(239, 159));
 
-			// R stretches the page over the whole screen.
-			show(Key::A | Key::R);
+			// B stretches the page over the whole screen.
+			show(Key::A | Key::B);
 			Assert::AreEqual(white, pixel(239, 159));
 			Assert::AreEqual(blue, pixel(2, 2));
 			Assert::AreEqual(yellow, pixel(12, 2));
