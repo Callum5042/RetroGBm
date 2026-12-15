@@ -119,13 +119,14 @@ class EmulatorWrapper {
         return if (isGba) gbaIsRunning(gbaPtr) else isRunning(emulatorPtr)
     }
 
-    // GBA games have no save states yet
+    // Throws a RuntimeException, with a message for the player, if the state
+    // can't be written or loaded
     fun saveState(path: String) {
-        if (!isGba) saveState(emulatorPtr, path)
+        if (isGba) gbaSaveState(gbaPtr, path) else saveState(emulatorPtr, path)
     }
 
     fun loadState(path: String) {
-        if (!isGba) loadState(emulatorPtr, path)
+        if (isGba) gbaLoadState(gbaPtr, path) else loadState(emulatorPtr, path)
     }
 
     fun pause() {
@@ -193,6 +194,8 @@ class EmulatorWrapper {
     private external fun gbaIsRunning(gbaPtr: Long): Boolean
     private external fun gbaPause(gbaPtr: Long, paused: Boolean)
     private external fun gbaRestart(gbaPtr: Long)
+    private external fun gbaSaveState(gbaPtr: Long, path: String)
+    private external fun gbaLoadState(gbaPtr: Long, path: String)
     private external fun gbaSetAudioEnabled(gbaPtr: Long, enabled: Boolean)
     private external fun gbaPressButton(gbaPtr: Long, button: Int, pressed: Boolean)
     private external fun gbaSetFrameTimeMultiplier(gbaPtr: Long, multiplier: Float)

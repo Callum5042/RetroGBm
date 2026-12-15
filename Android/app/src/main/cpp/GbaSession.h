@@ -34,6 +34,14 @@ public:
     bool IsRunning() const { return m_Running; }
     void Pause(bool pause);
     void Restart();
+
+    // Save state files, as the Windows app writes them. False if the file
+    // can't be written.
+    bool SaveState(const std::filesystem::path& path);
+    // Throws Gba::State::InvalidState, with a message for the player, if the
+    // file can't be loaded. The game then carries on as it was.
+    void LoadState(const std::filesystem::path& path);
+
     void SetAudioEnabled(bool enabled) { m_Audio.SetEnabled(enabled); }
 
     // A button by its Kotlin JoyPadButton code. 8 and 9 are L and R.

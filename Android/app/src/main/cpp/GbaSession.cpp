@@ -161,6 +161,18 @@ void GbaSession::Restart()
     m_Emulator.Restart();
 }
 
+bool GbaSession::SaveState(const std::filesystem::path& path)
+{
+    std::lock_guard lock(m_Mutex);
+    return m_Emulator.SaveStateFile(path);
+}
+
+void GbaSession::LoadState(const std::filesystem::path& path)
+{
+    std::lock_guard lock(m_Mutex);
+    m_Emulator.LoadStateFile(path);
+}
+
 void GbaSession::SetButton(int button, bool pressed)
 {
     if (button < 0 || button >= static_cast<int>(Keys.size())) return;
