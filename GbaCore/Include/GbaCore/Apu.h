@@ -12,8 +12,8 @@ namespace Gba
 	// The sound registers at 0x04000060-0x040000AF (GBATEK "GBA Sound
 	// Controller"). They are kept and read back like the hardware's. The
 	// Direct Sound FIFOs take samples and play them on timer overflows,
-	// and the mixer turns them into stereo output. The four PSG channels
-	// aren't played yet.
+	// the four PSG channels play as the Game Boy's do, and the mixer turns
+	// both into stereo output.
 	class Apu
 	{
 	public:
@@ -68,6 +68,37 @@ namespace Gba
 		bool Enabled() const;
 		// The output now, left then right.
 		std::array<int16_t, 2> Mix() const;
+
+		// The PSG channels: 0 and 1 square waves (0 with a sweep), 2 the
+		// wave channel and 3 noise. GBATEK "GBA Sound Channel 1-4".
+		struct PsgChannel
+		{
+			bool on = false;
+			uint16_t length = 0; // Steps left while the length enable is set
+			int32_t timer = 0; // Cycles until the next duty step, sample or noise shift
+			uint8_t step = 0; // Duty step, or the wave sample playing
+			uint8_t volume = 0; // The envelope's volume, 0-15
+			uint8_t envelopeTimer = 0;
+		};
+		std::array<PsgChannel, 4> m_Psg = {};
+		uint16_t m_SweepShadow = 0;
+		uint8_t m_SweepTimer = 0;
+		bool m_SweepEnabled = false;
+		uint16_t m_Lfsr = 0;
+		// The frame sequencer clocks length, sweep and envelope at 512 Hz.
+		uint8_t m_FrameStep = 0;
+		uint32_t m_FrameCycles = 0;
+
+		uint16_t Register(uint32_t address) const { return m_Registers[(address - Base) / 2]; }
+		void WritePsg(uint32_t address, uint16_t value);
+		bool DacOn(int channel) const;
+		void Trigger(int channel);
+		int32_t Period(int channel) const;
+		void ClockFrameSequencer();
+		uint16_t NextSweep();
+		void TickPsg(unsigned cycles);
+		// A channel's output, -15 to 15, before panning and volume.
+		int PsgOutput(int channel) const;
 		// The wave RAM bank the CPU sees: the one channel 3 isn't playing.
 		std::array<uint16_t, 8>& CpuWaveBank();
 		const std::array<uint16_t, 8>& CpuWaveBank() const;

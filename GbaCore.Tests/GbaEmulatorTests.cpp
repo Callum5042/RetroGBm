@@ -7,6 +7,7 @@
 #include <bit>
 #include <chrono>
 #include <ctime>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <functional>
@@ -5167,7 +5168,8 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x04000064, 0x0456));
 			Assert::IsTrue(bus.WriteByte(0x04000065, 0x84));
 			Assert::IsTrue(bus.WriteByte(0x04000064, 0x78));
-			Assert::AreEqual(0x8478u, uint32_t(bus.Sound.Written(0x04000064)));
+			// The restart bit starts channel 1 and isn't kept.
+			Assert::AreEqual(0x0478u, uint32_t(bus.Sound.Written(0x04000064)));
 
 			// A byte store to IF acknowledges only the bits it sets.
 			Assert::IsTrue(bus.WriteHalfword(0x04000200, 1));
@@ -5452,6 +5454,139 @@ namespace GbaCoreTests
 
 			// The CPU clock makes 32768 samples a second.
 			Assert::AreEqual(16777216u, Apu::CyclesPerSample * Apu::SampleRate);
+		}
+
+		// Sound on, the PSG at 100%, and SOUNDCNT_L as given.
+		static Apu PsgApu(uint16_t psgControl)
+		{
+			Apu apu;
+			apu.WriteHalfword(0x04000084, 0x80);
+			apu.WriteHalfword(0x04000082, 2);
+			apu.WriteHalfword(0x04000080, psgControl);
+			return apu;
+		}
+
+		// The left output of the next count samples.
+		static std::vector<int> LeftSamples(Apu& apu, int count)
+		{
+			std::vector<int> left;
+			for (int i = 0; i < count; ++i) left.push_back(TakeOneSample(apu)[0]);
+			return left;
+		}
+
+		static uint16_t PlayingChannels(const Apu& apu)
+		{
+			return static_cast<uint16_t>(apu.ReadHalfword(0x04000084).value() & 0xF);
+		}
+
+		TEST_METHOD(Apu_SquareChannelPlaysItsDutyAtItsVolume)
+		{
+			// Channel 1 on the left at volume 8 of 8, so 15 is worth 15 * 8 * 64.
+			Apu apu = PsgApu(0x1077);
+			// Volume 15, 50% duty, and a duty step every 512 cycles.
+			apu.WriteHalfword(0x04000062, 0xF080);
+			apu.WriteHalfword(0x04000064, 0x8000 | 2016);
+			Assert::AreEqual(uint16_t(1), PlayingChannels(apu));
+			Assert::IsTrue(std::vector<int>{ 7680, 7680, -7680, -7680, -7680, -7680, 7680, 7680 } == LeftSamples(apu, 8));
+			// Nothing reaches the right side.
+			Assert::AreEqual(0, int(TakeOneSample(apu)[1]));
+
+			// 50% PSG volume halves it, and the left volume scales it.
+			apu.WriteHalfword(0x04000082, 1);
+			apu.WriteHalfword(0x04000080, 0x1037);
+			Assert::AreEqual(4 * 15 * 64 / 2, std::abs(LeftSamples(apu, 1)[0]));
+
+			// Turning the DAC off stops the channel.
+			apu.WriteHalfword(0x04000062, 0x0080);
+			Assert::AreEqual(uint16_t(0), PlayingChannels(apu));
+			Assert::AreEqual(0, LeftSamples(apu, 1)[0]);
+		}
+
+		TEST_METHOD(Apu_PsgLengthStopsAChannelAndTheEnvelopeFades)
+		{
+			Apu apu = PsgApu(0x2077);
+			// Channel 2 with one length step left and the length enabled.
+			apu.WriteHalfword(0x04000068, 0xF03F);
+			apu.WriteHalfword(0x0400006C, 0xC000 | 2016);
+			Assert::AreEqual(uint16_t(2), PlayingChannels(apu));
+			apu.Tick(16777216 / 512);
+			Assert::AreEqual(uint16_t(0), PlayingChannels(apu));
+
+			// Without the length enable it plays on. The envelope (step 1,
+			// falling) takes a volume off every 8 frame steps.
+			apu.WriteHalfword(0x04000068, 0xF100);
+			apu.WriteHalfword(0x0400006C, 0x8000 | 2016);
+			apu.Tick(64 * (16777216 / 512));
+			Assert::AreEqual(uint16_t(2), PlayingChannels(apu));
+			Assert::AreEqual(7 * 8 * 64, std::abs(LeftSamples(apu, 1)[0]));
+			// It stops falling at zero.
+			apu.Tick(128 * (16777216 / 512));
+			Assert::AreEqual(0, LeftSamples(apu, 1)[0]);
+
+			// Turning sound off stops every channel.
+			apu.WriteHalfword(0x0400006C, 0x8000 | 2016);
+			apu.WriteHalfword(0x04000084, 0);
+			apu.WriteHalfword(0x04000084, 0x80);
+			Assert::AreEqual(uint16_t(0), PlayingChannels(apu));
+		}
+
+		TEST_METHOD(Apu_SweepRaisesChannel1AndStopsItOnOverflow)
+		{
+			Apu apu = PsgApu(0x1077);
+			// Sweep every frame sequencer sweep step, by half the frequency.
+			apu.WriteHalfword(0x04000060, 0x0011);
+			apu.WriteHalfword(0x04000062, 0xF000);
+			apu.WriteHalfword(0x04000064, 0x8400);
+			apu.Tick(2 * (16777216 / 512));
+			Assert::AreEqual(0x400u, apu.Written(0x04000064) & 0x7FFu);
+			Assert::AreEqual(uint16_t(1), PlayingChannels(apu));
+			// The third frame step sweeps to 0x600. The next sweep, 0x900,
+			// would overflow, so the channel stops at once.
+			apu.Tick(16777216 / 512);
+			Assert::AreEqual(0x600u, apu.Written(0x04000064) & 0x7FFu);
+			Assert::AreEqual(uint16_t(0), PlayingChannels(apu));
+
+			// A sweep that would overflow on the restart stops it then.
+			apu.WriteHalfword(0x04000064, 0x87FF);
+			Assert::AreEqual(uint16_t(0), PlayingChannels(apu));
+		}
+
+		TEST_METHOD(Apu_WaveChannelPlaysItsBanksHighNibbleFirst)
+		{
+			Apu apu = PsgApu(0x4077);
+			// The CPU fills bank 0 while bank 1 is selected, then bank 1.
+			apu.WriteHalfword(0x04000070, 0x40);
+			apu.WriteHalfword(0x04000090, 0x08F0);
+			apu.WriteHalfword(0x04000070, 0x00);
+			apu.WriteHalfword(0x04000090, 0x00FF);
+			// Play bank 0 then bank 1, at 100%, a sample every 512 cycles.
+			apu.WriteHalfword(0x04000070, 0xA0);
+			apu.WriteHalfword(0x04000072, 0x2000);
+			apu.WriteHalfword(0x04000074, 0x8000 | 1984);
+			Assert::AreEqual(uint16_t(4), PlayingChannels(apu));
+			// Samples 15, 0, 0, 8 become 15, -15, -15, 1 around zero.
+			const auto samples = LeftSamples(apu, 32);
+			Assert::AreEqual(-15 * 512, samples[0]);
+			Assert::AreEqual(-15 * 512, samples[1]);
+			Assert::AreEqual(1 * 512, samples[2]);
+			// Sample 32 is the first of bank 1.
+			Assert::AreEqual(15 * 512, samples[31]);
+
+			// Volume 0 mutes it.
+			apu.WriteHalfword(0x04000072, 0);
+			Assert::AreEqual(0, LeftSamples(apu, 1)[0]);
+		}
+
+		TEST_METHOD(Apu_NoiseRepeatsEvery127ShiftsInItsSevenBitMode)
+		{
+			Apu apu = PsgApu(0x8077);
+			apu.WriteHalfword(0x04000078, 0xF000);
+			// Ratio 0 and shift 4: a shift every 512 cycles, 7-bit counter.
+			apu.WriteHalfword(0x0400007C, 0x8048);
+			Assert::AreEqual(uint16_t(8), PlayingChannels(apu));
+			const auto samples = LeftSamples(apu, 254);
+			Assert::IsTrue(std::equal(samples.begin(), samples.begin() + 127, samples.begin() + 127));
+			Assert::IsTrue(std::ranges::count(samples, 7680) > 0 && std::ranges::count(samples, -7680) > 0);
 		}
 
 		TEST_METHOD(GbaEmulator_GivesTheSoundOfAFrame)
