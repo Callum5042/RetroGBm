@@ -2350,6 +2350,13 @@ namespace GbaCoreTests
 			VerifyEffectsCases({ 1, 2, 3, 4 });
 		}
 
+		TEST_METHOD(EffectsGba_BlendingMatchesExpected)
+		{
+			// Alpha blending, brightness up and down, a semi-transparent
+			// sprite, and effects turned off inside a window.
+			VerifyEffectsCases({ 5, 6, 7, 8, 9 });
+		}
+
 		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithB)
 		{
 			const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/mode5.gba";

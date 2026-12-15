@@ -57,8 +57,8 @@ namespace Gba
 		// from three lines after the one the write happens in; one turned
 		// off is gone from the next line drawn. See BackgroundShown.
 		void WriteControl(uint16_t value);
-		// WIN0H, WIN1H, WIN0V and WIN1V, then WININ and WINOUT. Stored, not
-		// yet drawn: MOSAIC, BLDCNT, BLDALPHA and BLDY.
+		// WIN0H, WIN1H, WIN0V and WIN1V, then WININ and WINOUT, MOSAIC (stored,
+		// not yet drawn), BLDCNT, BLDALPHA and BLDY.
 		std::array<uint16_t, 4> WindowBounds = {};
 		uint16_t WindowInside = 0;
 		uint16_t WindowOutside = 0;
@@ -88,6 +88,11 @@ namespace Gba
 		std::array<uint8_t, Display::Width> WindowControls() const;
 		// A window's left and right edges (WINxH) hold the pixel.
 		static bool InsideWindow(unsigned start, unsigned end, unsigned value, unsigned limit);
+		// Colour special effects on 15-bit colours: alpha blending with
+		// BLDALPHA's EVA and EVB, and brightness up or down by BLDY's EVY.
+		uint16_t BlendAlphaColours(uint16_t top, uint16_t below) const;
+		uint16_t Brighten(uint16_t colour) const;
+		uint16_t Darken(uint16_t colour) const;
 		// The background is on in DISPCNT and its enable delay has passed.
 		bool BackgroundShown(int background) const;
 		// Drop the enable delays, as at the start of a frame.
@@ -106,9 +111,9 @@ namespace Gba
 		void ReloadReferencePoints();
 		void ReloadReferencePoint(unsigned affineBackground);
 		// Draw the regular and affine sprites of a line into m_Sprites, as
-		// OBJ palette entries and priorities, and OBJ window sprites into
-		// m_ObjectWindow. Where sprites overlap, the lower priority value
-		// wins, then the lower OAM number.
+		// OBJ palette entries and priorities with m_SemiTransparent, and OBJ
+		// window sprites into m_ObjectWindow. Where sprites overlap, the lower
+		// priority value wins, then the lower OAM number.
 		void DrawSprites(unsigned line);
 		// The internal reference points of BG2 and BG3: signed 20.8 fixed
 		// point, advanced by PB and PD after each visible line.
@@ -134,6 +139,8 @@ namespace Gba
 		// The OBJ window on the next line: 1 where an OBJ window sprite has a
 		// pixel. Worked out with m_Sprites.
 		std::array<uint8_t, Display::Width> m_ObjectWindow = {};
+		// 1 where the next line's sprite pixel is from a semi-transparent sprite.
+		std::array<uint8_t, Display::Width> m_SemiTransparent = {};
 		// Whether WIN0 and WIN1 cover the current line, from WIN0V and WIN1V.
 		std::array<bool, 2> m_WindowOnLine = {};
 		void UpdateWindowLines();

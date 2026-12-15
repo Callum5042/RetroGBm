@@ -16,6 +16,7 @@ namespace Gba
 		ShowEnabledBackgrounds();
 		m_Sprites = EmptySprites();
 		m_ObjectWindow.fill(0);
+		m_SemiTransparent.fill(0);
 		m_WindowOnLine = {};
 		WindowBounds.fill(0);
 		WindowInside = WindowOutside = Mosaic = BlendControl = BlendAlpha = BlendBrightness = 0;
@@ -214,36 +215,115 @@ namespace Gba
 
 		const auto windows = WindowControls();
 		const bool objects = (Control & 0x1000) != 0;
+		const unsigned effect = (BlendControl >> 6) & 3;
+		const unsigned firstTargets = BlendControl & 0x3F;
+		const unsigned secondTargets = (BlendControl >> 8) & 0x3F;
 		Layer line;
 		for (int x = 0; x < Display::Width; ++x)
 		{
-			// The front layer the pixel's window shows. Lower priority values
-			// are in front; at the same priority a sprite is in front of
-			// backgrounds, and a lower numbered background in front of a
+			// The two front layers the pixel's window shows. Lower priority
+			// values are in front; at the same priority a sprite is in front
+			// of backgrounds, and a lower numbered background in front of a
 			// higher one. Palette entry 0, the backdrop, is behind them all.
-			uint16_t colour = Palette[0];
-			unsigned front = BackdropOrder;
+			// Each keeps its bit in BLDCNT's targets: BG0-BG3, OBJ, backdrop.
+			struct Pixel { unsigned order; uint16_t colour; unsigned target; };
+			Pixel top = { BackdropOrder, Palette[0], 0x20 };
+			Pixel below = top;
+			const auto add = [&](const Pixel& pixel)
+			{
+				if (pixel.order < top.order)
+				{
+					below = top;
+					top = pixel;
+				}
+				else if (pixel.order < below.order)
+				{
+					below = pixel;
+				}
+			};
+			bool semiTransparent = false;
 			if (objects && (windows[x] & 0x10) && m_Sprites.priorities[x] != Layer::None)
 			{
-				front = m_Sprites.priorities[x] * 8;
-				colour = Palette[m_Sprites.colours[x]];
+				add({ m_Sprites.priorities[x] * 8u, Palette[m_Sprites.colours[x]], 0x10 });
+				semiTransparent = m_SemiTransparent[x] != 0;
 			}
 			for (int background = 0; background < 4; ++background)
 			{
 				if (!drawn[background] || !(windows[x] & (1 << background))) continue;
 				const uint8_t priority = backgrounds[background].priorities[x];
 				if (priority == Layer::None) continue;
-				const unsigned order = priority * 8 + 1 + background;
-				if (order < front)
+				add({ priority * 8u + 1 + background, backgrounds[background].colours[x], 1u << background });
+			}
+			// A semi-transparent sprite is only blended if it is the top layer.
+			semiTransparent = semiTransparent && top.target == 0x10;
+
+			// Colour special effects, where the pixel's window allows them. A
+			// semi-transparent sprite is alpha blended with a second target
+			// behind it whatever BLDCNT's effect is; otherwise the effect
+			// applies to a first target in front.
+			uint16_t colour = top.colour;
+			if (windows[x] & 0x20)
+			{
+				const bool secondTarget = (below.target & secondTargets) != 0;
+				const bool firstTarget = (top.target & firstTargets) != 0;
+				if (semiTransparent && secondTarget)
 				{
-					front = order;
-					colour = backgrounds[background].colours[x];
+					colour = BlendAlphaColours(top.colour, below.colour);
+				}
+				else if (effect == 1 && firstTarget && secondTarget)
+				{
+					colour = BlendAlphaColours(top.colour, below.colour);
+				}
+				else if (effect == 2 && firstTarget)
+				{
+					colour = Brighten(top.colour);
+				}
+				else if (effect == 3 && firstTarget)
+				{
+					colour = Darken(top.colour);
 				}
 			}
 			line.colours[x] = colour;
 		}
 
 		std::ranges::transform(line.colours, output, ToRgba);
+	}
+
+	// Applies a channel function to each 5-bit channel of a colour.
+	template <typename Function>
+	static uint16_t EachChannel(uint16_t colour, Function function)
+	{
+		uint16_t result = 0;
+		for (unsigned shift = 0; shift < 15; shift += 5)
+		{
+			result |= static_cast<uint16_t>(function((colour >> shift) & 31, shift) << shift);
+		}
+		return result;
+	}
+
+	uint16_t Ppu::BlendAlphaColours(uint16_t top, uint16_t below) const
+	{
+		// EVA and EVB are sixteenths, and act as 16 above that. The sum
+		// clips at full brightness.
+		const unsigned eva = std::min<unsigned>(BlendAlpha & 31, 16);
+		const unsigned evb = std::min<unsigned>((BlendAlpha >> 8) & 31, 16);
+		return EachChannel(top, [&](unsigned a, unsigned shift)
+		{
+			const unsigned b = (below >> shift) & 31;
+			return std::min(31u, (a * eva + b * evb) >> 4);
+		});
+	}
+
+	uint16_t Ppu::Brighten(uint16_t colour) const
+	{
+		const unsigned evy = std::min<unsigned>(BlendBrightness & 31, 16);
+		return EachChannel(colour, [&](unsigned c, unsigned) { return c + (((31 - c) * evy) >> 4); });
+	}
+
+	uint16_t Ppu::Darken(uint16_t colour) const
+	{
+		const unsigned evy = std::min<unsigned>(BlendBrightness & 31, 16);
+		return EachChannel(colour, [&](unsigned c, unsigned) { return c - ((c * evy) >> 4); });
 	}
 
 	void Ppu::UpdateWindowLines()
@@ -321,6 +401,7 @@ namespace Gba
 		Layer& sprites = m_Sprites;
 		sprites = EmptySprites();
 		m_ObjectWindow.fill(0);
+		m_SemiTransparent.fill(0);
 		// Width and height in pixels by shape (square, wide, tall) and size.
 		static constexpr unsigned Sizes[3][4][2] =
 		{
@@ -345,6 +426,7 @@ namespace Gba
 			if (!affine && (attribute0 & 0x200)) continue;
 			// OBJ window sprites shape the window rather than draw.
 			const bool windowSprite = ((attribute0 >> 10) & 3) == 2;
+			const bool semiTransparent = ((attribute0 >> 10) & 3) == 1;
 			const unsigned shape = attribute0 >> 14;
 			if (shape == 3) continue;
 			const unsigned width = Sizes[shape][attribute1 >> 14][0];
@@ -424,6 +506,7 @@ namespace Gba
 				if (!eightBit) index |= bank << 4;
 				sprites.colours[x] = static_cast<uint16_t>(256 + index);
 				sprites.priorities[x] = priority;
+				m_SemiTransparent[x] = semiTransparent;
 			}
 		}
 	}
@@ -595,6 +678,7 @@ namespace Gba
 		state(self.m_Sprites.colours);
 		state(self.m_Sprites.priorities);
 		state(self.m_ObjectWindow);
+		state(self.m_SemiTransparent);
 		state(self.m_WindowOnLine);
 		state(self.m_Line);
 		state(self.m_Cycles);
