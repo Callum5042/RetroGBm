@@ -33,12 +33,25 @@ namespace Gba
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }
 		void Reset();
-		// Advance the hardware clocked alongside the CPU.
-		void Tick(unsigned cycles);
+		// Advance the hardware clocked alongside the CPU. The cycles are held
+		// back until something that can be seen happens: HBlank, the end of a
+		// line, a timer overflow or a sound sample. I/O accesses catch up first.
+		void Tick(unsigned cycles)
+		{
+			m_HeldCycles += cycles;
+			if (m_HeldCycles >= m_CyclesToEvent) RunHeldCycles();
+		}
+		// Run the held cycles, so the hardware is up to date.
+		void Sync() const;
 		// IME is set and an enabled interrupt has been requested.
 		bool InterruptPending() const { return m_InterruptMasterEnable && (m_InterruptEnable & m_InterruptFlags); }
 		// Stop the CPU until an enabled interrupt is requested, even with IME clear.
-		void Halt() { m_Halted = true; }
+		void Halt()
+		{
+			m_Halted = true;
+			// An interrupt already requested ends it on the next tick.
+			m_CyclesToEvent = 0;
+		}
 		bool IsHalted() const { return m_Halted; }
 		// The interrupts a BIOS IntrWait is waiting for, while it waits.
 		uint16_t IntrWaitMask = 0;
@@ -102,6 +115,11 @@ namespace Gba
 		uint16_t m_InterruptFlags = 0;
 		uint16_t m_InterruptMasterEnable = 0;
 		bool m_Halted = false;
+		// Cycles Tick has taken but not yet run, and how many it can take
+		// before something happens. Zero runs them on the next tick.
+		unsigned m_HeldCycles = 0;
+		unsigned m_CyclesToEvent = 0;
+		void RunHeldCycles();
 		bool m_ExecutingBios = false;
 		uint32_t m_InstructionAddress = 0;
 		bool m_InstructionThumb = false;
@@ -129,6 +147,9 @@ namespace Gba
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.
 		const uint8_t* Ram(uint32_t address, uint32_t size) const;
 		uint8_t* Ram(uint32_t address, uint32_t size);
+		// The bytes of an aligned instruction fetch from ROM, EWRAM, IWRAM or
+		// VRAM that no device covers, or nullptr to take the full read path.
+		const uint8_t* CodeAt(uint32_t address, uint32_t size) const;
 		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }
