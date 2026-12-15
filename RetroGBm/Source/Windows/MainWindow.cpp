@@ -1214,7 +1214,7 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 			}
 			break;
 		case Hotkey::Screenshot:
-			if (emulator->IsRunning())
+			if (emulator->IsRunning() || m_Application->HasGbaRom())
 			{
 				TakeScreenshot();
 			}
@@ -1778,7 +1778,18 @@ void MainWindow::ExportAssembly()
 
 void MainWindow::TakeScreenshot()
 {
-	m_Application->GetEmulator()->Pause(true);
+	// A GBA frame is a finished copy, so the game needn't be paused to read it
+	const auto gba = m_Application->GetGbaFrame();
+	CgbEmulator* emulator = m_Application->GetEmulator();
+	if (!gba && !emulator->IsRunning())
+	{
+		return;
+	}
+
+	if (!gba)
+	{
+		emulator->Pause(true);
+	}
 
 	// Generate a GUID for name
 	GUID gidReference;
@@ -1788,10 +1799,6 @@ void MainWindow::TakeScreenshot()
 	int len = StringFromGUID2(gidReference, str, 256);
 
 	std::string guid(Utilities::ConvertToString(str));
-
-	// Create a buffer for the image data in RGBA format
-	int width = 160;
-	int height = 144;
 	std::string filename = guid + ".png";
 
 	// Save screenshots in /Screenshots/{filename} folder
@@ -1805,8 +1812,11 @@ void MainWindow::TakeScreenshot()
 
 	savepath.append(filename);
 
-	const uint8_t* videoBuffer = (const uint8_t*)m_Application->GetEmulator()->GetVideoBuffer();
-	int videoPitch = m_Application->GetEmulator()->GetVideoPitch();
+	// Both cores write pixels as RGBA bytes
+	const int width = gba ? Gba::Display::Width : 160;
+	const int height = gba ? Gba::Display::Height : 144;
+	const uint8_t* videoBuffer = gba ? reinterpret_cast<const uint8_t*>(gba->display.pixels.data()) : static_cast<const uint8_t*>(emulator->GetVideoBuffer());
+	const int videoPitch = gba ? width * 4 : emulator->GetVideoPitch();
 
 	std::vector<uint8_t> imageData(width * height * 4);
 
@@ -1819,5 +1829,8 @@ void MainWindow::TakeScreenshot()
 	// Save the image as PNG
 	stbi_write_png(savepath.string().c_str(), width, height, 4, imageData.data(), width * 4);
 
-	m_Application->GetEmulator()->Pause(false);
+	if (!gba)
+	{
+		emulator->Pause(false);
+	}
 }
