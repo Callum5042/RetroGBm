@@ -13,6 +13,7 @@ namespace Gba
 		Affine = AffineReset;
 		m_ReferenceX.fill(0);
 		m_ReferenceY.fill(0);
+		ShowEnabledBackgrounds();
 		WindowBounds.fill(0);
 		WindowInside = WindowOutside = Mosaic = BlendControl = BlendAlpha = BlendBrightness = 0;
 		m_Cycles = 0;
@@ -21,6 +22,54 @@ namespace Gba
 		std::fill(Vram.begin(), Vram.end(), 0);
 		Oam.fill(0);
 		std::fill(m_Display.pixels.begin(), m_Display.pixels.end(), 0xFFFFFFFF);
+	}
+
+	void Ppu::WriteControl(uint16_t value)
+	{
+		const uint16_t before = Control;
+		std::array<bool, 4> wasShown;
+		for (int background = 0; background < 4; ++background) wasShown[background] = BackgroundShown(background);
+		Control = value;
+		// Only writes during visible lines wait. Before line 0 is drawn the
+		// change counts from the start of the frame.
+		const bool visible = m_Line < Display::Height && !(m_Line == 0 && m_Cycles < HBlankStart);
+		const bool beforeDrawing = m_Cycles < HBlankStart;
+		for (int background = 0; background < 4; ++background)
+		{
+			const uint16_t bit = 0x100 << background;
+			if ((before & bit) && !(value & bit))
+			{
+				m_BackgroundHiddenAt[background] = visible && wasShown[background] ? m_Line : NoLine;
+				m_BackgroundEarlyLine[background] = NoLine;
+			}
+			else if (!(before & bit) && (value & bit))
+			{
+				if (!visible)
+				{
+					m_BackgroundShownFrom[background] = 0;
+					continue;
+				}
+				m_BackgroundShownFrom[background] = m_Line + 3;
+				const uint16_t hiddenAt = m_BackgroundHiddenAt[background];
+				if (beforeDrawing && hiddenAt != NoLine && m_Line - hiddenAt <= 2)
+				{
+					m_BackgroundEarlyLine[background] = m_Line;
+				}
+			}
+		}
+	}
+
+	bool Ppu::BackgroundShown(int background) const
+	{
+		if (!(Control & (0x100 << background))) return false;
+		return m_Line >= m_BackgroundShownFrom[background] || m_Line == m_BackgroundEarlyLine[background];
+	}
+
+	void Ppu::ShowEnabledBackgrounds()
+	{
+		m_BackgroundShownFrom.fill(0);
+		m_BackgroundHiddenAt.fill(NoLine);
+		m_BackgroundEarlyLine.fill(NoLine);
 	}
 
 	void Ppu::WriteAffine(unsigned index, uint16_t value)
@@ -92,8 +141,10 @@ namespace Gba
 				{
 					++m_FrameNumber;
 					events.vblank = true;
-					// The next frame starts again from the written reference points.
+					// The next frame starts again from the written reference points,
+					// with every background that is on shown from its first line.
 					ReloadReferencePoints();
+					ShowEnabledBackgrounds();
 					if (StatusControl & 8) events.interrupts |= VBlankInterrupt;
 				}
 				if (m_Line == (StatusControl >> 8) && (StatusControl & 0x20)) events.interrupts |= VCountInterrupt;
@@ -145,7 +196,7 @@ namespace Gba
 			{
 				for (int background = 3; background >= 0; --background)
 				{
-					const bool enabled = present(background) && (Control & (0x100 << background)) != 0;
+					const bool enabled = present(background) && BackgroundShown(background);
 					if (!enabled || (BackgroundControl[background] & 3) != priority) continue;
 					if (affine(background))
 					{
@@ -158,7 +209,7 @@ namespace Gba
 				}
 			}
 		}
-		else if (mode >= 3 && mode <= 5 && (Control & 0x400))
+		else if (mode >= 3 && mode <= 5 && BackgroundShown(2))
 		{
 			DrawBitmapBackground(line);
 		}
@@ -447,6 +498,9 @@ namespace Gba
 		state(self.Oam);
 		state(self.m_ReferenceX);
 		state(self.m_ReferenceY);
+		state(self.m_BackgroundShownFrom);
+		state(self.m_BackgroundHiddenAt);
+		state(self.m_BackgroundEarlyLine);
 		state(self.m_Line);
 		state(self.m_Cycles);
 		state(self.m_FrameNumber);

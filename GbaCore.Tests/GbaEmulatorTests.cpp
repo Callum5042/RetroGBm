@@ -1771,6 +1771,179 @@ namespace GbaCoreTests
 			Assert::AreEqual(0u, bus.ReadWord(0x06014000).value());
 		}
 
+		// BG0 drawn in one colour over a backdrop of another, with DISPCNT
+		// written at exact cycles, to see which lines BG0 shows on.
+		struct BackgroundToggles
+		{
+			Bus bus;
+			uint32_t position = 0;
+
+			BackgroundToggles()
+			{
+				bus.WriteHalfword(0x05000000, 0x7C00);
+				bus.WriteHalfword(0x05000002, 0x001F);
+				// BG0: 4bpp tiles at 0, map at 0x800, every entry tile 1 in colour 1.
+				bus.WriteHalfword(0x04000008, 0x0100);
+				for (uint32_t i = 0; i < 32; i += 4) bus.WriteWord(0x06000020 + i, 0x11111111);
+				for (uint32_t i = 0; i < 0x800; i += 2) bus.WriteHalfword(0x06000800 + i, 1);
+			}
+
+			// Run to a cycle of a line, counted from the first frame's line 0
+			// (line 228 is the next frame's line 0), and write DISPCNT there.
+			void Write(unsigned line, unsigned cycle, uint16_t control)
+			{
+				RunTo(line * Ppu::CyclesPerLine + cycle);
+				Assert::IsTrue(bus.WriteHalfword(0x04000000, control));
+			}
+
+			// Draw the rest of the frame starting at the given line, and list
+			// the lines BG0 shows on.
+			std::vector<int> ShownLines(unsigned frameStart = 0)
+			{
+				RunTo((frameStart + Display::Height) * Ppu::CyclesPerLine);
+				std::vector<int> lines;
+				for (int y = 0; y < Display::Height; ++y)
+				{
+					if (PixelAt(bus, 0, y) == Rgba(0x001F)) lines.push_back(y);
+				}
+				return lines;
+			}
+
+			void RunTo(uint32_t target)
+			{
+				Assert::IsTrue(target >= position);
+				bus.Video.Tick(target - position);
+				position = target;
+			}
+		};
+
+		// The lines in the given inclusive ranges.
+		static std::vector<int> Lines(std::initializer_list<std::pair<int, int>> ranges)
+		{
+			std::vector<int> lines;
+			for (auto [first, last] : ranges)
+			{
+				for (int y = first; y <= last; ++y) lines.push_back(y);
+			}
+			return lines;
+		}
+
+		static void AssertLines(const std::vector<int>& expected, const std::vector<int>& actual)
+		{
+			const auto text = [](const std::vector<int>& lines)
+			{
+				std::wstring result;
+				for (int y : lines) result += std::to_wstring(y) + L" ";
+				return result;
+			};
+			Assert::AreEqual(text(expected), text(actual));
+		}
+
+		TEST_METHOD(Ppu_BackgroundTurnedOnShowsFromThreeLinesAfterTheWrite)
+		{
+			// Written in HBlank, after line 10 is drawn: lines 11 and 12 wait.
+			BackgroundToggles hblank;
+			hblank.Write(10, Ppu::HBlankStart + 10, 0x100);
+			AssertLines(Lines({ { 13, 159 } }), hblank.ShownLines());
+
+			// Written in line 11 before it is drawn: lines 11 to 13 wait.
+			BackgroundToggles line;
+			line.Write(11, 20, 0x100);
+			AssertLines(Lines({ { 14, 159 } }), line.ShownLines());
+		}
+
+		TEST_METHOD(Ppu_BackgroundTurnedOnBeforeTheFrameShowsAtOnce)
+		{
+			// Before line 0 is drawn.
+			BackgroundToggles start;
+			start.Write(0, 20, 0x100);
+			AssertLines(Lines({ { 0, 159 } }), start.ShownLines());
+
+			// Turned on late in the frame: the rest of it waits, the next
+			// frame shows it from the top.
+			BackgroundToggles late;
+			late.Write(150, 20, 0x100);
+			AssertLines(Lines({ { 153, 159 } }), late.ShownLines());
+			AssertLines(Lines({ { 0, 159 } }), late.ShownLines(228));
+
+			// Turned on in VBlank.
+			BackgroundToggles vblank;
+			vblank.Write(200, 20, 0x100);
+			AssertLines(Lines({ { 0, 159 } }), vblank.ShownLines(228));
+		}
+
+		TEST_METHOD(Ppu_BackgroundTurnedOffIsGoneFromTheNextLineDrawn)
+		{
+			BackgroundToggles hblank;
+			hblank.Write(0, 0, 0x100);
+			hblank.Write(20, Ppu::HBlankStart + 10, 0);
+			AssertLines(Lines({ { 0, 20 } }), hblank.ShownLines());
+
+			BackgroundToggles line;
+			line.Write(0, 0, 0x100);
+			line.Write(21, 20, 0);
+			AssertLines(Lines({ { 0, 20 } }), line.ShownLines());
+		}
+
+		TEST_METHOD(Ppu_BackgroundTurnedBackOnSoonAfterShowsOnTheLineItIsWrittenIn)
+		{
+			// As the mGBA suite's Layer toggle 2 test shows on hardware: off
+			// in line 63's HBlank, back on at the start of line 65. Line 65
+			// shows, then the usual delay hides 66 and 67.
+			BackgroundToggles soon;
+			soon.Write(0, 0, 0x100);
+			soon.Write(63, Ppu::HBlankStart + 10, 0);
+			soon.Write(65, 20, 0x100);
+			AssertLines(Lines({ { 0, 63 }, { 65, 65 }, { 68, 159 } }), soon.ShownLines());
+
+			// Three lines later, as for 71 and 74 in the same test, it doesn't.
+			BackgroundToggles later;
+			later.Write(0, 0, 0x100);
+			later.Write(71, Ppu::HBlankStart + 10, 0);
+			later.Write(74, 20, 0x100);
+			AssertLines(Lines({ { 0, 71 }, { 77, 159 } }), later.ShownLines());
+
+			// Back on in HBlank, after the next line is drawn, it doesn't either.
+			BackgroundToggles hblank;
+			hblank.Write(0, 0, 0x100);
+			hblank.Write(7, Ppu::HBlankStart + 10, 0);
+			hblank.Write(9, Ppu::HBlankStart + 10, 0x100);
+			AssertLines(Lines({ { 0, 7 }, { 12, 159 } }), hblank.ShownLines());
+
+			// Turned off while still waiting to show, it doesn't.
+			BackgroundToggles waiting;
+			waiting.Write(10, Ppu::HBlankStart + 10, 0x100);
+			waiting.Write(11, Ppu::HBlankStart + 10, 0);
+			waiting.Write(12, 20, 0x100);
+			AssertLines(Lines({ { 15, 159 } }), waiting.ShownLines());
+		}
+
+		TEST_METHOD(Ppu_BackgroundEnableDelayAppliesToBitmapModes)
+		{
+			BackgroundToggles toggles;
+			auto& bus = toggles.bus;
+			for (uint32_t i = 0; i < Display::Width * Display::Height * 2; i += 2) bus.WriteHalfword(0x06000000 + i, 0x001F);
+			toggles.Write(10, Ppu::HBlankStart + 10, 0x403);
+			AssertLines(Lines({ { 13, 159 } }), toggles.ShownLines());
+		}
+
+		TEST_METHOD(Ppu_BackgroundEnableDelaySurvivesASaveState)
+		{
+			BackgroundToggles original;
+			original.Write(0, 0, 0x100);
+			original.Write(63, Ppu::HBlankStart + 10, 0);
+			original.Write(65, 20, 0x100);
+
+			std::stringstream stream;
+			State::Writer writer(stream);
+			original.bus.Video.SaveState(writer);
+			BackgroundToggles copy;
+			State::Reader reader(stream);
+			copy.bus.Video.LoadState(reader);
+			copy.position = original.position;
+			AssertLines(original.ShownLines(), copy.ShownLines());
+		}
+
 		TEST_METHOD(Ppu_StatusAndVCountFollowScanlines)
 		{
 			Bus bus;
@@ -4664,6 +4837,15 @@ namespace GbaCoreTests
 			VerifyVideoTest(2, L"Degenerate OBJ transforms");
 		}
 
+		TEST_METHOD(SuiteGba_VideoLayerToggleMatchesExpected)
+		{
+			VerifyVideoTest(3, L"Layer toggle");
+		}
+
+		// Layer toggle 2 also needs its HBlank IRQ handler to write DISPCNT
+		// before HBlank ends, which needs cycle timing: with 4 cycles for every
+		// instruction the writes land in the next line.
+
 		TEST_METHOD(SuiteGba_VideoWindowOffscreenResetMatchesExpected)
 		{
 			VerifyVideoTest(6, L"Window offscreen reset");
@@ -5390,7 +5572,7 @@ namespace GbaCoreTests
 			const auto state = StateOf(emulator);
 			Assert::AreEqual(size_t(64) + state.size(), file.size());
 			Assert::AreEqual(std::string("RETROGBA"), file.substr(0, 8));
-			Assert::AreEqual(1, ReadLittleEndian<int32_t>(file, 8));
+			Assert::AreEqual(GbaEmulator::StateFileVersion, ReadLittleEndian<int32_t>(file, 8));
 			const int64_t unix = 1705320000 + 125;
 			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 12)); // Created
 			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 20)); // Modified
@@ -5402,7 +5584,7 @@ namespace GbaCoreTests
 
 			const auto info = GbaEmulator::ReadStateFileInfo(path);
 			Assert::IsTrue(info.has_value());
-			Assert::AreEqual(1, info->version);
+			Assert::AreEqual(GbaEmulator::StateFileVersion, info->version);
 			Assert::IsTrue(info->created == ClockTime(125) && info->modified == ClockTime(125));
 			Assert::AreEqual(125.0, info->timePlayed.count());
 			Assert::IsTrue(info->romChecksum == emulator.RomChecksum());
@@ -5515,9 +5697,10 @@ namespace GbaCoreTests
 			VerifyStateFileRejected(emulator, path, "This save state is for a Game Boy game");
 			with(0, "NOTSTATE");
 			VerifyStateFileRejected(emulator, path, "This file isn't a save state");
-			with(8, std::string("\x02\0\0\0", 4));
+			const auto version = [](int32_t n) { return std::string(reinterpret_cast<const char*>(&n), 4); };
+			with(8, version(GbaEmulator::StateFileVersion + 1));
 			VerifyStateFileRejected(emulator, path, "This save state was made by a newer version of RetroGBm");
-			with(8, std::string("\0\0\0\0", 4));
+			with(8, version(GbaEmulator::StateFileVersion - 1));
 			VerifyStateFileRejected(emulator, path, "This save state was made by an older version of RetroGBm and can't be loaded");
 			with(40, "x");
 			VerifyStateFileRejected(emulator, path, "This save state is for a different game");
