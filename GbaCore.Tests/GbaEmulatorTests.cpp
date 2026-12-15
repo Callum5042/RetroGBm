@@ -596,6 +596,116 @@ namespace GbaCoreTests
 			}
 		}
 
+		// Sprites are worked out a line ahead, so line 0's while the last line
+		// of the frame before is drawn. Run a frame for that, then the frame
+		// to check.
+		static void DrawFrameWithSprites(Bus& bus)
+		{
+			bus.Video.Tick(2 * Ppu::CyclesPerFrame);
+		}
+
+		// An 8 x 8 red sprite (OAM entry 0, tile 1) moved by writing its X
+		// at exact cycles, to see which lines show each position.
+		struct SpriteMoves
+		{
+			Bus bus;
+			uint32_t position = 0;
+
+			SpriteMoves(uint16_t y)
+			{
+				bus.WriteHalfword(0x04000000, 0x1040);
+				bus.WriteHalfword(ObjPalette + 2, 0x001F);
+				for (uint32_t i = 0; i < 32; i += 4) bus.WriteWord(ObjTileBase + 32 + i, 0x11111111);
+				HideSprites(bus);
+				SetSprite(bus, 0, y, 0, 1);
+			}
+
+			// Run to a cycle of a line, counted from the first frame's line 0
+			// (line 228 is the next frame's line 0), and move the sprite there.
+			void MoveTo(unsigned line, unsigned cycle, uint16_t x)
+			{
+				RunTo(line * Ppu::CyclesPerLine + cycle);
+				Assert::IsTrue(bus.WriteHalfword(0x07000002, x));
+			}
+
+			// Draw the rest of the frame starting at the given line.
+			void Finish(unsigned frameStart)
+			{
+				RunTo((frameStart + Display::Height) * Ppu::CyclesPerLine);
+			}
+
+			// Where the sprite is on a line: 0, 100 or -1 for nowhere.
+			int XOn(int y) const
+			{
+				if (PixelAt(bus, 0, y) == Red) return 0;
+				if (PixelAt(bus, 100, y) == Red) return 100;
+				return -1;
+			}
+
+			void RunTo(uint32_t target)
+			{
+				Assert::IsTrue(target >= position);
+				bus.Video.Tick(target - position);
+				position = target;
+			}
+		};
+
+		TEST_METHOD(Ppu_OamChangesShowFromTheLineAfterNext)
+		{
+			// Line 64's sprites are worked out while line 63 is drawn, so a
+			// move in line 63's HBlank shows from line 65, as the mGBA suite's
+			// OAM Update Delay test shows on hardware.
+			SpriteMoves hblank(60);
+			hblank.MoveTo(63, Ppu::HBlankStart + 10, 100);
+			hblank.Finish(0);
+			for (int y = 60; y <= 64; ++y) Assert::AreEqual(0, hblank.XOn(y));
+			for (int y = 65; y <= 67; ++y) Assert::AreEqual(100, hblank.XOn(y));
+
+			// Moved during line 64, before it is drawn: line 64 is already
+			// worked out.
+			SpriteMoves line(60);
+			line.MoveTo(64, 20, 100);
+			line.Finish(0);
+			Assert::AreEqual(0, line.XOn(64));
+			Assert::AreEqual(100, line.XOn(65));
+		}
+
+		TEST_METHOD(Ppu_LineZeroSpritesComeFromTheLastLineOfTheFrameBefore)
+		{
+			// Moved in VBlank: the whole next frame shows the new place.
+			SpriteMoves vblank(0);
+			vblank.MoveTo(200, 20, 100);
+			vblank.Finish(228);
+			Assert::AreEqual(100, vblank.XOn(0));
+			Assert::AreEqual(100, vblank.XOn(7));
+
+			// Moved in the last line's HBlank: line 0 was worked out already.
+			SpriteMoves last(0);
+			last.MoveTo(227, Ppu::HBlankStart + 10, 100);
+			last.Finish(228);
+			Assert::AreEqual(0, last.XOn(0));
+			Assert::AreEqual(100, last.XOn(1));
+		}
+
+		TEST_METHOD(Ppu_NextLineOfSpritesSurvivesASaveState)
+		{
+			SpriteMoves original(60);
+			original.MoveTo(63, Ppu::HBlankStart + 10, 100);
+
+			std::stringstream stream;
+			State::Writer writer(stream);
+			original.bus.Video.SaveState(writer);
+			SpriteMoves copy(0);
+			State::Reader reader(stream);
+			copy.bus.Video.LoadState(reader);
+			copy.position = original.position;
+			original.Finish(0);
+			copy.Finish(0);
+			// Line 64 comes from the line of sprites saved before the move.
+			Assert::AreEqual(0, copy.XOn(64));
+			Assert::AreEqual(100, copy.XOn(65));
+		}
+
 		TEST_METHOD(Ppu_SpritesFlipTilesAndUsePaletteBanks)
 		{
 			Bus bus;
@@ -611,7 +721,7 @@ namespace GbaCoreTests
 			SetSprite(bus, 1, 0, 0x1000 | 8, 0x1001); // Horizontal flip
 			SetSprite(bus, 2, 0, 0x2000 | 16, 0x1001); // Vertical flip
 			SetSprite(bus, 3, 16, 24, 0x1001);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 
 			const auto& pixels = bus.Video.GetDisplay().pixels;
 			const auto at = [&](int x, int y) { return pixels[y * Display::Width + x]; };
@@ -647,7 +757,7 @@ namespace GbaCoreTests
 			const auto draw = [&](uint16_t control)
 			{
 				bus.WriteHalfword(0x04000000, control);
-				bus.Video.Tick(Ppu::CyclesPerFrame);
+				DrawFrameWithSprites(bus);
 			};
 
 			// 1D: the second row of tiles follows the first.
@@ -682,12 +792,12 @@ namespace GbaCoreTests
 
 			// 2D mapping ignores bit 0 of the tile number.
 			bus.WriteHalfword(0x04000000, 0x1000);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, pixels[0]);
 			Assert::AreEqual(0xFF000000u, pixels[1]);
 			// 1D mapping starts at tile 3, half way into the 8bpp tile.
 			bus.WriteHalfword(0x04000000, 0x1040);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(0xFF000000u, pixels[0]);
 		}
 
@@ -702,7 +812,7 @@ namespace GbaCoreTests
 			const auto draw = [&](uint16_t control)
 			{
 				bus.WriteHalfword(0x04000000, control);
-				bus.Video.Tick(Ppu::CyclesPerFrame);
+				DrawFrameWithSprites(bus);
 			};
 
 			// X 508 and Y 252 put the sprite's bottom right quarter at the top left.
@@ -734,11 +844,11 @@ namespace GbaCoreTests
 
 			// Mode 4 with BG2 off: tile 0 is BG data, so only the backdrop shows.
 			bus.WriteHalfword(0x04000000, 0x1004);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(0xFF000000u, pixels[0]);
 			Assert::AreEqual(Red, pixels[8]);
 			bus.WriteHalfword(0x04000000, 0x1000);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, pixels[0]);
 			Assert::AreEqual(Red, pixels[8]);
 		}
@@ -760,7 +870,7 @@ namespace GbaCoreTests
 				bus.WriteHalfword(0x04000000, control);
 				bus.WriteHalfword(0x04000008, 0x104 | backgroundPriority);
 				SetSprite(bus, 0, 0x4000, 0, static_cast<uint16_t>(1 | (spritePriority << 10))); // 16 x 8
-				bus.Video.Tick(Ppu::CyclesPerFrame);
+				DrawFrameWithSprites(bus);
 			};
 
 			draw(0x1100, 1, 1);
@@ -788,15 +898,15 @@ namespace GbaCoreTests
 			// At equal priority the lower OAM number is in front.
 			SetSprite(bus, 0, 0, 0, 0x401);
 			SetSprite(bus, 1, 0, 0, 0x402);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, pixels[0]);
 			// A lower priority value wins over a lower OAM number.
 			SetSprite(bus, 1, 0, 0, 0x002);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Green, pixels[0]);
 			// Transparent pixels do not hide the sprite behind.
 			SetSprite(bus, 1, 0, 0, 0x003);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, pixels[0]);
 		}
 
@@ -834,7 +944,7 @@ namespace GbaCoreTests
 				// Group 8 sets attribute 1 bit 12, which is not a flip on an affine sprite.
 				SetAffine(bus, 8, pa, 0, 0, pd);
 				SetSprite(bus, 0, attribute0, 8 << 9, 1);
-				bus.Video.Tick(Ppu::CyclesPerFrame);
+				DrawFrameWithSprites(bus);
 			};
 
 			draw(256, 256, 0x100);
@@ -874,13 +984,13 @@ namespace GbaCoreTests
 
 			// A zero matrix shows the centre pixel everywhere.
 			SetAffine(bus, 0, 0, 0, 0, 0);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, at(0, 0));
 			Assert::AreEqual(Red, at(7, 7));
 			Assert::AreEqual(0xFF000000u, at(8, 0));
 			// With PD 0 every line shows the middle row.
 			SetAffine(bus, 0, 256, 0, 0, 0);
-			bus.Video.Tick(Ppu::CyclesPerFrame);
+			DrawFrameWithSprites(bus);
 			Assert::AreEqual(Red, at(4, 0));
 			Assert::AreEqual(Red, at(4, 7));
 			Assert::AreEqual(0xFF000000u, at(3, 0));
@@ -4840,6 +4950,11 @@ namespace GbaCoreTests
 		TEST_METHOD(SuiteGba_VideoLayerToggleMatchesExpected)
 		{
 			VerifyVideoTest(3, L"Layer toggle");
+		}
+
+		TEST_METHOD(SuiteGba_VideoOamUpdateDelayMatchesExpected)
+		{
+			VerifyVideoTest(5, L"OAM Update Delay");
 		}
 
 		// Layer toggle 2 also needs its HBlank IRQ handler to write DISPCNT

@@ -14,6 +14,7 @@ namespace Gba
 		m_ReferenceX.fill(0);
 		m_ReferenceY.fill(0);
 		ShowEnabledBackgrounds();
+		m_Sprites = EmptySprites();
 		WindowBounds.fill(0);
 		WindowInside = WindowOutside = Mosaic = BlendControl = BlendAlpha = BlendBrightness = 0;
 		m_Cycles = 0;
@@ -130,6 +131,10 @@ namespace Gba
 						m_ReferenceY[i] += static_cast<int16_t>(Affine[i * 8 + 3]);
 					}
 				}
+				// The next line's sprites are worked out while this one is
+				// drawn, so line 0's while the last VBlank line is.
+				const unsigned next = (m_Line + 1) % LinesPerFrame;
+				if (next < Display::Height) DrawSprites(next);
 				// The HBlank IRQ comes in VBlank lines too.
 				if (StatusControl & 0x10) events.interrupts |= HBlankInterrupt;
 			}
@@ -218,14 +223,11 @@ namespace Gba
 		{
 			// A sprite is in front of backgrounds with the same or a higher
 			// priority value.
-			Layer sprites;
-			sprites.priorities.fill(Layer::None);
-			DrawSprites(sprites);
 			for (int x = 0; x < Display::Width; ++x)
 			{
-				if (sprites.priorities[x] != Layer::None && sprites.priorities[x] <= line.priorities[x])
+				if (m_Sprites.priorities[x] != Layer::None && m_Sprites.priorities[x] <= line.priorities[x])
 				{
-					line.colours[x] = sprites.colours[x];
+					line.colours[x] = Palette[m_Sprites.colours[x]];
 				}
 			}
 		}
@@ -233,8 +235,18 @@ namespace Gba
 		std::ranges::transform(line.colours, output, ToRgba);
 	}
 
-	void Ppu::DrawSprites(Layer& sprites) const
+	Ppu::Layer Ppu::EmptySprites()
 	{
+		Layer sprites;
+		sprites.colours.fill(0);
+		sprites.priorities.fill(Layer::None);
+		return sprites;
+	}
+
+	void Ppu::DrawSprites(unsigned line)
+	{
+		Layer& sprites = m_Sprites;
+		sprites = EmptySprites();
 		// Width and height in pixels by shape (square, wide, tall) and size.
 		static constexpr unsigned Sizes[3][4][2] =
 		{
@@ -268,7 +280,7 @@ namespace Gba
 			const unsigned areaHeight = height * scale;
 
 			// Y wraps at 256, so a sprite near the bottom shows at the top.
-			const unsigned spriteY = (m_Line - (attribute0 & 0xFF)) & 0xFF;
+			const unsigned spriteY = (line - (attribute0 & 0xFF)) & 0xFF;
 			if (spriteY >= areaHeight) continue;
 
 			// An affine sprite maps each pixel of its area, measured from the
@@ -331,7 +343,7 @@ namespace Gba
 				unsigned index = eightBit ? Vram[address] : (Vram[address] >> ((tileX & 1) * 4)) & 15;
 				if (!index) continue;
 				if (!eightBit) index |= bank << 4;
-				sprites.colours[x] = Palette[256 + index];
+				sprites.colours[x] = static_cast<uint16_t>(256 + index);
 				sprites.priorities[x] = priority;
 			}
 		}
@@ -501,6 +513,8 @@ namespace Gba
 		state(self.m_BackgroundShownFrom);
 		state(self.m_BackgroundHiddenAt);
 		state(self.m_BackgroundEarlyLine);
+		state(self.m_Sprites.colours);
+		state(self.m_Sprites.priorities);
 		state(self.m_Line);
 		state(self.m_Cycles);
 		state(self.m_FrameNumber);
@@ -516,5 +530,14 @@ namespace Gba
 	{
 		Serialize(*this, state);
 		if (m_Line >= LinesPerFrame || m_Cycles >= CyclesPerLine) throw State::InvalidState("Invalid PPU timing in the save state");
+		for (int x = 0; x < Display::Width; ++x)
+		{
+			const uint8_t priority = m_Sprites.priorities[x];
+			const uint16_t entry = m_Sprites.colours[x];
+			if (priority > Layer::None || (priority != Layer::None && (entry < 256 || entry >= 512)))
+			{
+				throw State::InvalidState("Invalid sprite line in the save state");
+			}
+		}
 	}
 }

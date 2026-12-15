@@ -98,10 +98,10 @@ namespace Gba
 		// reference points, all of them or one background's.
 		void ReloadReferencePoints();
 		void ReloadReferencePoint(unsigned affineBackground);
-		// Draw the regular and affine sprites on this line into an empty
-		// layer. Where sprites overlap, the lower priority value wins, then
-		// the lower OAM number.
-		void DrawSprites(Layer& sprites) const;
+		// Draw the regular and affine sprites of a line into m_Sprites, as
+		// OBJ palette entries and priorities. Where sprites overlap, the
+		// lower priority value wins, then the lower OAM number.
+		void DrawSprites(unsigned line);
 		// The internal reference points of BG2 and BG3: signed 20.8 fixed
 		// point, advanced by PB and PD after each visible line.
 		std::array<int32_t, 2> m_ReferenceX = {};
@@ -117,6 +117,12 @@ namespace Gba
 		// before a line is drawn, still shows on that line. The mGBA suite's
 		// Layer toggle 2 test shows this on hardware.
 		std::array<uint16_t, 4> m_BackgroundEarlyLine = { NoLine, NoLine, NoLine, NoLine };
+		// The hardware works out each line's sprites while the line before
+		// it is drawn, so OAM changes show a line later. m_Sprites holds the
+		// next line's sprites: in colours, an OBJ palette entry (256-511),
+		// read when the line is drawn.
+		Layer m_Sprites = EmptySprites();
+		static Layer EmptySprites();
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;
