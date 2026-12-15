@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -128,31 +127,12 @@ fun ListContent() {
         mutableStateOf(sharedPreferences.getBoolean("sgb_border", false))
     }
 
-    val absolutePath = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
-    val romDirectory = absolutePath.let { "$it/ROMS" }
-    val saveStateDirectory = absolutePath.let { "$it/SaveStates" }
-
     Column(
         modifier = Modifier
             .padding(horizontal = 8.dp, vertical = 12.dp)
             .verticalScroll(rememberScrollState())
             .fillMaxWidth()
     ) {
-        // Paths card
-        OptionsCard(
-            title = "Paths"
-        ) {
-            OptionsInfo(
-                title = "ROM Directory",
-                text = romDirectory
-            )
-            OptionsDivider()
-            OptionsInfo(
-                title = "SaveState Directory",
-                text = saveStateDirectory
-            )
-        }
-
         // Emulation card
         OptionsCard(
             title = "Emulation"
