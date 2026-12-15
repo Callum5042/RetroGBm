@@ -116,7 +116,7 @@ void MainWindow::Update()
 		else if (gba)
 		{
 			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
-			SetStatusBarState(gba->blocked ? "Unsupported" : gba->running ? "Running" : "End of ROM");
+			SetStatusBarState(gba->blocked ? "Unsupported" : !gba->running ? "End of ROM" : m_Application->IsGbaPaused() ? "Paused" : "Running");
 		}
 	}
 
@@ -261,7 +261,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			if (reinterpret_cast<HMENU>(wParam) == m_EmulationMenuItem)
 			{
 				CgbEmulator* emulator = m_Application->GetEmulator();
-				const bool paused = emulator->IsRunning() && emulator->IsPaused();
+				const bool paused = m_Application->HasGbaRom() ? m_Application->IsGbaPaused() : emulator->IsRunning() && emulator->IsPaused();
 				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
 			}
 			break;
@@ -664,6 +664,15 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 void MainWindow::ToggleEmulationPaused()
 {
+	if (m_Application->HasGbaRom())
+	{
+		const bool pause = !m_Application->IsGbaPaused();
+		m_Application->SetGbaPaused(pause);
+		CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (pause ? MF_CHECKED : MF_UNCHECKED));
+		this->SetStatusBarState(pause ? "Paused" : "Running");
+		return;
+	}
+
 	CgbEmulator* emulator = m_Application->GetEmulator();
 	if (!emulator->IsRunning())
 	{
