@@ -53,6 +53,10 @@ namespace Gba
 		// Store one of BG2PA-BG3Y_H. Writing a reference point also reloads
 		// the internal one that drawing uses.
 		void WriteAffine(unsigned index, uint16_t value);
+		// Store DISPCNT. A background turned on during the frame is drawn
+		// from three lines after the one the write happens in; one turned
+		// off is gone from the next line drawn. See BackgroundShown.
+		void WriteControl(uint16_t value);
 		// Stored, not yet drawn: WIN0H-WIN1V, WININ, WINOUT, MOSAIC, BLDCNT,
 		// BLDALPHA and BLDY.
 		std::array<uint16_t, 4> WindowBounds = {};
@@ -77,6 +81,10 @@ namespace Gba
 		};
 
 		void DrawLine();
+		// The background is on in DISPCNT and its enable delay has passed.
+		bool BackgroundShown(int background) const;
+		// Drop the enable delays, as at the start of a frame.
+		void ShowEnabledBackgrounds();
 		// Draw a mode 0 text background over the pixels already in line.
 		// Colour 0 of each tile is transparent.
 		void DrawTextBackground(int background, Layer& line) const;
@@ -90,14 +98,31 @@ namespace Gba
 		// reference points, all of them or one background's.
 		void ReloadReferencePoints();
 		void ReloadReferencePoint(unsigned affineBackground);
-		// Draw the regular and affine sprites on this line into an empty
-		// layer. Where sprites overlap, the lower priority value wins, then
-		// the lower OAM number.
-		void DrawSprites(Layer& sprites) const;
+		// Draw the regular and affine sprites of a line into m_Sprites, as
+		// OBJ palette entries and priorities. Where sprites overlap, the
+		// lower priority value wins, then the lower OAM number.
+		void DrawSprites(unsigned line);
 		// The internal reference points of BG2 and BG3: signed 20.8 fixed
 		// point, advanced by PB and PD after each visible line.
 		std::array<int32_t, 2> m_ReferenceX = {};
 		std::array<int32_t, 2> m_ReferenceY = {};
+		// The first line each background is drawn from once turned on:
+		// three lines after the line the write happens in, whether before
+		// or during that line's HBlank. 0 from the start of the frame.
+		static constexpr uint16_t NoLine = 0xFFFF;
+		std::array<uint16_t, 4> m_BackgroundShownFrom = {};
+		// The line a background was turned off in while it was drawn.
+		std::array<uint16_t, 4> m_BackgroundHiddenAt = { NoLine, NoLine, NoLine, NoLine };
+		// A background turned back on within two lines of being turned off,
+		// before a line is drawn, still shows on that line. The mGBA suite's
+		// Layer toggle 2 test shows this on hardware.
+		std::array<uint16_t, 4> m_BackgroundEarlyLine = { NoLine, NoLine, NoLine, NoLine };
+		// The hardware works out each line's sprites while the line before
+		// it is drawn, so OAM changes show a line later. m_Sprites holds the
+		// next line's sprites: in colours, an OBJ palette entry (256-511),
+		// read when the line is drawn.
+		Layer m_Sprites = EmptySprites();
+		static Layer EmptySprites();
 		uint16_t m_Line = 0;
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;

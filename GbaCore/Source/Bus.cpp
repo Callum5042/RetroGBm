@@ -431,7 +431,7 @@ namespace Gba
 	{
 		if (address == DisplayControl)
 		{
-			Video.Control = value;
+			Video.WriteControl(value);
 		}
 		else if (address == DisplayControl + 2)
 		{
