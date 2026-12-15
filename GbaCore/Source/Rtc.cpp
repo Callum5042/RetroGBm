@@ -34,12 +34,12 @@ namespace Gba
 	// matches it shows the local time.
 	static int64_t LocalSeconds(system_clock::time_point time)
 	{
-		const std::time_t unix = system_clock::to_time_t(time);
+		const std::time_t unix_time = system_clock::to_time_t(time);
 		std::tm local = {};
 #ifdef _WIN32
-		localtime_s(&local, &unix);
+		localtime_s(&local, &unix_time);
 #else
-		localtime_r(&unix, &local);
+		localtime_r(&unix_time, &local);
 #endif
 		return CivilSeconds(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec);
 	}
@@ -229,8 +229,8 @@ namespace Gba
 		const auto time = ToBcdDateTime(LocalSeconds(now) + m_Offset);
 		std::copy(time.begin(), time.end(), data.begin());
 		data[7] = m_Control;
-		const auto unix = static_cast<uint64_t>(system_clock::to_time_t(now));
-		for (int i = 0; i < 8; ++i) data[8 + i] = static_cast<uint8_t>(unix >> (8 * i));
+		const auto unix_time = static_cast<uint64_t>(system_clock::to_time_t(now));
+		for (int i = 0; i < 8; ++i) data[8 + i] = static_cast<uint8_t>(unix_time >> (8 * i));
 		return data;
 	}
 
@@ -240,9 +240,9 @@ namespace Gba
 		const auto saved = FromBcdDateTime(data.first(7));
 		if (!saved) return;
 
-		uint64_t unix = 0;
-		for (int i = 0; i < 8; ++i) unix |= uint64_t(data[8 + i]) << (8 * i);
-		const auto latched = system_clock::from_time_t(static_cast<std::time_t>(unix));
+		uint64_t unix_time = 0;
+		for (int i = 0; i < 8; ++i) unix_time |= uint64_t(data[8 + i]) << (8 * i);
+		const auto latched = system_clock::from_time_t(static_cast<std::time_t>(unix_time));
 		// The clock kept running for the real time passed since it was saved.
 		m_Offset = *saved - LocalSeconds(latched);
 		// FlashGBX fills the control byte with 1 when it has none to give.
