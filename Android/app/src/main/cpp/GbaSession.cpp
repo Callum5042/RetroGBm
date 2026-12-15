@@ -94,6 +94,11 @@ void GbaSession::Tick()
 
         frame = m_Emulator.GetDisplay().pixels;
 
+        // Take the frame's sound even when it isn't played, so the core
+        // doesn't hold on to it.
+        m_Samples.clear();
+        m_Emulator.TakeSamples(m_Samples);
+
         // A game saves over several frames, so wait a second after the first
         // change for it to finish before writing the file.
         if (m_Emulator.SaveChanged())
@@ -105,10 +110,13 @@ void GbaSession::Tick()
     const auto run_time = steady_clock::now() - start;
 
     m_Display->Draw(frame.data(), Gba::Display::Width, Gba::Display::Height);
+    // The multiplier is frame time, so 0.5 makes sound twice as fast. As
+    // fast as the phone can (0 or less) has no speed to follow.
+    const float multiplier = m_FrameTimeMultiplier;
+    m_Audio.PlayFrame(m_Samples, multiplier > 0 ? 1.0f / multiplier : 1.0f);
     LogSpeed(run_time, steady_clock::now() - start);
 
     // A multiplier of 0 or less runs as fast as the phone can
-    const float multiplier = m_FrameTimeMultiplier;
     if (multiplier <= 0) return;
 
     const auto period = duration_cast<steady_clock::duration>(FrameTime * multiplier);
@@ -127,6 +135,7 @@ void GbaSession::Stop()
         WriteSave();
     }
     m_PauseCondition.notify_all();
+    m_Audio.Stop();
 }
 
 void GbaSession::Pause(bool pause)
@@ -136,6 +145,7 @@ void GbaSession::Pause(bool pause)
         m_Paused = pause;
     }
     m_PauseCondition.notify_all();
+    m_Audio.Pause(pause);
 
     // Android can close a paused app without warning, so keep the save on disk
     if (pause)

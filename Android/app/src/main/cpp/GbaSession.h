@@ -3,6 +3,8 @@
 #include <GbaCore/GbaEmulator.h>
 #include <RetroGBm/IDisplayOutput.h>
 
+#include "GbaAudio.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -32,6 +34,7 @@ public:
     bool IsRunning() const { return m_Running; }
     void Pause(bool pause);
     void Restart();
+    void SetAudioEnabled(bool enabled) { m_Audio.SetEnabled(enabled); }
 
     // A button by its Kotlin JoyPadButton code. 8 and 9 are L and R.
     void SetButton(int button, bool pressed);
@@ -48,6 +51,7 @@ private:
     void LogSpeed(std::chrono::steady_clock::duration run_time, std::chrono::steady_clock::duration frame_time);
 
     IDisplayOutput* m_Display;
+    GbaAudio m_Audio;
 
     // Guards the emulator between the emulator thread and the UI thread.
     mutable std::mutex m_Mutex;
@@ -67,6 +71,7 @@ private:
 
     // Used only by the emulator thread.
     std::chrono::steady_clock::time_point m_Deadline;
+    std::vector<int16_t> m_Samples;
     std::chrono::steady_clock::time_point m_StatsStart;
     std::chrono::steady_clock::duration m_StatsRunTime{};
     std::chrono::steady_clock::duration m_StatsFrameTime{};

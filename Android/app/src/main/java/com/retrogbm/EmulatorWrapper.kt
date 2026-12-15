@@ -79,6 +79,12 @@ class EmulatorWrapper {
         if (emulatorPtr != 0L) setSgbBorderEnabled(emulatorPtr, enabled)
     }
 
+    // Enable Sound, for whichever core runs the game
+    fun setAudioEnabled(enabled: Boolean) {
+        soundOutput.toggleAudio(enabled)
+        if (isGba) gbaSetAudioEnabled(gbaPtr, enabled)
+    }
+
     fun getVideoBuffer(): IntArray {
         return if (isGba) gbaGetVideoBuffer(gbaPtr) else getVideoBuffer(emulatorPtr)
     }
@@ -187,6 +193,7 @@ class EmulatorWrapper {
     private external fun gbaIsRunning(gbaPtr: Long): Boolean
     private external fun gbaPause(gbaPtr: Long, paused: Boolean)
     private external fun gbaRestart(gbaPtr: Long)
+    private external fun gbaSetAudioEnabled(gbaPtr: Long, enabled: Boolean)
     private external fun gbaPressButton(gbaPtr: Long, button: Int, pressed: Boolean)
     private external fun gbaSetFrameTimeMultiplier(gbaPtr: Long, multiplier: Float)
     private external fun gbaGetTitle(gbaPtr: Long): String
