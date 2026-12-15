@@ -889,6 +889,19 @@ void Application::ShowLinkPlayWindow()
 
 void Application::SaveState(const std::string& path)
 {
+	if (HasGbaRom())
+	{
+		// The core belongs to the GBA thread while it runs.
+		m_GbaThread = {};
+		if (!m_GbaEmulator->SaveStateFile(path))
+		{
+			Logger::Error("Failed to write GBA save state: " + path);
+			MessageBoxA(NULL, "Unable to write the save state", "Error", MB_OK | MB_ICONERROR);
+		}
+		StartGbaThread();
+		return;
+	}
+
 	if (m_Emulator->IsRunning())
 	{
 		m_Emulator->SaveState(path);
@@ -897,6 +910,22 @@ void Application::SaveState(const std::string& path)
 
 void Application::LoadState(const std::string& path)
 {
+	if (HasGbaRom())
+	{
+		m_GbaThread = {};
+		try
+		{
+			m_GbaEmulator->LoadStateFile(path);
+		}
+		catch (const std::exception& ex)
+		{
+			MessageBoxA(NULL, ex.what(), "Error", MB_OK | MB_ICONERROR);
+		}
+		// A stopped game runs again from the state.
+		StartGbaThread();
+		return;
+	}
+
 	if (m_Emulator->IsRunning())
 	{
 		try

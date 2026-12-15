@@ -951,10 +951,7 @@ void MainWindow::LoadRom(const std::string& path)
 	m_StatusPaused = false;
 
 	// Show savestate details
-	if (!gba)
-	{
-		UpdateSaveStateDetails();
-	}
+	UpdateSaveStateDetails();
 
 	// Show render window
 	ShowWindow(m_ListHwnd, SW_HIDE);
@@ -971,54 +968,75 @@ void MainWindow::UpdateSaveStateDetails()
 		savestate_path.append(filename);
 		savestate_path.append("Save-" + std::to_string(i) + ".state");
 
-		std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
-		if (file.is_open())
+		// The date modified and time played, from a GBA or Game Boy header
+		std::time_t modified = 0;
+		double played = 0;
+		if (m_Application->HasGbaRom())
 		{
+			const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
+			if (!info)
+			{
+				continue;
+			}
+			modified = std::chrono::system_clock::to_time_t(info->modified);
+			played = info->timePlayed.count();
+		}
+		else
+		{
+			std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
+			if (!file.is_open())
+			{
+				continue;
+			}
+
 			SaveStateHeader header;
 			file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
-
-			if (header.version == 1 || header.version == 2)
+			if (header.version != 1 && header.version != 2)
 			{
-				char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
-				if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
-				{
-					continue;
-				}
+				continue;
+			}
 
-				// Date modified string
-				char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
-				std::tm* date_modified = std::localtime(&header.date_modified);
-				std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
+			char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
+			if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
+			{
+				continue;
+			}
+			modified = header.date_modified;
+			played = header.time_played;
+		}
 
-				// Time played
-				std::chrono::duration<double> time_played(header.time_played);
-				auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
-				auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
+		// Date modified string
+		char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
+		std::tm* date_modified = std::localtime(&modified);
+		std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
 
-				std::wstringstream ss;
-				ss << L"Slot " << std::to_wstring(i) << L" - ";
+		// Time played
+		std::chrono::duration<double> time_played(played);
+		auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
+		auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
 
-				// Date modified
-				ss << date_modified_str << " - ";
+		std::wstringstream ss;
+		ss << L"Slot " << std::to_wstring(i) << L" - ";
 
-				// Hours
-				if (duration_in_hours.count() != 0)
-				{
-					ss << duration_in_hours.count() << " hours";
-					if (duration_in_minutes.count() != 0)
-					{
-						ss << " " << duration_in_minutes.count() << " minutes";
-					}
-				}
-				else
-				{
-					ss << duration_in_minutes.count() << " minutes";
-				}
+		// Date modified
+		ss << date_modified_str << " - ";
 
-				ModifyMenu(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING, m_MenuSaveSlot1 + i, ss.str().c_str());
-				ModifyMenu(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING, m_MenuLoadSlot1 + i, ss.str().c_str());
+		// Hours
+		if (duration_in_hours.count() != 0)
+		{
+			ss << duration_in_hours.count() << " hours";
+			if (duration_in_minutes.count() != 0)
+			{
+				ss << " " << duration_in_minutes.count() << " minutes";
 			}
 		}
+		else
+		{
+			ss << duration_in_minutes.count() << " minutes";
+		}
+
+		ModifyMenu(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING, m_MenuSaveSlot1 + i, ss.str().c_str());
+		ModifyMenu(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING, m_MenuLoadSlot1 + i, ss.str().c_str());
 	}
 }
 
