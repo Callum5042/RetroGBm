@@ -38,7 +38,7 @@ void GbaAudio::PlayFrame(std::span<const int16_t> samples)
     if (frames == 0) return;
 
     std::lock_guard lock(m_Mutex);
-    if (m_Paused) return;
+    if (!Playing()) return;
     if (m_Stream == nullptr)
     {
         if (std::chrono::steady_clock::now() < m_RetryAt || !Open()) return;
@@ -70,13 +70,26 @@ void GbaAudio::PlayFrame(std::span<const int16_t> samples)
 void GbaAudio::Pause(bool pause)
 {
     std::lock_guard lock(m_Mutex);
-    if (pause == m_Paused) return;
+    const bool was_playing = Playing();
     m_Paused = pause;
-    if (m_Stream == nullptr) return;
+    PlayingChanged(was_playing);
+}
 
-    if (pause)
+void GbaAudio::SetEnabled(bool enabled)
+{
+    std::lock_guard lock(m_Mutex);
+    const bool was_playing = Playing();
+    m_Enabled = enabled;
+    PlayingChanged(was_playing);
+}
+
+void GbaAudio::PlayingChanged(bool was_playing)
+{
+    if (Playing() == was_playing || m_Stream == nullptr) return;
+
+    if (!Playing())
     {
-        // Drop what was queued, so the game doesn't resume with old sound
+        // Drop what was queued, so the sound doesn't come back old
         AAudioStream_requestPause(m_Stream);
         AAudioStream_requestFlush(m_Stream);
     }
@@ -134,7 +147,7 @@ bool GbaAudio::Open()
     // Let the whole capacity fill, since PlayFrame keeps its own limit
     AAudioStream_setBufferSizeInFrames(m_Stream, AAudioStream_getBufferCapacityInFrames(m_Stream));
 
-    if (!m_Paused)
+    if (Playing())
     {
         result = AAudioStream_requestStart(m_Stream);
         if (result != AAUDIO_OK)

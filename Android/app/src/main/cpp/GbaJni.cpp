@@ -80,6 +80,12 @@ extern "C"
     }
 
     JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_gbaSetAudioEnabled(JNIEnv*, jobject, jlong ptr, jboolean enabled)
+    {
+        if (GbaSession* session = ToSession(ptr)) session->SetAudioEnabled(enabled);
+    }
+
+    JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_gbaPressButton(JNIEnv*, jobject, jlong ptr, jint button, jboolean pressed)
     {
         if (GbaSession* session = ToSession(ptr)) session->SetButton(button, pressed);

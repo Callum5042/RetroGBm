@@ -34,6 +34,7 @@ public:
     bool IsRunning() const { return m_Running; }
     void Pause(bool pause);
     void Restart();
+    void SetAudioEnabled(bool enabled) { m_Audio.SetEnabled(enabled); }
 
     // A button by its Kotlin JoyPadButton code. 8 and 9 are L and R.
     void SetButton(int button, bool pressed);

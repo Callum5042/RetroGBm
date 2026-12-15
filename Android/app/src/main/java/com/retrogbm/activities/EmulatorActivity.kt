@@ -531,7 +531,7 @@ class EmulatorActivity : ComponentActivity() {
 
         // Audio
         val enableSound = sharedPreferences.getBoolean("enable_sound", true)
-        viewModel.emulator.soundOutput.toggleAudio(enableSound)
+        viewModel.emulator.setAudioEnabled(enableSound)
 
         // Load the cheats
         val profilePath = absolutePath.let { "$it/profile.json" }

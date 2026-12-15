@@ -220,7 +220,7 @@ fun ListContent() {
                         putBoolean("enable_sound", it)
                     }
 
-                    Emulator.emulator.soundOutput.toggleAudio(it)
+                    Emulator.emulator.setAudioEnabled(it)
                 }
             )
         }
