@@ -249,4 +249,50 @@ namespace Gba
 		if (data[7] != 1) m_Control = data[7] & 0x7F;
 		m_Changed = false;
 	}
+
+	template<class Self, class Archive>
+	void Rtc::Serialize(Self& self, Archive& state)
+	{
+		state(self.m_Offset);
+		state(self.m_Control);
+		state(self.m_Written);
+		state(self.m_Direction);
+		state(self.m_Readable);
+		state(self.m_Pins);
+		state(self.m_Byte);
+		state(self.m_BitCount);
+		state(self.m_HaveCommand);
+		state(self.m_Command);
+		state(self.m_Reading);
+		state(self.m_ByteIndex);
+		state(self.m_ByteCount);
+		state(self.m_Bytes);
+	}
+
+	void Rtc::SaveState(State::Writer& state) const
+	{
+		state(m_Present);
+		Serialize(*this, state);
+	}
+
+	void Rtc::LoadState(State::Reader& state)
+	{
+		bool present = false;
+		state(present);
+		if (present != m_Present) throw State::InvalidState("The save state has a different cartridge clock");
+
+		const auto offset = m_Offset;
+		const auto control = m_Control;
+		Serialize(*this, state);
+
+		// The transfer indexes the 7 command bytes.
+		const int size = static_cast<int>(m_Bytes.size());
+		const bool valid = m_BitCount >= 0 && m_BitCount < 8
+			&& m_ByteCount >= 0 && m_ByteCount <= size
+			&& m_ByteIndex >= 0 && m_ByteIndex <= m_ByteCount
+			&& (!m_HaveCommand || m_ByteIndex < size);
+		if (!valid) throw State::InvalidState("Invalid clock transfer in the save state");
+
+		if (m_Offset != offset || m_Control != control) m_Changed = true;
+	}
 }

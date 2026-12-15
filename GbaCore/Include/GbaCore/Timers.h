@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <array>
 #include <cstdint>
 
@@ -24,6 +26,9 @@ namespace Gba
 		// Interrupt request bits for IF (bits 3-6) raised by overflows.
 		uint16_t Tick(unsigned cycles);
 
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		struct Timer
 		{
@@ -33,5 +38,6 @@ namespace Gba
 			unsigned prescaler = 0; // Cycles toward the next count
 		};
 		std::array<Timer, 4> m_Timers = {};
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

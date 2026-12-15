@@ -47,4 +47,21 @@ namespace Gba
 		if (address - Buffer < m_Buffer.size()) return static_cast<uint8_t>(m_Buffer[address - Buffer]);
 		return uint8_t(0);
 	}
+
+	template<class Self, class Archive>
+	void MgbaDebug::Serialize(Self& self, Archive& state)
+	{
+		state(self.m_Enabled);
+		state(self.m_Buffer);
+	}
+
+	void MgbaDebug::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void MgbaDebug::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+	}
 }

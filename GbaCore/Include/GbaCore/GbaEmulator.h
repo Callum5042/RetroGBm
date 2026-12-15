@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <istream>
 #include <optional>
+#include <ostream>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -69,6 +71,15 @@ namespace Gba
 		// Where the clock gets the host time. Tests replace it.
 		void SetClockSource(std::function<std::chrono::system_clock::time_point()> now) { m_Bus.Clock.Now = std::move(now); }
 
+		// A snapshot of the running game: the CPU, memory and hardware, the
+		// save memory and the clock. The ROM and the keys held aren't in it,
+		// so a state only fits the game it came from.
+		void SaveState(std::ostream& out) const;
+		// Throws State::InvalidState if the state is cut short, holds values
+		// the hardware can't, or has a different save type or clock. The
+		// emulator is then left as it was.
+		void LoadState(std::istream& in);
+
 	private:
 		Bus m_Bus;
 		Cpu m_Cpu;
@@ -84,5 +95,8 @@ namespace Gba
 		};
 		std::optional<Pipeline> m_Pipeline;
 		bool PipelineHolds(uint32_t pc, bool thumb) const;
+
+		void WriteState(State::Writer& state) const;
+		void ReadState(State::Reader& state);
 	};
 }

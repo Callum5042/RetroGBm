@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -54,6 +56,13 @@ namespace Gba
 		bool Changed() const { return m_Changed; }
 		void ClearChanged() { m_Changed = false; }
 
+		// The port, any transfer, and the clock as an offset from the host's
+		// time, so it keeps running from when the state is loaded. Loading
+		// needs the clock fitted as it was, and marks it changed if the time
+		// or control differ.
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 		// Where the host time comes from. Tests replace it.
 		std::function<std::chrono::system_clock::time_point()> Now = [] { return std::chrono::system_clock::now(); };
 
@@ -65,6 +74,7 @@ namespace Gba
 		void ProcessByte(uint8_t value);
 		void SetDateTime(std::span<const uint8_t> bytes);
 		void SetTime(std::span<const uint8_t> bytes);
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 
 		bool m_Present = false;
 		int64_t m_Offset = 0; // Seconds the chip runs ahead of local time

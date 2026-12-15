@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -31,8 +33,12 @@ namespace Gba
 		// Nothing while turned off, so the read sees the open bus.
 		std::optional<uint8_t> ReadByte(uint32_t address) const;
 
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		bool m_Enabled = false;
 		std::array<char, 0x100> m_Buffer = {};
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

@@ -23,6 +23,9 @@
     <ClInclude Include="Include\GbaCore\Rtc.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="Include\GbaCore\State.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="Include\GbaCore\Bios.h">
       <Filter>Header Files</Filter>
     </ClInclude>

@@ -1,8 +1,11 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace Gba
 {
@@ -49,6 +52,9 @@ namespace Gba
 		// False leaves PC on the instruction we couldn't execute.
 		bool Execute(Bus& bus, uint32_t opcode);
 
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		struct RegisterBank
 		{
@@ -61,6 +67,9 @@ namespace Gba
 		std::array<RegisterBank, 6> m_Banks = {};
 		std::array<uint32_t, 5> m_AlternateHigh = {}; // R8-R12 across FIQ transitions
 		bool SetCpsr(uint32_t value);
+		// The register bank of a CPSR's mode, or nullopt for an invalid mode.
+		static std::optional<std::size_t> ModeBank(uint32_t cpsr);
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 		bool ExecuteArm(Bus& bus, uint32_t opcode);
 		bool ExecuteThumb(Bus& bus, uint16_t opcode);
 	};

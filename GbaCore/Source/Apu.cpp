@@ -84,4 +84,22 @@ namespace Gba
 		const size_t index = (address - Base) / 2;
 		return static_cast<uint16_t>(m_Registers[index] & ReadMasks[index]);
 	}
+
+	template<class Self, class Archive>
+	void Apu::Serialize(Self& self, Archive& state)
+	{
+		state(self.m_Registers);
+		state(self.m_WaveBanks[0]);
+		state(self.m_WaveBanks[1]);
+	}
+
+	void Apu::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void Apu::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+	}
 }

@@ -73,4 +73,26 @@ namespace Gba
 		}
 		return requests;
 	}
+
+	template<class Self, class Archive>
+	void Timers::Serialize(Self& self, Archive& state)
+	{
+		for (auto& timer : self.m_Timers)
+		{
+			state(timer.reload);
+			state(timer.counter);
+			state(timer.control);
+			state(timer.prescaler);
+		}
+	}
+
+	void Timers::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void Timers::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+	}
 }

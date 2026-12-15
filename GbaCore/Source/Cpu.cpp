@@ -61,20 +61,57 @@ namespace Gba
 		m_Cpsr = thumb ? m_Cpsr | 0x20u : m_Cpsr & ~0x20u;
 	}
 
-	bool Cpu::SetCpsr(uint32_t value)
+	std::optional<size_t> Cpu::ModeBank(uint32_t cpsr)
 	{
-		size_t bank;
-		switch (value & 0x1F)
+		switch (cpsr & 0x1F)
 		{
 			case 0x10: // User and System share registers.
-			case 0x1F: bank = 0; break;
-			case 0x11: bank = 1; break; // FIQ
-			case 0x12: bank = 2; break; // IRQ
-			case 0x13: bank = 3; break; // Supervisor
-			case 0x17: bank = 4; break; // Abort
-			case 0x1B: bank = 5; break; // Undefined
-			default: return false;
+			case 0x1F: return 0;
+			case 0x11: return 1; // FIQ
+			case 0x12: return 2; // IRQ
+			case 0x13: return 3; // Supervisor
+			case 0x17: return 4; // Abort
+			case 0x1B: return 5; // Undefined
+			default: return std::nullopt;
 		}
+	}
+
+	template<class Self, class Archive>
+	void Cpu::Serialize(Self& self, Archive& state)
+	{
+		state(self.Registers);
+		state(self.StackPointer);
+		state(self.ProgramCounter);
+		state(self.LinkRegister);
+		state(self.m_Cpsr);
+		for (auto& bank : self.m_Banks)
+		{
+			state(bank.sp);
+			state(bank.lr);
+			state(bank.savedStatus);
+		}
+		state(self.m_AlternateHigh);
+	}
+
+	void Cpu::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void Cpu::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+		// The bank in use follows from the mode.
+		const auto bank = ModeBank(m_Cpsr);
+		if (!bank) throw State::InvalidState("Invalid CPU mode in the save state");
+		m_Bank = *bank;
+	}
+
+	bool Cpu::SetCpsr(uint32_t value)
+	{
+		const auto mode = ModeBank(value);
+		if (!mode) return false;
+		const size_t bank = *mode;
 
 		if (bank != m_Bank)
 		{

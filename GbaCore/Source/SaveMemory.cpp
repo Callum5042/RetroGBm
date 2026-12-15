@@ -9,6 +9,8 @@ namespace Gba
 	constexpr uint32_t FlashSectorSize = 4 * 1024;
 	constexpr size_t SmallEepromSize = 512;
 	constexpr size_t LargeEepromSize = 8 * 1024;
+	// The largest save memory, 128 KB flash.
+	constexpr size_t MaxSaveSize = 128 * 1024;
 	// Each EEPROM address picks a block of 8 bytes.
 	constexpr uint32_t EepromBlockSize = 8;
 
@@ -219,5 +221,66 @@ namespace Gba
 			case 0xB0: m_SelectBank = m_Type == SaveType::Flash128; break;
 			case 0xF0: m_Identify = false; break;
 		}
+	}
+
+	template<class Self, class Archive>
+	void SaveMemory::Serialize(Self& self, Archive& state)
+	{
+		state.Block(self.m_Data, MaxSaveSize);
+		state(self.m_Unlock);
+		state(self.m_Identify);
+		state(self.m_EraseArmed);
+		state(self.m_Program);
+		state(self.m_SelectBank);
+		state(self.m_Bank);
+		state(self.m_EepromAddressBits);
+		state(self.m_EepromPhase);
+		state(self.m_EepromBitCount);
+		state(self.m_EepromRead);
+		state(self.m_EepromAddress);
+		state(self.m_EepromData);
+		state(self.m_EepromReadBlock);
+		state(self.m_EepromReadBit);
+	}
+
+	void SaveMemory::SaveState(State::Writer& state) const
+	{
+		state(m_Type);
+		Serialize(*this, state);
+	}
+
+	void SaveMemory::LoadState(State::Reader& state)
+	{
+		SaveType type = SaveType::None;
+		state(type);
+		if (type != m_Type) throw State::InvalidState("The save state has a different save type");
+
+		const auto previous = m_Data;
+		Serialize(*this, state);
+
+		// The data and command state must be ones the memory can reach, as
+		// they index the data.
+		bool valid = m_Unlock >= 0 && m_Unlock <= 2
+			&& (m_Bank == 0 || (m_Type == SaveType::Flash128 && m_Bank == 0x10000))
+			&& m_EepromBitCount >= 0 && m_EepromBitCount <= 64
+			&& m_EepromReadBit >= 0 && m_EepromReadBit <= EepromReplyBits;
+		if (m_Type == SaveType::Eeprom)
+		{
+			const size_t size = m_EepromAddressBits == 6 ? SmallEepromSize : m_EepromAddressBits == 14 ? LargeEepromSize : 0;
+			const size_t blocks = size / EepromBlockSize;
+			const bool addressed = m_EepromPhase == EepromPhase::Data || m_EepromPhase == EepromPhase::Stop;
+			valid = valid && (m_EepromAddressBits == 0 || size != 0) && m_Data.size() == size
+				&& static_cast<unsigned>(m_EepromPhase) <= static_cast<unsigned>(EepromPhase::Stop)
+				&& (size != 0 || (m_EepromPhase == EepromPhase::Command && m_EepromReadBit == EepromReplyBits))
+				&& (!addressed || m_EepromAddress < blocks)
+				&& (m_EepromReadBit == EepromReplyBits || m_EepromReadBlock < blocks);
+		}
+		else
+		{
+			valid = valid && m_Data.size() == previous.size() && m_EepromAddressBits == 0;
+		}
+		if (!valid) throw State::InvalidState("Invalid save memory in the save state");
+
+		if (m_Data != previous) m_Changed = true;
 	}
 }

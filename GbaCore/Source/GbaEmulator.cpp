@@ -2,6 +2,7 @@
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
 #include <fstream>
+#include <sstream>
 #include <utility>
 
 namespace Gba
@@ -156,5 +157,67 @@ namespace Gba
 			if (!Tick()) return false;
 		}
 		return true;
+	}
+
+	void GbaEmulator::SaveState(std::ostream& out) const
+	{
+		State::Writer state(out);
+		WriteState(state);
+	}
+
+	void GbaEmulator::LoadState(std::istream& in)
+	{
+		if (!m_Bus.HasRom()) throw State::InvalidState("No game is loaded");
+
+		// Keep what is running, so a state that fails partway can be undone.
+		std::stringstream backup;
+		SaveState(backup);
+		const bool saveChanged = m_Bus.Save.Changed();
+		const bool clockChanged = m_Bus.Clock.Changed();
+		try
+		{
+			State::Reader state(in);
+			ReadState(state);
+		}
+		catch (...)
+		{
+			State::Reader restore(backup);
+			ReadState(restore);
+			if (!saveChanged) m_Bus.Save.ClearChanged();
+			if (!clockChanged) m_Bus.Clock.ClearChanged();
+			throw;
+		}
+	}
+
+	void GbaEmulator::WriteState(State::Writer& state) const
+	{
+		m_Cpu.SaveState(state);
+		state(m_Blocked);
+		state(m_Pipeline.has_value());
+		if (m_Pipeline)
+		{
+			state(m_Pipeline->address);
+			state(m_Pipeline->thumb);
+			state(m_Pipeline->opcodes);
+		}
+		m_Bus.SaveState(state);
+	}
+
+	void GbaEmulator::ReadState(State::Reader& state)
+	{
+		m_Cpu.LoadState(state);
+		state(m_Blocked);
+		bool hasPipeline = false;
+		state(hasPipeline);
+		m_Pipeline.reset();
+		if (hasPipeline)
+		{
+			Pipeline pipeline;
+			state(pipeline.address);
+			state(pipeline.thumb);
+			state(pipeline.opcodes);
+			m_Pipeline = pipeline;
+		}
+		m_Bus.LoadState(state);
 	}
 }
