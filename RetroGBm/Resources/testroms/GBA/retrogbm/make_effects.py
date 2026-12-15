@@ -25,7 +25,7 @@ The cases:
 3. Window edges: WIN0's left edge is right of its right edge, so it
    wraps round the screen; WIN1's right edge is past the screen.
    GBATEK says the first is read as ending at the screen edge; this
-   case follows mGBA, which wraps, as later hardware tests found.
+   case follows mGBA, which wraps, as hardware tests found.
 4. OBJ window: a diamond-shaped sprite shows BG0 inside it and isn't
    drawn itself; BG1, BG2 and OBJ outside.
 5. Alpha blending of BG0 over BG1, BG2 and the backdrop, with EVA 20

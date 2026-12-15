@@ -2323,6 +2323,33 @@ namespace GbaCoreTests
 			Assert::IsTrue(expected[EffectsRom::Cases - 1] == rom.Expected());
 		}
 
+		// Shows each listed case (numbered from 1, as in make_effects.py) and
+		// checks its Actual picture matches its Expected one pixel by pixel.
+		static void VerifyEffectsCases(std::initializer_list<int> cases)
+		{
+			EffectsRom rom;
+			int shown = 1;
+			for (int number : cases)
+			{
+				for (; shown < number; ++shown) rom.Press(Key::Right);
+				const auto actual = rom.Actual();
+				const auto expected = rom.Expected();
+				for (size_t i = 0; i < actual.size(); ++i)
+				{
+					if (actual[i] == expected[i]) continue;
+					Assert::Fail(std::format(L"effects.gba case {}: pixel ({}, {}) is 0x{:08X}, expected 0x{:08X}",
+						number, i % Display::Width, i / Display::Width, actual[i], expected[i]).c_str());
+				}
+			}
+		}
+
+		TEST_METHOD(EffectsGba_WindowsMatchExpected)
+		{
+			// WIN0, WIN0 over WIN1, window edges that wrap or run off the
+			// screen, and the OBJ window.
+			VerifyEffectsCases({ 1, 2, 3, 4 });
+		}
+
 		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithB)
 		{
 			const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/mode5.gba";
