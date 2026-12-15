@@ -82,6 +82,12 @@ extern "C"
     }
 
     JNIEXPORT void JNICALL
+    Java_com_retrogbm_EmulatorWrapper_gbaSetRewinding(JNIEnv*, jobject, jlong ptr, jboolean rewinding)
+    {
+        if (GbaSession* session = ToSession(ptr)) session->SetRewinding(rewinding);
+    }
+
+    JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_gbaRestart(JNIEnv*, jobject, jlong ptr)
     {
         if (GbaSession* session = ToSession(ptr)) session->Restart();

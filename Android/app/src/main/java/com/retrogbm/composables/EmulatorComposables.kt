@@ -137,7 +137,7 @@ fun EmulatorMenuBar(
         mutableStateOf(false)
     }
 
-    // The GBA core has no rewind, cheats or link cable yet, so GBA games don't offer them
+    // The GBA core has no cheats or link cable yet, so GBA games don't offer them
     val isGba = viewModel.emulator.isGba
 
     TopAppBar(
@@ -177,28 +177,26 @@ fun EmulatorMenuBar(
                     contentDescription = stringResource(id = R.string.quick_load)
                 )
             }
-            if (!isGba) {
-                // Rewind, while held
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .pointerInput(Unit) {
-                            detectTapGestures(onPress = {
-                                viewModel.emulator.setRewinding(true)
-                                try {
-                                    tryAwaitRelease()
-                                } finally {
-                                    viewModel.emulator.setRewinding(false)
-                                }
-                            })
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FastRewind,
-                        contentDescription = stringResource(id = R.string.rewind)
-                    )
-                }
+            // Rewind, while held
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            viewModel.emulator.setRewinding(true)
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                viewModel.emulator.setRewinding(false)
+                            }
+                        })
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FastRewind,
+                    contentDescription = stringResource(id = R.string.rewind)
+                )
             }
             // Emulation speed
             IconButton(onClick = {

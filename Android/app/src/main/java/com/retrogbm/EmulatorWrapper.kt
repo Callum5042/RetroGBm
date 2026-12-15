@@ -102,9 +102,8 @@ class EmulatorWrapper {
     }
 
     // While rewinding, emulation goes back through the last few seconds.
-    // GBA games can't rewind yet.
     fun setRewinding(rewinding: Boolean) {
-        if (!isGba) setRewinding(emulatorPtr, rewinding)
+        if (isGba) gbaSetRewinding(gbaPtr, rewinding) else setRewinding(emulatorPtr, rewinding)
     }
 
     fun getCartridgeTitle(): String {
@@ -194,6 +193,7 @@ class EmulatorWrapper {
     private external fun gbaIsRunning(gbaPtr: Long): Boolean
     private external fun gbaPause(gbaPtr: Long, paused: Boolean)
     private external fun gbaRestart(gbaPtr: Long)
+    private external fun gbaSetRewinding(gbaPtr: Long, rewinding: Boolean)
     private external fun gbaSaveState(gbaPtr: Long, path: String)
     private external fun gbaLoadState(gbaPtr: Long, path: String)
     private external fun gbaSetAudioEnabled(gbaPtr: Long, enabled: Boolean)

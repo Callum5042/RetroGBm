@@ -4,10 +4,12 @@
 #include <GbaCore/Display.h>
 #include <GbaCore/Keypad.h>
 #include <GbaCore/Ppu.h>
+#include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Logger.h>
 
 #include <array>
 #include <cstdio>
+#include <sstream>
 #include <thread>
 
 using namespace std::chrono;
@@ -29,7 +31,8 @@ namespace
     };
 }
 
-GbaSession::GbaSession(IDisplayOutput* display) : m_Display(display)
+GbaSession::GbaSession(IDisplayOutput* display) : m_Display(display),
+    m_Rewind(CgbEmulator::RewindSeconds * 60 / CgbEmulator::RewindFrameInterval, CgbEmulator::RewindMaxBytes)
 {
 }
 
@@ -60,6 +63,8 @@ bool GbaSession::LoadRom(std::vector<uint8_t> rom, std::filesystem::path save_pa
         Logger::Info("Loaded GBA save: " + m_SavePath.string());
     }
 
+    m_Rewind.Clear();
+    m_FramesSinceRewindState = 0;
     m_Deadline = steady_clock::now();
     m_StatsStart = m_Deadline;
     m_Running = true;
@@ -79,48 +84,75 @@ void GbaSession::Tick()
     }
 
     std::vector<uint32_t> frame;
+    // Frame times until the next Tick
+    int frames = 1;
+    bool rewinding = false;
     const auto start = steady_clock::now();
     {
         std::lock_guard lock(m_Mutex);
         if (!m_Running) return;
 
-        m_Emulator.SetKeys(m_Keys);
-        if (!m_Emulator.RunUntilVBlank())
+        // Go back at the speed the states were taken. With none left, wait a
+        // frame rather than spin.
+        rewinding = m_Rewinding;
+        if (rewinding)
         {
-            // The game reached something the core can't run yet
-            Logger::Error("GBA core stopped at PC " + std::to_string(m_Emulator.GetPC()));
-            m_Running = false;
+            m_FramesSinceRewindState = 0;
+            if (StepRewind()) frames = CgbEmulator::RewindFrameInterval;
+            frame = m_Emulator.GetDisplay().pixels;
         }
-
-        frame = m_Emulator.GetDisplay().pixels;
-
-        // Take the frame's sound even when it isn't played, so the core
-        // doesn't hold on to it.
-        m_Samples.clear();
-        m_Emulator.TakeSamples(m_Samples);
-
-        // A game saves over several frames, so wait a second after the first
-        // change for it to finish before writing the file.
-        if (m_Emulator.SaveChanged())
+        else
         {
-            if (!m_SaveChanged) m_SaveChanged = steady_clock::now();
-            if (!m_Running || steady_clock::now() - *m_SaveChanged >= 1s) WriteSave();
+            m_Emulator.SetKeys(m_Keys);
+            if (!m_Emulator.RunUntilVBlank())
+            {
+                // The game reached something the core can't run yet
+                Logger::Error("GBA core stopped at PC " + std::to_string(m_Emulator.GetPC()));
+                m_Running = false;
+            }
+
+            frame = m_Emulator.GetDisplay().pixels;
+
+            // Take the frame's sound even when it isn't played, so the core
+            // doesn't hold on to it.
+            m_Samples.clear();
+            m_Emulator.TakeSamples(m_Samples);
+
+            // A game saves over several frames, so wait a second after the first
+            // change for it to finish before writing the file.
+            if (m_Emulator.SaveChanged())
+            {
+                if (!m_SaveChanged) m_SaveChanged = steady_clock::now();
+                if (!m_Running || steady_clock::now() - *m_SaveChanged >= 1s) WriteSave();
+            }
+
+            // States are taken at VBlank, so each one holds a whole picture
+            if (m_Running && ++m_FramesSinceRewindState >= CgbEmulator::RewindFrameInterval)
+            {
+                CaptureRewindState();
+                m_FramesSinceRewindState = 0;
+            }
         }
     }
     const auto run_time = steady_clock::now() - start;
 
     m_Display->Draw(frame.data(), Gba::Display::Width, Gba::Display::Height);
-    // The multiplier is frame time, so 0.5 makes sound twice as fast. As
-    // fast as the phone can (0 or less) has no speed to follow.
     const float multiplier = m_FrameTimeMultiplier;
-    m_Audio.PlayFrame(m_Samples, multiplier > 0 ? 1.0f / multiplier : 1.0f);
-    LogSpeed(run_time, steady_clock::now() - start);
+    if (!rewinding)
+    {
+        // The multiplier is frame time, so 0.5 makes sound twice as fast. As
+        // fast as the phone can (0 or less) has no speed to follow.
+        m_Audio.PlayFrame(m_Samples, multiplier > 0 ? 1.0f / multiplier : 1.0f);
+        LogSpeed(run_time, steady_clock::now() - start);
+    }
 
-    // A multiplier of 0 or less runs as fast as the phone can
-    if (multiplier <= 0) return;
+    // A multiplier of 0 or less runs as fast as the phone can, but rewinding
+    // keeps to the GBA's speed so it can be followed.
+    const float pace = multiplier > 0 ? multiplier : (rewinding ? 1.0f : 0.0f);
+    if (pace <= 0) return;
 
-    const auto period = duration_cast<steady_clock::duration>(FrameTime * multiplier);
-    m_Deadline += period;
+    const auto period = duration_cast<steady_clock::duration>(FrameTime * pace);
+    m_Deadline += period * frames;
     std::this_thread::sleep_until(m_Deadline);
 
     // After a pause or a slow frame, start timing again rather than racing to catch up
@@ -159,6 +191,8 @@ void GbaSession::Restart()
 {
     std::lock_guard lock(m_Mutex);
     m_Emulator.Restart();
+    m_Rewind.Clear();
+    m_FramesSinceRewindState = 0;
 }
 
 bool GbaSession::SaveState(const std::filesystem::path& path)
@@ -171,6 +205,8 @@ void GbaSession::LoadState(const std::filesystem::path& path)
 {
     std::lock_guard lock(m_Mutex);
     m_Emulator.LoadStateFile(path);
+    m_Rewind.Clear();
+    m_FramesSinceRewindState = 0;
 }
 
 void GbaSession::SetButton(int button, bool pressed)
@@ -203,6 +239,41 @@ void GbaSession::WriteSave()
     {
         Logger::Error("Failed to write GBA save: " + m_SavePath.string());
     }
+}
+
+void GbaSession::CaptureRewindState()
+{
+    std::ostringstream state(std::ios::binary);
+    m_Emulator.SaveState(state);
+
+    const std::string& data = state.str();
+    m_Rewind.Push(std::vector<uint8_t>(data.begin(), data.end()));
+}
+
+bool GbaSession::StepRewind()
+{
+    std::vector<uint8_t> data;
+    if (!m_Rewind.Pop(data)) return false;
+
+    try
+    {
+        std::istringstream state(std::string(data.begin(), data.end()), std::ios::binary);
+        m_Emulator.LoadState(state);
+    }
+    catch (const std::exception& ex)
+    {
+        // The core is left as it was, so carry on from there
+        Logger::Error(std::string("Unable to rewind the GBA: ") + ex.what());
+        m_Rewind.Clear();
+        return false;
+    }
+
+    // Drop the sound from before the state, so it doesn't play when the game
+    // carries on.
+    m_Samples.clear();
+    m_Emulator.TakeSamples(m_Samples);
+    m_Samples.clear();
+    return true;
 }
 
 void GbaSession::LogSpeed(steady_clock::duration run_time, steady_clock::duration frame_time)

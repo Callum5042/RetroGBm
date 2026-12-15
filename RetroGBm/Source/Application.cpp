@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <chrono>
 #include <optional>
+#include <sstream>
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
@@ -281,6 +282,8 @@ bool Application::LoadGbaRom(const std::filesystem::path& file)
 	}
 
 	m_GbaEmulator = std::move(gba);
+	m_GbaRewind.SetLimits(CgbEmulator::RewindSeconds * 60 / CgbEmulator::RewindFrameInterval, CgbEmulator::RewindMaxBytes);
+	m_GbaRewind.Clear();
 	++m_GameNumber;
 	StartGbaThread();
 	return true;
@@ -311,11 +314,28 @@ void Application::StartGbaThread()
 		std::optional<steady_clock::time_point> save_changed;
 		auto vps_start = steady_clock::now();
 		int vps = 0, frame_count = 0;
+		int frames_since_rewind_state = 0;
 		std::vector<int16_t> samples;
 		while (!stop.stop_requested())
 		{
 			// Read each frame, so a speed change applies straight away
 			const auto period = duration_cast<steady_clock::duration>(frame_time / m_GbaSpeed.load());
+
+			// While rewinding, nothing runs and each step goes back one state, at the speed the states were taken.
+			// With none left, wait a frame rather than spin
+			if (m_GbaRewinding)
+			{
+				frames_since_rewind_state = 0;
+				const int frames = StepGbaRewind() ? CgbEmulator::RewindFrameInterval : 1;
+				m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
+					m_GbaEmulator->GetPC(), true, m_GbaEmulator->IsBlocked(), vps));
+
+				deadline += period * frames;
+				timer.SleepUntil(deadline);
+				if (steady_clock::now() > deadline + period) deadline = steady_clock::now();
+				continue;
+			}
+
 			m_GbaEmulator->SetKeys(m_GbaKeys.load());
 			const bool running = m_GbaEmulator->RunUntilVBlank();
 
@@ -350,11 +370,55 @@ void Application::StartGbaThread()
 				}
 			}
 			if (!running) break;
+
+			// States are taken at VBlank, so each one holds a whole picture
+			if (++frames_since_rewind_state >= CgbEmulator::RewindFrameInterval)
+			{
+				CaptureGbaRewindState();
+				frames_since_rewind_state = 0;
+			}
+
 			deadline += period;
 			timer.SleepUntil(deadline);
 			if (steady_clock::now() > deadline + period) deadline = steady_clock::now();
 		}
 	});
+}
+
+void Application::CaptureGbaRewindState()
+{
+	std::ostringstream state(std::ios::binary);
+	m_GbaEmulator->SaveState(state);
+
+	const std::string& data = state.str();
+	m_GbaRewind.Push(std::vector<uint8_t>(data.begin(), data.end()));
+}
+
+bool Application::StepGbaRewind()
+{
+	std::vector<uint8_t> data;
+	if (!m_GbaRewind.Pop(data))
+	{
+		return false;
+	}
+
+	try
+	{
+		std::istringstream state(std::string(data.begin(), data.end()), std::ios::binary);
+		m_GbaEmulator->LoadState(state);
+	}
+	catch (const std::exception& ex)
+	{
+		// The core is left as it was, so carry on from there
+		Logger::Error(std::string("Unable to rewind the GBA: ") + ex.what());
+		m_GbaRewind.Clear();
+		return false;
+	}
+
+	// Drop the sound from before the state, so it doesn't play when the game carries on
+	std::vector<int16_t> samples;
+	m_GbaEmulator->TakeSamples(samples);
+	return true;
 }
 
 void Application::RestartGba()
@@ -363,6 +427,7 @@ void Application::RestartGba()
 	m_GbaThread = {}; // Request stop and join before resetting the core.
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator->Restart();
+	m_GbaRewind.Clear();
 	StartGbaThread();
 }
 
@@ -372,6 +437,7 @@ void Application::StopEmulator()
 	WriteGbaSave();
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator.reset();
+	m_GbaRewind.Clear();
 
 	// The cheats window edits the running game's cheats, so close it with the game
 	if (CheatsWindow != nullptr)
@@ -626,9 +692,11 @@ void Application::ReleaseKeyboardButtons()
 
 void Application::UpdateRewind()
 {
+	const bool rewinding = m_KeyboardRewind || m_ControllerRewind;
+	m_GbaRewinding = rewinding;
 	if (m_Emulator != nullptr)
 	{
-		m_Emulator->SetRewinding(m_KeyboardRewind || m_ControllerRewind);
+		m_Emulator->SetRewinding(rewinding);
 	}
 }
 
@@ -957,6 +1025,7 @@ void Application::LoadState(const std::string& path)
 		try
 		{
 			m_GbaEmulator->LoadStateFile(path);
+			m_GbaRewind.Clear();
 		}
 		catch (const std::exception& ex)
 		{
