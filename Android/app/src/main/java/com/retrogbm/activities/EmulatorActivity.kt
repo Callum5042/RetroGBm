@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.provider.OpenableColumns
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -63,6 +62,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.retrogbm.CheatCode
 import com.retrogbm.JoyPadButton
 import com.retrogbm.profile.ProfileCheatCode
+import com.retrogbm.utilities.canPlayRom
+import com.retrogbm.utilities.getFileName
+import com.retrogbm.utilities.isGbaFile
 import kotlin.math.abs
 
 class EmulatorActivity : ComponentActivity() {
@@ -164,7 +166,7 @@ class EmulatorActivity : ComponentActivity() {
                         val openDocumentLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument(),
                             onResult = { uri ->
-                                if (uri != null) {
+                                if (uri != null && canPlayRom(context, uri)) {
                                     val currentActivity = context as? Activity
                                     currentActivity?.let { activity ->
 
@@ -293,7 +295,13 @@ class EmulatorActivity : ComponentActivity() {
                             onScreenshot = {
                                 viewModel.emulator.pause()
 
-                                val bitmap = createBitmap(160, 144)
+                                // The screen is 160x144, 256x224 with a Super Game Boy border, or 240x160 on a GBA
+                                val pixels = viewModel.emulator.getVideoBuffer()
+                                val bitmap = when (pixels.size) {
+                                    240 * 160 -> createBitmap(240, 160)
+                                    256 * 224 -> createBitmap(256, 224)
+                                    else -> createBitmap(160, 144)
+                                }
                                 val screenshotPath = absolutePath?.let { "$it/Screenshots" }
                                 val guid = UUID.randomUUID().toString()
 
@@ -304,8 +312,7 @@ class EmulatorActivity : ComponentActivity() {
 
                                 val file = File("$screenshotPath/$guid.png") // Save as PNG
 
-                                val pixels = viewModel.emulator.getVideoBuffer()
-                                val pixelsBuffer = IntBuffer.wrap(pixels.toList().toIntArray())
+                                val pixelsBuffer = IntBuffer.wrap(pixels)
                                 bitmap.copyPixelsFromBuffer(pixelsBuffer)
 
                                 FileOutputStream(file).use { out ->
@@ -409,6 +416,8 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, true)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, true)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, true)
+            KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, true)
+            KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, true)
             KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(true)
 
             else -> return super.onKeyDown(keyCode, event)
@@ -424,6 +433,8 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, false)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, false)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, false)
+            KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, false)
+            KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, false)
             KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(false)
 
             else -> return super.onKeyUp(keyCode, event)
@@ -503,11 +514,15 @@ class EmulatorActivity : ComponentActivity() {
         // Get boot rom options
         val skipBootRom = sharedPreferences.getBoolean("skip_boot_rom", true)
 
-        // Load ROM
-        val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
-        viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
-            sharedPreferences.getBoolean("dmg_colourisation", true),
-            sharedPreferences.getBoolean("sgb_border", false))
+        // Load ROM. GBA saves use the raw .sav layout other emulators share, so their saves can be copied in.
+        if (isGbaFile(fileName)) {
+            viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")
+        } else {
+            val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
+            viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
+                sharedPreferences.getBoolean("dmg_colourisation", true),
+                sharedPreferences.getBoolean("sgb_border", false))
+        }
 
         // Store fileName
         this.fileName = fileName
@@ -555,25 +570,6 @@ class EmulatorActivity : ComponentActivity() {
         }
 
         return outputStream.toByteArray()
-    }
-
-    private fun getFileName(context: Context, uri: Uri): String? {
-        return when (uri.scheme) {
-            "content" -> {
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1 && cursor.moveToFirst()) {
-                        cursor.getString(nameIndex)
-                    } else {
-                        null
-                    }
-                }
-            }
-            "file" -> {
-                File(uri.path ?: return null).name
-            }
-            else -> null
-        }
     }
 
     private fun updateProfile() {

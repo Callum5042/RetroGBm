@@ -19,8 +19,12 @@ set(EmulatorCoreIncDir "${SourceDir}CgbCore/Include")
 set(EmulatorCoreSrcDir "${SourceDir}CgbCore/Source")
 set(EmulatorCoreExternalIncDir "${SourceDir}CgbCore/External")
 
+set(GbaCoreIncDir "${SourceDir}GbaCore/Include")
+set(GbaCoreSrcDir "${SourceDir}GbaCore/Source")
+
 include_directories(${EmulatorCoreIncDir})
 include_directories(${EmulatorCoreExternalIncDir})
+include_directories(${GbaCoreIncDir})
 
 # -------- Optimization Flags (aggressive) --------
 # Apply only in Release mode
@@ -53,6 +57,8 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         KotlinDisplayOutputWrapper.cpp
         KotlinNetworkOutputWrapper.cpp
         JniLoader.cpp
+        GbaSession.cpp
+        GbaJni.cpp
 
         ${EmulatorCoreSrcDir}/Cartridge/BaseCartridge.cpp
         ${EmulatorCoreSrcDir}/Cartridge/CartridgeHeader.cpp
@@ -93,6 +99,22 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${EmulatorCoreSrcDir}/Audio/SoundMode4.cpp
         ${EmulatorCoreSrcDir}/Audio/SoundModeBase.cpp
         ${EmulatorCoreSrcDir}/Audio/VolumeEnvelope.cpp
+
+        ${GbaCoreSrcDir}/Apu.cpp
+        ${GbaCoreSrcDir}/Bios.cpp
+        ${GbaCoreSrcDir}/Bus.cpp
+        ${GbaCoreSrcDir}/Cartridge/CartridgeHeader.cpp
+        ${GbaCoreSrcDir}/Cpu.cpp
+        ${GbaCoreSrcDir}/Dma.cpp
+        ${GbaCoreSrcDir}/GbaEmulator.cpp
+        ${GbaCoreSrcDir}/Instructions.cpp
+        ${GbaCoreSrcDir}/MgbaDebug.cpp
+        ${GbaCoreSrcDir}/MultiplyCarry.cpp
+        ${GbaCoreSrcDir}/Ppu.cpp
+        ${GbaCoreSrcDir}/Rtc.cpp
+        ${GbaCoreSrcDir}/SaveMemory.cpp
+        ${GbaCoreSrcDir}/Thumb.cpp
+        ${GbaCoreSrcDir}/Timers.cpp
 )
 
 # Specifies libraries CMake should link to your target library. You

@@ -61,10 +61,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
+import com.retrogbm.FeatureFlags
 import com.retrogbm.R
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.TimeFormatter
+import com.retrogbm.utilities.canPlayRom
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,6 +79,7 @@ class HomeActivity : ComponentActivity() {
 
     companion object {
         private const val ROM_DIRECTORY_KEY = "rom_directory"
+        private val RomExtensions = if (FeatureFlags.GameBoyAdvance) listOf(".gb", ".gbc", ".gba") else listOf(".gb", ".gbc")
     }
 
     // Dependency
@@ -175,6 +178,10 @@ class HomeActivity : ComponentActivity() {
         }.toMutableList()
     }
 
+    private fun isRomFile(name: String?): Boolean {
+        return name != null && RomExtensions.any { name.endsWith(it, ignoreCase = true) }
+    }
+
     private fun listFilesInDirectory(directoryPath: String) : List<FileInfo> {
         val filteredFiles = mutableListOf<FileInfo>()
 
@@ -183,7 +190,7 @@ class HomeActivity : ComponentActivity() {
             val files = directory.listFiles()
             if (files != null) {
                 for (file in files) {
-                    if (file.isFile && (file.name.endsWith(".gb") || file.name.endsWith(".gbc"))) {
+                    if (file.isFile && isRomFile(file.name)) {
                         filteredFiles.add(FileInfo(file.name, file.toUri()))
                     }
                 }
@@ -204,7 +211,7 @@ class HomeActivity : ComponentActivity() {
         if (pickedDir != null && pickedDir.isDirectory) {
             val children = pickedDir.listFiles()
             for (file in children) {
-                if (file.isFile && (file.name?.endsWith(".gb") == true || file.name?.endsWith(".gbc") == true)) {
+                if (file.isFile && isRomFile(file.name)) {
                     filteredFiles.add(FileInfo(file.name!!, file.uri))
                 }
             }
@@ -250,7 +257,7 @@ fun Content(previewRomData: ProfileRomData) {
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            if (uri != null) {
+            if (uri != null && canPlayRom(context, uri)) {
                 val intent = Intent(context, EmulatorActivity::class.java)
                 intent.putExtra("ROM_URI", uri.toString())
                 context.startActivity(intent)
