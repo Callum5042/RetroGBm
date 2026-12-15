@@ -2,6 +2,7 @@
 
 #include <GbaCore/GbaEmulator.h>
 #include <RetroGBm/IDisplayOutput.h>
+#include <RetroGBm/RewindBuffer.h>
 
 #include "GbaAudio.h"
 
@@ -42,6 +43,10 @@ public:
     // file can't be loaded. The game then carries on as it was.
     void LoadState(const std::filesystem::path& path);
 
+    // While rewinding, nothing runs and each Tick goes back one state of the
+    // last 10 seconds, as the Game Boy core rewinds.
+    void SetRewinding(bool rewinding) { m_Rewinding = rewinding; }
+
     void SetAudioEnabled(bool enabled) { m_Audio.SetEnabled(enabled); }
 
     // A button by its Kotlin JoyPadButton code. 8 and 9 are L and R.
@@ -56,6 +61,10 @@ public:
 private:
     // Call with m_Mutex held.
     void WriteSave();
+    // Call these with m_Mutex held.
+    void CaptureRewindState();
+    // Loads the newest state off the history, false when there are none left.
+    bool StepRewind();
     void LogSpeed(std::chrono::steady_clock::duration run_time, std::chrono::steady_clock::duration frame_time);
 
     IDisplayOutput* m_Display;
@@ -72,6 +81,11 @@ private:
     std::atomic<bool> m_Running = false;
     std::atomic<uint16_t> m_Keys = 0;
     std::atomic<float> m_FrameTimeMultiplier = 1.0f;
+
+    // Guarded by m_Mutex.
+    RewindBuffer m_Rewind;
+    int m_FramesSinceRewindState = 0;
+    std::atomic<bool> m_Rewinding = false;
 
     std::mutex m_PauseMutex;
     std::condition_variable m_PauseCondition;
