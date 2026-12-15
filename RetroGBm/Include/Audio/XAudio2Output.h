@@ -4,7 +4,9 @@
 
 #include <xaudio2.h>
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 static constexpr int AudioBufferCount = 4;
@@ -28,6 +30,11 @@ public:
 
     void SetFrequencyRatio(float ratio);
 
+    // Plays a frame of GBA sound: 16-bit stereo samples (left, right, ...)
+    // at Gba::Apu::SampleRate, sped up or slowed down with the emulation.
+    // Call from one thread. A frame that doesn't fit in the queue is dropped.
+    void PlayGbaFrame(std::span<const int16_t> samples, double speed);
+
     bool EnableAudio = true;
 
 private:
@@ -46,6 +53,18 @@ private:
     IXAudio2* m_Audio = nullptr;
     IXAudio2MasteringVoice* m_MasteringVoice = nullptr;
     IXAudio2SourceVoice* m_SourceVoice = nullptr;
+
+    // GBA sound has its own voice, as it comes at another rate and width.
+    // Buffers are played in order, so with fewer queued than there are
+    // buffers the next one is free to fill.
+    static constexpr int GbaBufferCount = 6;
+    static constexpr UINT32 GbaMaxQueued = 4; // About 67 ms
+    IXAudio2SourceVoice* m_GbaVoice = nullptr;
+    std::array<std::vector<int16_t>, GbaBufferCount> m_GbaBuffers;
+    int m_GbaNextBuffer = 0;
+    float m_GbaRatio = 1.0f;
+    // Queue samples, or as many zeros when samples is null.
+    void SubmitGba(const int16_t* samples, size_t count);
 
     void Initialise();
 

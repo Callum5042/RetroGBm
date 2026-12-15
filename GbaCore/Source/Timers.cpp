@@ -34,9 +34,9 @@ namespace Gba
 		return (address & 2) ? timer.control : timer.counter;
 	}
 
-	uint16_t Timers::Tick(unsigned cycles)
+	Timers::TickResult Timers::Tick(unsigned cycles)
 	{
-		uint16_t requests = 0;
+		TickResult result;
 		// Overflows of the timer before, for a count-up timer.
 		unsigned cascade = 0;
 		for (size_t index = 0; index < m_Timers.size(); ++index)
@@ -68,10 +68,11 @@ namespace Gba
 				timer.counter = timer.reload;
 				++overflows;
 			}
-			if (overflows && (timer.control & Interrupt)) requests |= static_cast<uint16_t>(0x08 << index);
+			if (overflows && (timer.control & Interrupt)) result.interrupts |= static_cast<uint16_t>(0x08 << index);
+			if (index < result.overflows.size()) result.overflows[index] = overflows;
 			cascade = overflows;
 		}
-		return requests;
+		return result;
 	}
 
 	template<class Self, class Archive>

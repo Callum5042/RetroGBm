@@ -59,6 +59,11 @@ namespace Gba
 		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
 		bool RunUntilVBlank();
 
+		// Sound comes out as 16-bit stereo at Apu::SampleRate. Add the
+		// samples (left, right, left, ...) made since the last call to out.
+		// Up to a second is kept for a frontend that falls behind.
+		void TakeSamples(std::vector<int16_t>& out) { m_Bus.Sound.TakeSamples(out); }
+
 		// The cartridge's battery-backed save memory, in the raw layout of a
 		// .sav file, which other emulators share.
 		SaveType GetSaveType() const { return m_Bus.Save.Type(); }
@@ -94,7 +99,7 @@ namespace Gba
 		// Save state files: a 64-byte header laid out as the Game Boy core's,
 		// with the identifier RETROGBA, then the state. Only this version
 		// loads until the format settles.
-		static constexpr int32_t StateFileVersion = 3;
+		static constexpr int32_t StateFileVersion = 4;
 		// The file goes to a temporary file first, so a failed write keeps
 		// the old one. A file there from the same game keeps its creation date.
 		bool SaveStateFile(const std::filesystem::path& path);

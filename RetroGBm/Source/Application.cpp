@@ -278,12 +278,19 @@ void Application::StartGbaThread()
 		std::optional<steady_clock::time_point> save_changed;
 		auto vps_start = steady_clock::now();
 		int vps = 0, frame_count = 0;
+		std::vector<int16_t> samples;
 		while (!stop.stop_requested())
 		{
 			// Read each frame, so a speed change applies straight away
 			const auto period = duration_cast<steady_clock::duration>(frame_time / m_GbaSpeed.load());
 			m_GbaEmulator->SetKeys(m_GbaKeys.load());
 			const bool running = m_GbaEmulator->RunUntilVBlank();
+
+			// Take the frame's sound even when it isn't played, so the core
+			// doesn't hold on to it.
+			samples.clear();
+			m_GbaEmulator->TakeSamples(samples);
+			SoundOutput->PlayGbaFrame(samples, m_GbaSpeed.load());
 
 			++frame_count;
 			const duration<double> vps_elapsed = steady_clock::now() - vps_start;

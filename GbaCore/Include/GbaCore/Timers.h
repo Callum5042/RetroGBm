@@ -23,8 +23,14 @@ namespace Gba
 		uint16_t ReadHalfword(uint32_t address) const;
 		// The reload value last written, for byte stores to the low half.
 		uint16_t Reload(uint32_t address) const { return m_Timers[(address - Base) / 4].reload; }
-		// Interrupt request bits for IF (bits 3-6) raised by overflows.
-		uint16_t Tick(unsigned cycles);
+		struct TickResult
+		{
+			// Interrupt request bits for IF (bits 3-6) raised by overflows.
+			uint16_t interrupts = 0;
+			// How many times timers 0 and 1 overflowed, which can drive the sound FIFOs.
+			std::array<unsigned, 2> overflows = {};
+		};
+		TickResult Tick(unsigned cycles);
 
 		void SaveState(State::Writer& state) const;
 		void LoadState(State::Reader& state);

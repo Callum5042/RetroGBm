@@ -76,13 +76,16 @@ namespace Gba
 		std::array<uint8_t, 32 * 1024> m_Iwram = {};
 		std::array<DmaChannel, 4> m_Dma = { DmaChannel(0), DmaChannel(1), DmaChannel(2), DmaChannel(3) };
 		// Load a DMA channel's addresses once it is enabled, and run it if it
-		// is immediate. Channels timed to VBlank or HBlank wait for them;
-		// special requests (sound FIFOs, video capture) aren't made yet.
+		// is immediate. Channels timed to VBlank or HBlank wait for them,
+		// and DMA1 and DMA2 on special timing wait for a sound FIFO to ask.
+		// Video capture on DMA3 isn't requested yet.
 		void StartDma(int index);
 		// Copy a DMA channel's data. A repeating timed channel stays enabled.
 		void RunDma(int index);
 		// Run the enabled channels waiting for this timing.
 		void TriggerDma(unsigned timing);
+		// Run the sound channel (DMA1 or DMA2) that feeds the FIFO at this address.
+		void TriggerSoundDma(uint32_t fifo);
 		// The last value DMA moved, shared by the channels.
 		uint32_t m_DmaLatch = 0;
 		uint16_t m_SerialMode = 0;

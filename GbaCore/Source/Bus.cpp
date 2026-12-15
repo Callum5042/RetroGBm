@@ -173,10 +173,26 @@ namespace Gba
 		}
 	}
 
+	void Bus::TriggerSoundDma(uint32_t fifo)
+	{
+		for (int index = 1; index <= 2; ++index)
+		{
+			const auto& channel = m_Dma[index];
+			if ((channel.Control & DmaChannel::Enable) && channel.Timing() == 3 && channel.Destination == fifo)
+			{
+				RunDma(index);
+				return;
+			}
+		}
+	}
+
 	void Bus::RunDma(int index)
 	{
 		auto& channel = m_Dma[index];
-		const bool words = (channel.Control & 0x400) != 0;
+		// DMA1 and DMA2 on special timing feed a sound FIFO: four words to
+		// a fixed address, whatever the count, width and destination control say.
+		const bool fifo = channel.Timing() == 3 && (index == 1 || index == 2);
+		const bool words = fifo || (channel.Control & 0x400) != 0;
 		const uint32_t unit = words ? 4 : 2;
 		const auto step = [unit](unsigned control)
 		{
@@ -185,10 +201,10 @@ namespace Gba
 		};
 		const unsigned destinationControl = (channel.Control >> 5) & 3;
 		const uint32_t sourceStep = step((channel.Control >> 7) & 3);
-		const uint32_t destinationStep = step(destinationControl);
+		const uint32_t destinationStep = fifo ? 0 : step(destinationControl);
 		uint32_t source = channel.CurrentSource & ~(unit - 1);
 		uint32_t destination = channel.CurrentDestination & ~(unit - 1);
-		const uint32_t count = channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
+		const uint32_t count = fifo ? 4 : channel.Count ? channel.Count : (index == 3 ? 0x10000 : 0x4000);
 		// The length of the first request a game sends tells the EEPROM size.
 		if (IsEeprom(destination)) Save.BeginEepromTransfer(count);
 
@@ -214,7 +230,7 @@ namespace Gba
 		channel.CurrentSource = source;
 		channel.CurrentDestination = destinationControl == 3 ? channel.Destination : destination;
 
-		// A repeating channel waits for its next VBlank or HBlank.
+		// A repeating channel waits for its next VBlank, HBlank or FIFO request.
 		if (!(channel.Control & 0x200) || channel.Timing() == 0) channel.Control &= ~DmaChannel::Enable;
 		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
 	}
@@ -229,7 +245,15 @@ namespace Gba
 			const unsigned step = std::min(cycles, MaxStep);
 			cycles -= step;
 			const auto video = Video.Tick(step);
-			m_InterruptFlags |= video.interrupts | Timer.Tick(step);
+			const auto timers = Timer.Tick(step);
+			m_InterruptFlags |= video.interrupts | timers.interrupts;
+			for (int timer = 0; timer < 2; ++timer)
+			{
+				const unsigned requests = Sound.TimerOverflow(timer, timers.overflows[timer]);
+				if (requests & 1) TriggerSoundDma(Apu::FifoA);
+				if (requests & 2) TriggerSoundDma(Apu::FifoB);
+			}
+			Sound.Tick(step);
 			if (video.vblank) TriggerDma(1);
 			if (video.hblank) TriggerDma(2);
 		}
@@ -573,6 +597,11 @@ namespace Gba
 		{
 			if (address & 1) Halt(); // HALTCNT
 			else m_PostBoot = value & 1;
+		}
+		else if (address - Apu::FifoA < 8)
+		{
+			// A FIFO takes the byte alone, not the halfword around it.
+			Sound.WriteFifoByte(address, value);
 		}
 		else
 		{
