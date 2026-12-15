@@ -281,8 +281,40 @@ namespace Gba
 			const uint32_t word = BiosWord(address);
 			return thumb ? (word >> ((address & 2) * 8)) & 0xFFFF : word;
 		}
+		// Code nearly always runs from the cartridge ROM or RAM, so read
+		// those directly. Everything else takes the full read path.
+		const uint32_t size = thumb ? 2 : 4;
+		if (const uint8_t* code = (address & (size - 1)) ? nullptr : CodeAt(address, size))
+		{
+			if (thumb) return static_cast<uint32_t>(code[0] | (code[1] << 8));
+			return uint32_t(code[0])
+				| (uint32_t(code[1]) << 8)
+				| (uint32_t(code[2]) << 16)
+				| (uint32_t(code[3]) << 24);
+		}
 		if (thumb) return ReadHalfword(address);
 		return ReadWord(address);
+	}
+
+	const uint8_t* Bus::CodeAt(uint32_t address, uint32_t size) const
+	{
+		switch (address >> 24)
+		{
+			case 0x02: return m_Ewram.data() + (address & 0x3FFFF);
+			case 0x03: return m_Iwram.data() + (address & 0x7FFF);
+			case 0x06: return Video.Vram.data() + (Mirror(address) - VramBase);
+			case 0x08: case 0x09: case 0x0A: case 0x0B: case 0x0C:
+			{
+				// Not 0x0D, which may be EEPROM, and not the GPIO port, which
+				// a clock can cover. Past the end the bus reads its address.
+				const uint32_t offset = address & 0x01FFFFFF;
+				const uint32_t port = Rtc::PortBase - RomBase;
+				if (offset + size > m_Rom.size() || (offset < port + 6 && offset + size > port)) return nullptr;
+				return m_Rom.data() + offset;
+			}
+			default:
+				return nullptr;
+		}
 	}
 
 	uint16_t Bus::RomHalfword(uint32_t offset) const

@@ -129,6 +129,9 @@ namespace Gba
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.
 		const uint8_t* Ram(uint32_t address, uint32_t size) const;
 		uint8_t* Ram(uint32_t address, uint32_t size);
+		// The bytes of an aligned instruction fetch from ROM, EWRAM, IWRAM or
+		// VRAM that no device covers, or nullptr to take the full read path.
+		const uint8_t* CodeAt(uint32_t address, uint32_t size) const;
 		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }
