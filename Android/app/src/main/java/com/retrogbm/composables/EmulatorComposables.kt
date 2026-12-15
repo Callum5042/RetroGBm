@@ -137,7 +137,7 @@ fun EmulatorMenuBar(
         mutableStateOf(false)
     }
 
-    // The GBA core has no save states, rewind, cheats or link cable yet, so GBA games don't offer them
+    // The GBA core has no rewind, cheats or link cable yet, so GBA games don't offer them
     val isGba = viewModel.emulator.isGba
 
     TopAppBar(
@@ -159,25 +159,25 @@ fun EmulatorMenuBar(
             }
         },
         actions = {
+            // Quick Save
+            IconButton(onClick = {
+                onQuickSave()
+            }) {
+                Icon(
+                    painter = painterResource(id = R.drawable.baseline_save_24),
+                    contentDescription = stringResource(id = R.string.quick_save)
+                )
+            }
+            // Quick Load
+            IconButton(onClick = {
+                onQuickLoad()
+            }) {
+                Icon(
+                    painter = painterResource(id = R.drawable.baseline_history_24),
+                    contentDescription = stringResource(id = R.string.quick_load)
+                )
+            }
             if (!isGba) {
-                // Quick Save
-                IconButton(onClick = {
-                    onQuickSave()
-                }) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.baseline_save_24),
-                        contentDescription = stringResource(id = R.string.quick_save)
-                    )
-                }
-                // Quick Load
-                IconButton(onClick = {
-                    onQuickLoad()
-                }) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.baseline_history_24),
-                        contentDescription = stringResource(id = R.string.quick_load)
-                    )
-                }
                 // Rewind, while held
                 Box(
                     modifier = Modifier
@@ -248,35 +248,33 @@ fun EmulatorMenuBar(
                             onLoadRom()
                         }
                     )
-                    if (!isGba) {
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text(stringResource(id = R.string.save_state)) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.baseline_save_24),
-                                    contentDescription = stringResource(id = R.string.quick_save)
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onSaveState()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(id = R.string.load_state)) },
-                            leadingIcon = {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.baseline_history_24),
-                                    contentDescription = stringResource(id = R.string.quick_load)
-                                )
-                            },
-                            onClick = {
-                                showMenu = false
-                                onLoadState()
-                            }
-                        )
-                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(id = R.string.save_state)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.baseline_save_24),
+                                contentDescription = stringResource(id = R.string.quick_save)
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onSaveState()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(id = R.string.load_state)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.baseline_history_24),
+                                contentDescription = stringResource(id = R.string.quick_load)
+                            )
+                        },
+                        onClick = {
+                            showMenu = false
+                            onLoadState()
+                        }
+                    )
                     HorizontalDivider()
                     DropdownMenuItem(
                         text = { Text("Pause") },
