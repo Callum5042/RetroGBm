@@ -1924,6 +1924,92 @@ namespace GbaCoreTests
 			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 0, 159));
 		}
 
+		TEST_METHOD(Ppu_Mode5Draws160By128ColoursFromTheSelectedPage)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000000, 0x03E0);
+			const auto setPixel = [&](uint32_t page, int x, int y, uint16_t colour) { bus.WriteHalfword(0x06000000 + page + (y * 160 + x) * 2, colour); };
+			setPixel(0, 0, 0, 0x7C00);
+			setPixel(0, 1, 0, 0x0000);
+			// A row is 160 pixels, so this is the start of the second line.
+			setPixel(0, 0, 1, 0x001F);
+			setPixel(0, 159, 127, 0xFFFF);
+			setPixel(0xA000, 0, 0, 0x0010);
+			setPixel(0xA000, 159, 127, 0x0200);
+			bus.WriteHalfword(0x04000000, 0x405);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0x7C00), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0x0000), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(0x001F), PixelAt(bus, 0, 1));
+			Assert::AreEqual(Rgba(0x7FFF), PixelAt(bus, 159, 127));
+			// Right of and below the bitmap, the backdrop shows.
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 160, 0));
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 0, 128));
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 239, 159));
+
+			// DISPCNT bit 4 shows the second page at 0xA000.
+			bus.WriteHalfword(0x04000000, 0x415);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0x0010), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0x0200), PixelAt(bus, 159, 127));
+		}
+
+		TEST_METHOD(Ppu_Mode5ScalesThroughTheBg2Transform)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000000, 0x03E0);
+			for (int x = 0; x < 160; ++x) bus.WriteHalfword(0x06000000 + x * 2, static_cast<uint16_t>(x));
+			bus.WriteHalfword(0x06000000 + 127 * 320, 0x1234);
+			// Stretch 160 x 128 over the screen: PA = 160/240, PD = 128/160.
+			bus.WriteHalfword(0x04000020, 0xAB);
+			bus.WriteHalfword(0x04000026, 0xCD);
+			bus.WriteHalfword(0x04000000, 0x405);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(66), PixelAt(bus, 99, 0));
+			Assert::AreEqual(Rgba(159), PixelAt(bus, 239, 0));
+			Assert::AreEqual(Rgba(0x1234), PixelAt(bus, 0, 159));
+		}
+
+		// mode5.gba, built by make_mode5.py next to it, draws a gradient on
+		// page 1 and a checkerboard on page 2. A shows page 2, R stretches
+		// the page over the screen.
+		TEST_METHOD(Mode5Gba_ShowsEachPageAndFillsTheScreenWithR)
+		{
+			const auto path = ArmRomPath().parent_path().parent_path().parent_path() / "retrogbm/mode5.gba";
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(path));
+			const auto show = [&](uint16_t keys)
+			{
+				emulator.SetKeys(keys);
+				for (int i = 0; i < 4; ++i) Assert::IsTrue(emulator.RunUntilVBlank());
+			};
+			const auto pixel = [&](int x, int y) { return emulator.GetDisplay().pixels[y * Display::Width + x]; };
+			const uint32_t white = Rgba(0x7FFF), backdrop = Rgba(0x294A), blue = Rgba(0x7C00), yellow = Rgba(0x03FF);
+
+			// Page 1: white border, red rising to the right, green downwards.
+			show(0);
+			Assert::AreEqual(white, pixel(0, 0));
+			Assert::AreEqual(white, pixel(159, 127));
+			Assert::AreEqual(Rgba(0x0000), pixel(1, 1));
+			Assert::AreEqual(Rgba(31 * 158 / 159 | (31 * 126 / 127) << 5), pixel(158, 126));
+			Assert::AreEqual(backdrop, pixel(160, 0));
+			Assert::AreEqual(backdrop, pixel(0, 128));
+
+			// Page 2: an 8 x 8 checkerboard, blue in the top left.
+			show(Key::A);
+			Assert::AreEqual(white, pixel(0, 0));
+			Assert::AreEqual(blue, pixel(1, 1));
+			Assert::AreEqual(yellow, pixel(8, 1));
+			Assert::AreEqual(backdrop, pixel(239, 159));
+
+			// R stretches the page over the whole screen.
+			show(Key::A | Key::R);
+			Assert::AreEqual(white, pixel(239, 159));
+			Assert::AreEqual(blue, pixel(2, 2));
+			Assert::AreEqual(yellow, pixel(12, 2));
+		}
+
 		TEST_METHOD(ArmGba_AllCpuChecksPass)
 		{
 			GbaEmulator emulator;
