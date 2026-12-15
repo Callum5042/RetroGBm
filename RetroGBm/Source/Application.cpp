@@ -551,9 +551,9 @@ void Application::Run()
 	this->StopEmulator();
 }
 
-void Application::SetKeyboardButton(JoypadButton button, bool state)
+void Application::SetKeyboardButton(size_t button, bool state)
 {
-	m_KeyboardButtons[static_cast<size_t>(button)] = state;
+	m_KeyboardButtons[button] = state;
 	UpdateJoypad();
 }
 
@@ -563,7 +563,7 @@ void Application::OnKeyboardKey(UINT virtual_key_code, bool state)
 	{
 		if (AppSettings.keyboard_buttons[i] != 0 && AppSettings.keyboard_buttons[i] == static_cast<int>(virtual_key_code))
 		{
-			SetKeyboardButton(static_cast<JoypadButton>(i), state);
+			SetKeyboardButton(i, state);
 		}
 	}
 
@@ -671,10 +671,11 @@ void Application::PollController()
 
 void Application::UpdateJoypad()
 {
-	// The GBA has the same buttons, plus L and R, which have no bindings yet
+	// The GBA has the Game Boy's buttons, plus L and R
 	constexpr std::array<uint16_t, JoypadButtonCount> gba_keys = {
 		Gba::Key::A, Gba::Key::B, Gba::Key::Start, Gba::Key::Select,
-		Gba::Key::Up, Gba::Key::Down, Gba::Key::Left, Gba::Key::Right
+		Gba::Key::Up, Gba::Key::Down, Gba::Key::Left, Gba::Key::Right,
+		Gba::Key::L, Gba::Key::R
 	};
 	uint16_t held = 0;
 	for (size_t i = 0; i < JoypadButtonCount; ++i)
@@ -691,8 +692,8 @@ void Application::UpdateJoypad()
 		return;
 	}
 
-	// Only pass on changes, so a button held on one device isn't released by the other
-	for (size_t i = 0; i < JoypadButtonCount; ++i)
+	// Only pass on changes, so a button held on one device isn't released by the other. L and R are GBA only
+	for (size_t i = 0; i < GameBoyButtonCount; ++i)
 	{
 		bool pressed = m_KeyboardButtons[i] || m_ControllerButtons[i];
 		if (pressed != m_JoypadButtons[i])

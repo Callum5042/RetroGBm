@@ -98,7 +98,8 @@ public:
 	inline MainWindow* GetMainWindow() const { return m_MainWindow.get(); }
 
 	// Keyboard and controller input are tracked separately and combined, so one can't cancel the other
-	void SetKeyboardButton(JoypadButton button, bool state);
+	// The button is a binding index: JoypadButton, then the GBA's L and R
+	void SetKeyboardButton(size_t button, bool state);
 
 	// Presses or releases the Game Boy buttons and the held hotkeys bound to a virtual key
 	void OnKeyboardKey(UINT virtual_key_code, bool state);
