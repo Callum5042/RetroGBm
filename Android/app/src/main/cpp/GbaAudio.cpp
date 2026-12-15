@@ -1,0 +1,166 @@
+#include "GbaAudio.h"
+
+#include <GbaCore/Apu.h>
+#include <GbaCore/Ppu.h>
+#include <RetroGBm/Logger.h>
+
+#include <string>
+
+namespace
+{
+    constexpr int32_t Channels = 2;
+
+    // About 549 frames of stereo samples come from each GBA frame. Up to
+    // four GBA frames wait to play, as on Windows, so a late frame doesn't
+    // cut the sound out but it stays close to the picture.
+    constexpr int32_t FramesPerGbaFrame = Gba::Ppu::CyclesPerFrame / Gba::Apu::CyclesPerSample + 1;
+    constexpr int32_t MaxQueuedFrames = 4 * FramesPerGbaFrame;
+
+    // After a failed open, wait this long before trying again.
+    constexpr auto RetryDelay = std::chrono::seconds(1);
+}
+
+GbaAudio::GbaAudio()
+{
+    std::lock_guard lock(m_Mutex);
+    Open();
+}
+
+GbaAudio::~GbaAudio()
+{
+    std::lock_guard lock(m_Mutex);
+    Close();
+}
+
+void GbaAudio::PlayFrame(std::span<const int16_t> samples)
+{
+    const auto frames = static_cast<int32_t>(samples.size() / Channels);
+    if (frames == 0) return;
+
+    std::lock_guard lock(m_Mutex);
+    if (m_Paused) return;
+    if (m_Stream == nullptr)
+    {
+        if (std::chrono::steady_clock::now() < m_RetryAt || !Open()) return;
+    }
+
+    const int64_t queued = AAudioStream_getFramesWritten(m_Stream) - AAudioStream_getFramesRead(m_Stream);
+    if (queued + frames > MaxQueuedFrames) return;
+
+    // The queue ran dry, at the start or after the emulation fell behind,
+    // so a frame of silence ahead of this one keeps the next late frame
+    // from cutting out.
+    bool ok = true;
+    if (queued <= 0)
+    {
+        m_Silence.assign(samples.size(), 0);
+        ok = Write(m_Silence.data(), frames);
+    }
+    if (ok) ok = Write(samples.data(), frames);
+
+    if (!ok)
+    {
+        // Headphones were unplugged or the output changed, so open a
+        // stream on the new device for the next frame.
+        Close();
+        Open();
+    }
+}
+
+void GbaAudio::Pause(bool pause)
+{
+    std::lock_guard lock(m_Mutex);
+    if (pause == m_Paused) return;
+    m_Paused = pause;
+    if (m_Stream == nullptr) return;
+
+    if (pause)
+    {
+        // Drop what was queued, so the game doesn't resume with old sound
+        AAudioStream_requestPause(m_Stream);
+        AAudioStream_requestFlush(m_Stream);
+    }
+    else
+    {
+        AAudioStream_requestStart(m_Stream);
+    }
+}
+
+void GbaAudio::Stop()
+{
+    std::lock_guard lock(m_Mutex);
+    m_Paused = true;
+    Close();
+}
+
+bool GbaAudio::Open()
+{
+    m_RetryAt = std::chrono::steady_clock::now() + RetryDelay;
+
+    AAudioStreamBuilder* builder = nullptr;
+    aaudio_result_t result = AAudio_createStreamBuilder(&builder);
+    if (result != AAUDIO_OK)
+    {
+        Logger::Error(std::string("GBA sound: no AAudio stream builder: ") + AAudio_convertResultToText(result));
+        return false;
+    }
+
+    AAudioStreamBuilder_setDirection(builder, AAUDIO_DIRECTION_OUTPUT);
+    AAudioStreamBuilder_setFormat(builder, AAUDIO_FORMAT_PCM_I16);
+    AAudioStreamBuilder_setChannelCount(builder, Channels);
+    // AAudio converts to the device's own rate
+    AAudioStreamBuilder_setSampleRate(builder, Gba::Apu::SampleRate);
+    AAudioStreamBuilder_setBufferCapacityInFrames(builder, MaxQueuedFrames + FramesPerGbaFrame);
+    AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
+    AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
+
+    result = AAudioStreamBuilder_openStream(builder, &m_Stream);
+    AAudioStreamBuilder_delete(builder);
+    if (result != AAUDIO_OK)
+    {
+        Logger::Error(std::string("GBA sound: failed to open an AAudio stream: ") + AAudio_convertResultToText(result));
+        m_Stream = nullptr;
+        return false;
+    }
+
+    if (AAudioStream_getSampleRate(m_Stream) != Gba::Apu::SampleRate || AAudioStream_getFormat(m_Stream) != AAUDIO_FORMAT_PCM_I16
+        || AAudioStream_getChannelCount(m_Stream) != Channels)
+    {
+        Logger::Error("GBA sound: the AAudio stream isn't 16-bit stereo at " + std::to_string(Gba::Apu::SampleRate) + " Hz");
+        Close();
+        return false;
+    }
+
+    // Let the whole capacity fill, since PlayFrame keeps its own limit
+    AAudioStream_setBufferSizeInFrames(m_Stream, AAudioStream_getBufferCapacityInFrames(m_Stream));
+
+    if (!m_Paused)
+    {
+        result = AAudioStream_requestStart(m_Stream);
+        if (result != AAUDIO_OK)
+        {
+            Logger::Error(std::string("GBA sound: failed to start the AAudio stream: ") + AAudio_convertResultToText(result));
+            Close();
+            return false;
+        }
+    }
+    return true;
+}
+
+void GbaAudio::Close()
+{
+    if (m_Stream == nullptr) return;
+    AAudioStream_close(m_Stream);
+    m_Stream = nullptr;
+}
+
+bool GbaAudio::Write(const int16_t* samples, int32_t frames)
+{
+    const aaudio_result_t result = AAudioStream_write(m_Stream, samples, frames, 0);
+    if (result < 0)
+    {
+        Logger::Error(std::string("GBA sound: AAudio write failed: ") + AAudio_convertResultToText(result));
+        return false;
+    }
+    return true;
+}

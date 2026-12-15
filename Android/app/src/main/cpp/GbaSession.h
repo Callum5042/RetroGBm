@@ -3,6 +3,8 @@
 #include <GbaCore/GbaEmulator.h>
 #include <RetroGBm/IDisplayOutput.h>
 
+#include "GbaAudio.h"
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -48,6 +50,7 @@ private:
     void LogSpeed(std::chrono::steady_clock::duration run_time, std::chrono::steady_clock::duration frame_time);
 
     IDisplayOutput* m_Display;
+    GbaAudio m_Audio;
 
     // Guards the emulator between the emulator thread and the UI thread.
     mutable std::mutex m_Mutex;
@@ -67,6 +70,7 @@ private:
 
     // Used only by the emulator thread.
     std::chrono::steady_clock::time_point m_Deadline;
+    std::vector<int16_t> m_Samples;
     std::chrono::steady_clock::time_point m_StatsStart;
     std::chrono::steady_clock::duration m_StatsRunTime{};
     std::chrono::steady_clock::duration m_StatsFrameTime{};
