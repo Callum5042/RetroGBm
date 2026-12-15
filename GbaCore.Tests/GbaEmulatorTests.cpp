@@ -4,6 +4,7 @@
 #include <GbaCore/GbaEmulator.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <ctime>
 #include <cstring>
@@ -5113,6 +5114,216 @@ namespace GbaCoreTests
 			Assert::IsTrue(game.LoadRom(RomWithLibrary("NONE")));
 			GbaEmulator empty;
 			Assert::ExpectException<State::InvalidState>([&] { LoadStateFrom(empty, StateOf(game)); });
+		}
+
+		// Save state files
+
+		static std::filesystem::path TemporaryStatePath(std::wstring_view name)
+		{
+			auto path = std::filesystem::temp_directory_path() / std::format(L"RetroGBm-{}.state", name);
+			std::filesystem::remove(path);
+			return path;
+		}
+
+		static std::string ReadFile(const std::filesystem::path& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			return std::string(std::istreambuf_iterator<char>{file}, {});
+		}
+
+		static void WriteFile(const std::filesystem::path& path, const std::string& data)
+		{
+			std::ofstream file(path, std::ios::binary | std::ios::trunc);
+			file.write(data.data(), static_cast<std::streamsize>(data.size()));
+		}
+
+		template<class T>
+		static T ReadLittleEndian(const std::string& data, size_t offset)
+		{
+			uint64_t bits = 0;
+			for (size_t i = 0; i < sizeof(T); ++i) bits |= uint64_t(static_cast<uint8_t>(data.at(offset + i))) << (i * 8);
+			if constexpr (std::is_floating_point_v<T>) return std::bit_cast<T>(bits);
+			else return static_cast<T>(bits);
+		}
+
+		// The emulator's clock for save state files, moved on by the test.
+		struct StateClock
+		{
+			int64_t seconds = 0;
+			void Use(GbaEmulator& emulator) { emulator.SetStateTimeSource([this] { return ClockTime(seconds); }); }
+		};
+
+		TEST_METHOD(StateFile_HeaderIsLaidOutAsTheGameBoyCoresThenTheState)
+		{
+			StateClock clock;
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int i = 0; i < 20; ++i) SuiteFrame(emulator, i, 9);
+			clock.seconds = 125;
+			const auto path = TemporaryStatePath(L"Header");
+			Assert::IsTrue(emulator.SaveStateFile(path));
+
+			const auto file = ReadFile(path);
+			const auto state = StateOf(emulator);
+			Assert::AreEqual(size_t(64) + state.size(), file.size());
+			Assert::AreEqual(std::string("RETROGBA"), file.substr(0, 8));
+			Assert::AreEqual(1, ReadLittleEndian<int32_t>(file, 8));
+			const int64_t unix = 1705320000 + 125;
+			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 12)); // Created
+			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 20)); // Modified
+			Assert::AreEqual(125.0, ReadLittleEndian<double>(file, 28)); // Time played
+			Assert::IsTrue(std::ranges::equal(emulator.RomChecksum(), std::string_view(file).substr(36, 16), [](uint8_t a, char b) { return a == static_cast<uint8_t>(b); }));
+			Assert::AreEqual(std::string(12, '\0'), file.substr(52, 12));
+			Assert::IsTrue(file.substr(64) == state);
+			Assert::IsFalse(std::filesystem::exists(path.wstring() + L".tmp"));
+
+			const auto info = GbaEmulator::ReadStateFileInfo(path);
+			Assert::IsTrue(info.has_value());
+			Assert::AreEqual(1, info->version);
+			Assert::IsTrue(info->created == ClockTime(125) && info->modified == ClockTime(125));
+			Assert::AreEqual(125.0, info->timePlayed.count());
+			Assert::IsTrue(info->romChecksum == emulator.RomChecksum());
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_LoadsBackAndRunsOn)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int i = 0; i < 30; ++i) SuiteFrame(emulator, i, 9);
+			const auto path = TemporaryStatePath(L"LoadsBack");
+			Assert::IsTrue(emulator.SaveStateFile(path));
+			const auto saved = StateOf(emulator);
+			for (int i = 30; i < 40; ++i) SuiteFrame(emulator, i, 9);
+			const auto later = StateOf(emulator);
+
+			emulator.LoadStateFile(path);
+			AssertSameState(saved, StateOf(emulator), L"loaded from the file");
+			for (int i = 30; i < 40; ++i) SuiteFrame(emulator, i, 9);
+			AssertSameState(later, StateOf(emulator), L"run on from the file");
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_TimePlayedCarriesOnFromTheStateLoaded)
+		{
+			StateClock clock;
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			const auto first = TemporaryStatePath(L"Played1");
+			const auto second = TemporaryStatePath(L"Played2");
+
+			clock.seconds = 100;
+			Assert::IsTrue(emulator.SaveStateFile(first));
+			// Overwriting the slot keeps its creation date.
+			clock.seconds = 300;
+			Assert::IsTrue(emulator.SaveStateFile(first));
+			auto info = GbaEmulator::ReadStateFileInfo(first);
+			Assert::IsTrue(info->created == ClockTime(100) && info->modified == ClockTime(300));
+			Assert::AreEqual(300.0, info->timePlayed.count());
+
+			// Loading picks up its time, whichever slot is saved next.
+			clock.seconds = 1000;
+			emulator.LoadStateFile(first);
+			clock.seconds = 1030;
+			Assert::IsTrue(emulator.SaveStateFile(second));
+			info = GbaEmulator::ReadStateFileInfo(second);
+			Assert::AreEqual(330.0, info->timePlayed.count());
+			Assert::IsTrue(info->created == ClockTime(1030));
+
+			// A restart is a new game.
+			emulator.Restart();
+			clock.seconds = 1040;
+			Assert::IsTrue(emulator.SaveStateFile(second));
+			Assert::AreEqual(10.0, GbaEmulator::ReadStateFileInfo(second)->timePlayed.count());
+			std::filesystem::remove(first);
+			std::filesystem::remove(second);
+		}
+
+		TEST_METHOD(StateFile_AnotherGamesFileInTheSlotDoesNotGiveItsDate)
+		{
+			StateClock clock;
+			GbaEmulator other;
+			clock.Use(other);
+			Assert::IsTrue(other.LoadRom(RomWithLibrary("SRAM_V113")));
+			const auto path = TemporaryStatePath(L"OtherGame");
+			Assert::IsTrue(other.SaveStateFile(path));
+
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			Assert::IsFalse(emulator.RomChecksum() == other.RomChecksum());
+			clock.seconds = 50;
+			Assert::IsTrue(emulator.SaveStateFile(path));
+			Assert::IsTrue(GbaEmulator::ReadStateFileInfo(path)->created == ClockTime(50));
+			std::filesystem::remove(path);
+		}
+
+		// Loading the file throws with this message and leaves the emulator as it was.
+		static void VerifyStateFileRejected(GbaEmulator& emulator, const std::filesystem::path& path, std::string_view message)
+		{
+			const auto before = StateOf(emulator);
+			try
+			{
+				emulator.LoadStateFile(path);
+				Assert::Fail(L"The save state loaded");
+			}
+			catch (const State::InvalidState& error)
+			{
+				Assert::AreEqual(std::string(message), std::string(error.what()));
+			}
+			AssertSameState(before, StateOf(emulator), L"after a rejected file");
+		}
+
+		TEST_METHOD(StateFile_RejectsOtherFilesWithAMessage)
+		{
+			auto emulator = RunningSuite(30);
+			const auto path = TemporaryStatePath(L"Rejected");
+			Assert::IsTrue(RunningSuite(10).SaveStateFile(path));
+			const auto good = ReadFile(path);
+			const auto with = [&](size_t offset, std::string_view bytes)
+			{
+				auto data = good;
+				data.replace(offset, bytes.size(), bytes);
+				WriteFile(path, data);
+			};
+
+			with(0, "RETROGBM");
+			VerifyStateFileRejected(emulator, path, "This save state is for a Game Boy game");
+			with(0, "NOTSTATE");
+			VerifyStateFileRejected(emulator, path, "This file isn't a save state");
+			with(8, std::string("\x02\0\0\0", 4));
+			VerifyStateFileRejected(emulator, path, "This save state was made by a newer version of RetroGBm");
+			with(8, std::string("\0\0\0\0", 4));
+			VerifyStateFileRejected(emulator, path, "This save state was made by an older version of RetroGBm and can't be loaded");
+			with(40, "x");
+			VerifyStateFileRejected(emulator, path, "This save state is for a different game");
+			WriteFile(path, good.substr(0, 40));
+			VerifyStateFileRejected(emulator, path, "The save state is cut short");
+			WriteFile(path, good.substr(0, good.size() - 1));
+			VerifyStateFileRejected(emulator, path, "The save state is cut short");
+			std::filesystem::remove(path);
+			VerifyStateFileRejected(emulator, path, "Unable to open the save state");
+
+			Assert::IsFalse(GbaEmulator::ReadStateFileInfo(path).has_value());
+			with(0, "RETROGBM");
+			Assert::IsFalse(GbaEmulator::ReadStateFileInfo(path).has_value());
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_FailedWriteLeavesNothing)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			const auto folder = std::filesystem::temp_directory_path() / L"RetroGBm-NoSuchFolder";
+			std::filesystem::remove_all(folder);
+			Assert::IsFalse(emulator.SaveStateFile(folder / L"Save-1.state"));
+			Assert::IsFalse(std::filesystem::exists(folder));
+
+			GbaEmulator empty;
+			Assert::IsFalse(empty.SaveStateFile(TemporaryStatePath(L"NoGame")));
 		}
 
 	};

@@ -19,6 +19,17 @@
 
 namespace Gba
 {
+	// What a save state file's header says, for a list of slots.
+	struct StateFileInfo
+	{
+		int32_t version = 0;
+		std::chrono::system_clock::time_point created;
+		std::chrono::system_clock::time_point modified;
+		// Play time of the game the state comes from, since it started.
+		std::chrono::duration<double> timePlayed{};
+		std::array<uint8_t, 16> romChecksum = {};
+	};
+
 	class GbaEmulator
 	{
 	public:
@@ -80,6 +91,24 @@ namespace Gba
 		// emulator is then left as it was.
 		void LoadState(std::istream& in);
 
+		// Save state files: a 64-byte header laid out as the Game Boy core's,
+		// with the identifier RETROGBA, then the state. Only this version
+		// loads until the format settles.
+		static constexpr int32_t StateFileVersion = 1;
+		// The file goes to a temporary file first, so a failed write keeps
+		// the old one. A file there from the same game keeps its creation date.
+		bool SaveStateFile(const std::filesystem::path& path);
+		// Throws State::InvalidState, with a message for the player, if the
+		// file isn't a GBA save state of this version for this game, or can't
+		// be loaded. The emulator is then left as it was.
+		void LoadStateFile(const std::filesystem::path& path);
+		// The header of a GBA save state file, or nullopt if it isn't one.
+		static std::optional<StateFileInfo> ReadStateFileInfo(const std::filesystem::path& path);
+		// Identifies the ROM loaded, for save state files.
+		const std::array<uint8_t, 16>& RomChecksum() const { return m_RomChecksum; }
+		// Where save state files get the time. Tests replace it.
+		void SetStateTimeSource(std::function<std::chrono::system_clock::time_point()> now) { m_StateNow = std::move(now); }
+
 	private:
 		Bus m_Bus;
 		Cpu m_Cpu;
@@ -98,5 +127,13 @@ namespace Gba
 
 		void WriteState(State::Writer& state) const;
 		void ReadState(State::Reader& state);
+
+		std::array<uint8_t, 16> m_RomChecksum = {};
+		std::function<std::chrono::system_clock::time_point()> m_StateNow = [] { return std::chrono::system_clock::now(); };
+		// Play time counts from a restart, or from a state loaded with the
+		// time it had already been played.
+		std::chrono::system_clock::time_point m_PlayStart;
+		std::chrono::duration<double> m_PlayedBefore{};
+		std::chrono::duration<double> TimePlayed() const;
 	};
 }
