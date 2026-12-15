@@ -94,7 +94,7 @@ namespace Gba
 		// Save state files: a 64-byte header laid out as the Game Boy core's,
 		// with the identifier RETROGBA, then the state. Only this version
 		// loads until the format settles.
-		static constexpr int32_t StateFileVersion = 3;
+		static constexpr int32_t StateFileVersion = 4;
 		// The file goes to a temporary file first, so a failed write keeps
 		// the old one. A file there from the same game keeps its creation date.
 		bool SaveStateFile(const std::filesystem::path& path);

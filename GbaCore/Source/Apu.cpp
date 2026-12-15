@@ -7,7 +7,13 @@ namespace Gba
 	namespace
 	{
 		constexpr uint32_t Sound3Select = 0x04000070; // SOUND3CNT_L
+		constexpr uint32_t DirectSoundControl = 0x04000082; // SOUNDCNT_H
 		constexpr uint32_t SoundEnable = 0x04000084; // SOUNDCNT_X
+		// SOUNDCNT_H bits for FIFO A, and for FIFO B four bits higher.
+		constexpr uint16_t FifoTimer = 0x0400;
+		constexpr uint16_t FifoReset = 0x0800;
+		// A FIFO this empty asks DMA to refill it.
+		constexpr size_t FifoRefillLevel = 16;
 		constexpr uint32_t SoundBias = 0x04000088;
 		// While the master enable is clear, 0x60-0x81 read as zero and ignore writes.
 		constexpr uint32_t ResetEnd = 0x04000082;
@@ -28,6 +34,7 @@ namespace Gba
 	{
 		m_Registers.fill(0);
 		for (auto& bank : m_WaveBanks) bank.fill(0);
+		m_Fifos = {};
 		// The BIOS centres the output before the game starts.
 		m_Registers[(SoundBias - Base) / 2] = 0x200;
 	}
@@ -51,7 +58,8 @@ namespace Gba
 	{
 		if (address >= Fifo)
 		{
-			// The FIFOs feed sound that isn't played yet, so their samples are dropped.
+			WriteFifoByte(address, static_cast<uint8_t>(value));
+			WriteFifoByte(address + 1, static_cast<uint8_t>(value >> 8));
 			return;
 		}
 		if (address >= WaveRam)
@@ -66,7 +74,53 @@ namespace Gba
 			value &= MasterEnable;
 			if (!value) std::fill(m_Registers.begin(), m_Registers.begin() + (ResetEnd - Base) / 2, uint16_t(0));
 		}
+		if (address == DirectSoundControl)
+		{
+			// The reset bits empty a FIFO and aren't kept, so a later byte
+			// store to the register doesn't empty it again.
+			if (value & FifoReset) m_Fifos[0].Clear();
+			if (value & (FifoReset << 4)) m_Fifos[1].Clear();
+			value &= ~(FifoReset | (FifoReset << 4));
+		}
 		m_Registers[(address - Base) / 2] = value;
+	}
+
+	void Apu::SampleFifo::Push(uint8_t value)
+	{
+		// A full FIFO ignores further bytes.
+		if (size == FifoCapacity) return;
+		data[(read + size) % FifoCapacity] = static_cast<int8_t>(value);
+		++size;
+	}
+
+	void Apu::SampleFifo::Pop()
+	{
+		// An empty FIFO keeps playing its last sample.
+		if (!size) return;
+		sample = data[read];
+		read = static_cast<uint8_t>((read + 1) % FifoCapacity);
+		--size;
+	}
+
+	void Apu::WriteFifoByte(uint32_t address, uint8_t value)
+	{
+		m_Fifos[address >= FifoB ? 1 : 0].Push(value);
+	}
+
+	unsigned Apu::TimerOverflow(int timer, unsigned count)
+	{
+		if (!Enabled() || !count) return 0;
+		const uint16_t control = m_Registers[(DirectSoundControl - Base) / 2];
+		unsigned requests = 0;
+		for (int index = 0; index < 2; ++index)
+		{
+			const int selected = (control & (FifoTimer << (4 * index))) ? 1 : 0;
+			if (selected != timer) continue;
+			SampleFifo& fifo = m_Fifos[index];
+			for (unsigned i = 0; i < count; ++i) fifo.Pop();
+			if (fifo.size <= FifoRefillLevel) requests |= 1u << index;
+		}
+		return requests;
 	}
 
 	uint16_t Apu::Written(uint32_t address) const
@@ -91,6 +145,13 @@ namespace Gba
 		state(self.m_Registers);
 		state(self.m_WaveBanks[0]);
 		state(self.m_WaveBanks[1]);
+		for (auto& fifo : self.m_Fifos)
+		{
+			state(fifo.data);
+			state(fifo.read);
+			state(fifo.size);
+			state(fifo.sample);
+		}
 	}
 
 	void Apu::SaveState(State::Writer& state) const
@@ -101,5 +162,9 @@ namespace Gba
 	void Apu::LoadState(State::Reader& state)
 	{
 		Serialize(*this, state);
+		for (const auto& fifo : m_Fifos)
+		{
+			if (fifo.read >= FifoCapacity || fifo.size > FifoCapacity) throw State::InvalidState("Invalid sound FIFO in the save state");
+		}
 	}
 }

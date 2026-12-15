@@ -5281,6 +5281,104 @@ namespace GbaCoreTests
 			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000108).value()));
 		}
 
+		TEST_METHOD(Bus_SoundFifosPlayASampleOnEachOverflowOfTheirTimer)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0x80));
+			// FIFO A follows timer 0 and FIFO B timer 1.
+			Assert::IsTrue(bus.WriteHalfword(0x04000082, 0x4000));
+			Assert::IsTrue(bus.WriteWord(0x040000A0, 0x80FF0201));
+			Assert::IsTrue(bus.WriteHalfword(0x040000A4, 0x0605));
+			Assert::IsTrue(bus.WriteByte(0x040000A6, 0x07));
+			Assert::AreEqual(size_t(4), bus.Sound.FifoSize(0));
+			Assert::AreEqual(size_t(3), bus.Sound.FifoSize(1));
+
+			// Timer 0 overflows every 2 cycles, and FIFO A plays its oldest byte.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFE));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			bus.Tick(2);
+			Assert::AreEqual(1, int(bus.Sound.FifoSample(0)));
+			bus.Tick(4);
+			Assert::AreEqual(-1, int(bus.Sound.FifoSample(0)));
+			Assert::AreEqual(size_t(1), bus.Sound.FifoSize(0));
+			Assert::AreEqual(0, int(bus.Sound.FifoSample(1)));
+			Assert::AreEqual(size_t(3), bus.Sound.FifoSize(1));
+			// Once empty it keeps playing its last sample, which is signed.
+			bus.Tick(4);
+			Assert::AreEqual(-128, int(bus.Sound.FifoSample(0)));
+			Assert::AreEqual(size_t(0), bus.Sound.FifoSize(0));
+
+			// The reset bits empty a FIFO and read back clear.
+			Assert::IsTrue(bus.WriteHalfword(0x04000082, 0xC000));
+			Assert::AreEqual(size_t(0), bus.Sound.FifoSize(1));
+			Assert::AreEqual(0x4000u, uint32_t(bus.ReadHalfword(0x04000082).value()));
+			// A byte store to SOUNDCNT_H doesn't empty it again.
+			Assert::IsTrue(bus.WriteWord(0x040000A4, 0x04030201));
+			Assert::IsTrue(bus.WriteByte(0x04000082, 0));
+			Assert::AreEqual(size_t(4), bus.Sound.FifoSize(1));
+
+			// A full FIFO ignores more bytes.
+			for (int i = 0; i < 8; ++i) Assert::IsTrue(bus.WriteWord(0x040000A0, 0x11111111));
+			Assert::IsTrue(bus.WriteByte(0x040000A0, 0x22));
+			Assert::AreEqual(Apu::FifoCapacity, bus.Sound.FifoSize(0));
+
+			// With the master enable clear the FIFOs don't play.
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0));
+			bus.Tick(2);
+			Assert::AreEqual(Apu::FifoCapacity, bus.Sound.FifoSize(0));
+		}
+
+		TEST_METHOD(Bus_SoundDmaRefillsAFifoWithFourWordsWhenItRunsLow)
+		{
+			Bus bus;
+			for (uint32_t i = 0; i < 16; ++i) Assert::IsTrue(bus.WriteWord(0x02000000 + 4 * i, 0x01010101 * (i + 1)));
+			Assert::IsTrue(bus.WriteHalfword(0x04000084, 0x80));
+			// FIFO A follows timer 0 and FIFO B timer 1.
+			Assert::IsTrue(bus.WriteHalfword(0x04000082, 0x4000));
+
+			// DMA1 on special timing, repeating, to FIFO A. It asks for
+			// halfwords and an incrementing destination, which a sound
+			// transfer ignores, and doesn't run until the FIFO asks.
+			Assert::IsTrue(bus.WriteWord(0x040000BC, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000C0, Apu::FifoA));
+			Assert::IsTrue(bus.WriteHalfword(0x040000C4, 1));
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0xB200));
+			// DMA2 feeds FIFO B, whose timer is stopped.
+			Assert::IsTrue(bus.WriteWord(0x040000C8, 0x02000000));
+			Assert::IsTrue(bus.WriteWord(0x040000CC, Apu::FifoB));
+			Assert::IsTrue(bus.WriteHalfword(0x040000D2, 0xB600));
+			Assert::AreEqual(size_t(0), bus.Sound.FifoSize(0));
+
+			// The first overflow finds FIFO A empty, so DMA fills 16 bytes.
+			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFF));
+			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			bus.Tick(1);
+			Assert::AreEqual(size_t(16), bus.Sound.FifoSize(0));
+			Assert::AreEqual(0x02000010u, bus.Dma(1).CurrentSource);
+			Assert::AreEqual(Apu::FifoA, bus.Dma(1).CurrentDestination);
+			Assert::AreEqual(size_t(0), bus.Sound.FifoSize(1));
+
+			// The next plays the first byte, leaving 15, and DMA adds 16 more.
+			bus.Tick(1);
+			Assert::AreEqual(1, int(bus.Sound.FifoSample(0)));
+			Assert::AreEqual(size_t(31), bus.Sound.FifoSize(0));
+			Assert::AreEqual(0x02000020u, bus.Dma(1).CurrentSource);
+			Assert::IsTrue((bus.Dma(1).Control & DmaChannel::Enable) != 0);
+
+			// Above 16 bytes there's no request. The samples come in order.
+			bus.Tick(14);
+			Assert::AreEqual(17u, uint32_t(bus.Sound.FifoSize(0)));
+			Assert::AreEqual(0x02000020u, bus.Dma(1).CurrentSource);
+			Assert::AreEqual(4, int(bus.Sound.FifoSample(0)));
+
+			// Without repeat the channel turns off after one refill.
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0));
+			Assert::IsTrue(bus.WriteHalfword(0x040000C6, 0xB000));
+			bus.Tick(1);
+			Assert::AreEqual(size_t(32), bus.Sound.FifoSize(0));
+			Assert::IsTrue((bus.Dma(1).Control & DmaChannel::Enable) == 0);
+		}
+
 		TEST_METHOD(Bus_SerialRegistersReadBackAndANormalTransferFinishesAlone)
 		{
 			Bus bus;
