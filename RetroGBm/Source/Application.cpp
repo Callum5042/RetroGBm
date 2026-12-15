@@ -93,6 +93,38 @@ namespace
 
 		return ss.str();
 	}
+
+	// Sleeps until a frame's deadline. Windows' default timer ticks every
+	// 15.6 ms, so a plain sleep overshoots the 8.4 ms frame of double speed
+	// and frames are dropped. A high resolution timer wakes on time.
+	class FrameTimer
+	{
+	public:
+		FrameTimer() : m_Timer(CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)) {}
+		~FrameTimer() { if (m_Timer) CloseHandle(m_Timer); }
+		FrameTimer(const FrameTimer&) = delete;
+		FrameTimer& operator=(const FrameTimer&) = delete;
+
+		void SleepUntil(std::chrono::steady_clock::time_point deadline)
+		{
+			using namespace std::chrono;
+			const auto left = deadline - steady_clock::now();
+			if (left <= steady_clock::duration::zero()) return;
+
+			// A negative due time is relative, in 100 ns units.
+			LARGE_INTEGER due;
+			due.QuadPart = -duration_cast<duration<LONGLONG, std::ratio<1, 10'000'000>>>(left).count();
+			if (m_Timer && SetWaitableTimer(m_Timer, &due, 0, nullptr, nullptr, FALSE))
+			{
+				WaitForSingleObject(m_Timer, INFINITE);
+				return;
+			}
+			std::this_thread::sleep_until(deadline);
+		}
+
+	private:
+		HANDLE m_Timer;
+	};
 }
 
 Application* Application::Instance = nullptr;
@@ -273,6 +305,7 @@ void Application::StartGbaThread()
 	{
 		using namespace std::chrono;
 		const duration<double> frame_time(Gba::Ppu::CyclesPerFrame / 16777216.0);
+		FrameTimer timer;
 		auto deadline = steady_clock::now();
 		// When the game first changed its save since the file was written.
 		std::optional<steady_clock::time_point> save_changed;
@@ -318,7 +351,7 @@ void Application::StartGbaThread()
 			}
 			if (!running) break;
 			deadline += period;
-			std::this_thread::sleep_until(deadline);
+			timer.SleepUntil(deadline);
 			if (steady_clock::now() > deadline + period) deadline = steady_clock::now();
 		}
 	});
