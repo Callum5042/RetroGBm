@@ -95,6 +95,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import com.retrogbm.ui.theme.RetroGBmTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -492,6 +493,10 @@ fun EmulatorScreen(innerPadding: PaddingValues, viewModel: EmulatorViewModel = v
                                 },
                             contentScale = ContentScale.Fit
                         )
+
+                        if (viewModel.emulator.isGba) {
+                            ShoulderButton("L", JoyPadButton.L, Modifier.align(Alignment.TopStart))
+                        }
                     }
 
                     // Middle column (Viewport)
@@ -512,6 +517,10 @@ fun EmulatorScreen(innerPadding: PaddingValues, viewModel: EmulatorViewModel = v
                             .weight(1f) // Take up available space
                             .fillMaxHeight() // Fill the vertical space
                     ) {
+                        if (viewModel.emulator.isGba) {
+                            ShoulderButton("R", JoyPadButton.R, Modifier.align(Alignment.TopEnd).padding(10.dp))
+                        }
+
                         // A Button
                         EmulatorButton(
                             painterResource(R.drawable.button_a),
@@ -630,6 +639,18 @@ fun EmulatorControlsPortrait(viewModel: EmulatorViewModel = viewModel()) {
     }
 
     Column {
+        if (viewModel.emulator.isGba) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                ShoulderButton("L", JoyPadButton.L)
+                ShoulderButton("R", JoyPadButton.R)
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -832,6 +853,32 @@ fun EmulatorButton(
     )
 }
 
+// The GBA's L and R buttons: the Start/Select button shape, larger, with its letter on it
+@Composable
+fun ShoulderButton(
+    label: String,
+    button: JoyPadButton,
+    modifier: Modifier = Modifier,
+    viewModel: EmulatorViewModel = viewModel()
+) {
+    Box(modifier = modifier.size(width = 92.dp, height = 36.dp)) {
+        EmulatorButton(
+            painterResource(R.drawable.startselect_button),
+            onPress = { viewModel.emulator.pressButton(button, true) },
+            onRelease = { viewModel.emulator.pressButton(button, false) },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Text(
+            text = label,
+            modifier = Modifier.align(Alignment.Center),
+            color = Color(0xFF4A4A4A),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
 @Preview(showBackground = true)
 @Composable
 fun EmulatorControlsPortraitPreview() {
@@ -892,11 +939,12 @@ fun ViewportContent(image: ImageBitmap) {
     val configuration = LocalConfiguration.current
     when (configuration.orientation) {
         Configuration.ORIENTATION_LANDSCAPE -> {
+            // Fit rather than fill the height, so a wide GBA screen stays inside its column
             Image(
                 painter = BitmapPainter(image),
                 contentDescription = null,
-                modifier = Modifier.fillMaxHeight(),
-                contentScale = ContentScale.FillHeight
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit
             )
         }
         else -> {

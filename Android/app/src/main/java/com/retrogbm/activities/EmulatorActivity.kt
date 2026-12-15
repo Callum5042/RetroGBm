@@ -293,7 +293,13 @@ class EmulatorActivity : ComponentActivity() {
                             onScreenshot = {
                                 viewModel.emulator.pause()
 
-                                val bitmap = createBitmap(160, 144)
+                                // The screen is 160x144, 256x224 with a Super Game Boy border, or 240x160 on a GBA
+                                val pixels = viewModel.emulator.getVideoBuffer()
+                                val bitmap = when (pixels.size) {
+                                    240 * 160 -> createBitmap(240, 160)
+                                    256 * 224 -> createBitmap(256, 224)
+                                    else -> createBitmap(160, 144)
+                                }
                                 val screenshotPath = absolutePath?.let { "$it/Screenshots" }
                                 val guid = UUID.randomUUID().toString()
 
@@ -304,8 +310,7 @@ class EmulatorActivity : ComponentActivity() {
 
                                 val file = File("$screenshotPath/$guid.png") // Save as PNG
 
-                                val pixels = viewModel.emulator.getVideoBuffer()
-                                val pixelsBuffer = IntBuffer.wrap(pixels.toList().toIntArray())
+                                val pixelsBuffer = IntBuffer.wrap(pixels)
                                 bitmap.copyPixelsFromBuffer(pixelsBuffer)
 
                                 FileOutputStream(file).use { out ->
@@ -409,6 +414,8 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, true)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, true)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, true)
+            KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, true)
+            KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, true)
             KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(true)
 
             else -> return super.onKeyDown(keyCode, event)
@@ -424,6 +431,8 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_X -> viewModel.emulator.pressButton(JoyPadButton.B, false)
             KeyEvent.KEYCODE_BUTTON_START -> viewModel.emulator.pressButton(JoyPadButton.Start, false)
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, false)
+            KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, false)
+            KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, false)
             KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(false)
 
             else -> return super.onKeyUp(keyCode, event)

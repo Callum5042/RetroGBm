@@ -77,6 +77,7 @@ class HomeActivity : ComponentActivity() {
 
     companion object {
         private const val ROM_DIRECTORY_KEY = "rom_directory"
+        private val RomExtensions = listOf(".gb", ".gbc", ".gba")
     }
 
     // Dependency
@@ -175,6 +176,10 @@ class HomeActivity : ComponentActivity() {
         }.toMutableList()
     }
 
+    private fun isRomFile(name: String?): Boolean {
+        return name != null && RomExtensions.any { name.endsWith(it, ignoreCase = true) }
+    }
+
     private fun listFilesInDirectory(directoryPath: String) : List<FileInfo> {
         val filteredFiles = mutableListOf<FileInfo>()
 
@@ -183,7 +188,7 @@ class HomeActivity : ComponentActivity() {
             val files = directory.listFiles()
             if (files != null) {
                 for (file in files) {
-                    if (file.isFile && (file.name.endsWith(".gb") || file.name.endsWith(".gbc"))) {
+                    if (file.isFile && isRomFile(file.name)) {
                         filteredFiles.add(FileInfo(file.name, file.toUri()))
                     }
                 }
@@ -204,7 +209,7 @@ class HomeActivity : ComponentActivity() {
         if (pickedDir != null && pickedDir.isDirectory) {
             val children = pickedDir.listFiles()
             for (file in children) {
-                if (file.isFile && (file.name?.endsWith(".gb") == true || file.name?.endsWith(".gbc") == true)) {
+                if (file.isFile && isRomFile(file.name)) {
                     filteredFiles.add(FileInfo(file.name!!, file.uri))
                 }
             }
