@@ -503,11 +503,15 @@ class EmulatorActivity : ComponentActivity() {
         // Get boot rom options
         val skipBootRom = sharedPreferences.getBoolean("skip_boot_rom", true)
 
-        // Load ROM
-        val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
-        viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
-            sharedPreferences.getBoolean("dmg_colourisation", true),
-            sharedPreferences.getBoolean("sgb_border", false))
+        // Load ROM. GBA saves use the raw .sav layout other emulators share, so their saves can be copied in.
+        if (fileName.endsWith(".gba", ignoreCase = true)) {
+            viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")
+        } else {
+            val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
+            viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
+                sharedPreferences.getBoolean("dmg_colourisation", true),
+                sharedPreferences.getBoolean("sgb_border", false))
+        }
 
         // Store fileName
         this.fileName = fileName

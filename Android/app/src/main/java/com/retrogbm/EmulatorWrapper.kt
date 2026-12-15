@@ -8,7 +8,10 @@ enum class JoyPadButton(val buttonCode: Int) {
     Up(4),
     Down(5),
     Left(6),
-    Right(7)
+    Right(7),
+    // GBA only
+    L(8),
+    R(9)
 }
 
 data class CheatCode(
@@ -25,7 +28,11 @@ class EmulatorWrapper {
 
     val linkSession: LinkSession = LinkSession()
 
+    // One of these is set, by the core the loaded game runs on
     private var emulatorPtr: Long = 0
+    private var gbaPtr: Long = 0
+
+    val isGba: Boolean get() = gbaPtr != 0L
 
     init {
         networkOutput.onSendData { data ->
@@ -38,6 +45,7 @@ class EmulatorWrapper {
     }
 
     fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true, sgbBorder: Boolean = false) {
+        gbaPtr = 0
         emulatorPtr = createEmulator(
             displayOutput.nativePtr,
             soundOutput.nativePtr,
@@ -51,8 +59,16 @@ class EmulatorWrapper {
         loadRomFromByteArray(emulatorPtr, data)
     }
 
+    // Loads a GBA game, and its save from savePath if the file is there.
+    // False when the file isn't a GBA ROM.
+    fun loadGbaRom(data: ByteArray, savePath: String): Boolean {
+        emulatorPtr = 0
+        gbaPtr = gbaCreate(displayOutput.nativePtr)
+        return gbaLoadRom(gbaPtr, data, savePath)
+    }
+
     fun tick() {
-        tick(emulatorPtr)
+        if (isGba) gbaTick(gbaPtr) else tick(emulatorPtr)
     }
 
     fun setDmgColourisation(enabled: Boolean) {
@@ -64,60 +80,67 @@ class EmulatorWrapper {
     }
 
     fun getVideoBuffer(): IntArray {
-        return getVideoBuffer(emulatorPtr)
+        return if (isGba) gbaGetVideoBuffer(gbaPtr) else getVideoBuffer(emulatorPtr)
     }
 
     fun pressButton(button: JoyPadButton, state: Boolean) {
-        pressButton(emulatorPtr, button.buttonCode, state)
+        if (isGba) {
+            gbaPressButton(gbaPtr, button.buttonCode, state)
+        } else if (button != JoyPadButton.L && button != JoyPadButton.R) {
+            pressButton(emulatorPtr, button.buttonCode, state)
+        }
     }
 
     fun setEmulationSpeed(speedMultiplier: Float) {
-        setEmulationSpeedMultiplier(emulatorPtr, speedMultiplier)
+        if (isGba) gbaSetFrameTimeMultiplier(gbaPtr, speedMultiplier) else setEmulationSpeedMultiplier(emulatorPtr, speedMultiplier)
     }
 
-    // While rewinding, emulation goes back through the last few seconds
+    // While rewinding, emulation goes back through the last few seconds.
+    // GBA games can't rewind yet.
     fun setRewinding(rewinding: Boolean) {
-        setRewinding(emulatorPtr, rewinding)
+        if (!isGba) setRewinding(emulatorPtr, rewinding)
     }
 
     fun getCartridgeTitle(): String {
-        return cartridgeGetTitle(emulatorPtr)
+        return if (isGba) gbaGetTitle(gbaPtr) else cartridgeGetTitle(emulatorPtr)
     }
 
     fun stop() {
-        stop(emulatorPtr)
+        if (isGba) gbaStop(gbaPtr) else stop(emulatorPtr)
     }
 
     fun isRunning(): Boolean {
-        return isRunning(emulatorPtr)
+        return if (isGba) gbaIsRunning(gbaPtr) else isRunning(emulatorPtr)
     }
 
+    // GBA games have no save states yet
     fun saveState(path: String) {
-        saveState(emulatorPtr, path)
+        if (!isGba) saveState(emulatorPtr, path)
     }
 
     fun loadState(path: String) {
-        loadState(emulatorPtr, path)
+        if (!isGba) loadState(emulatorPtr, path)
     }
 
     fun pause() {
-        pause(emulatorPtr)
+        if (isGba) gbaPause(gbaPtr, true) else pause(emulatorPtr)
     }
 
     fun resume() {
-        resume(emulatorPtr)
+        if (isGba) gbaPause(gbaPtr, false) else resume(emulatorPtr)
     }
 
     fun restart() {
-        restart(emulatorPtr)
+        if (isGba) gbaRestart(gbaPtr) else restart(emulatorPtr)
     }
 
+    // GBA games have no cheats yet
     fun getCheatCodes(): Array<CheatCode> {
-        return getCheatCodes(emulatorPtr)
+        return if (isGba) emptyArray() else getCheatCodes(emulatorPtr)
     }
 
     fun setCheatCodes(codes: Array<CheatCode>) {
-        setCheatCodes(emulatorPtr, codes)
+        if (!isGba) setCheatCodes(emulatorPtr, codes)
     }
 
     fun linkCableData(data: Byte) {
@@ -156,4 +179,16 @@ class EmulatorWrapper {
     private external fun setSgbBorderEnabled(emulatorPtr: Long, enabled: Boolean)
 
     private external fun linkCableData(emulatorPtr: Long, data: Byte)
+
+    private external fun gbaCreate(displayOutputPtr: Long): Long
+    private external fun gbaLoadRom(gbaPtr: Long, data: ByteArray, savePath: String): Boolean
+    private external fun gbaTick(gbaPtr: Long)
+    private external fun gbaStop(gbaPtr: Long)
+    private external fun gbaIsRunning(gbaPtr: Long): Boolean
+    private external fun gbaPause(gbaPtr: Long, paused: Boolean)
+    private external fun gbaRestart(gbaPtr: Long)
+    private external fun gbaPressButton(gbaPtr: Long, button: Int, pressed: Boolean)
+    private external fun gbaSetFrameTimeMultiplier(gbaPtr: Long, multiplier: Float)
+    private external fun gbaGetTitle(gbaPtr: Long): String
+    private external fun gbaGetVideoBuffer(gbaPtr: Long): IntArray
 }

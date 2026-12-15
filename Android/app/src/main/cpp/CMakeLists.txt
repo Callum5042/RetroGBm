@@ -57,6 +57,8 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         KotlinDisplayOutputWrapper.cpp
         KotlinNetworkOutputWrapper.cpp
         JniLoader.cpp
+        GbaSession.cpp
+        GbaJni.cpp
 
         ${EmulatorCoreSrcDir}/Cartridge/BaseCartridge.cpp
         ${EmulatorCoreSrcDir}/Cartridge/CartridgeHeader.cpp
