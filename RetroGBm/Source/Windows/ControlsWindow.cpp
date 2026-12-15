@@ -110,16 +110,18 @@ namespace
 ControlsWindow::ControlsWindow(Application* application) : m_Application(application)
 {
 	// Same order as the window: directions first
-	const std::pair<JoypadButton, const wchar_t*> buttons[] =
+	const std::pair<size_t, const wchar_t*> buttons[] =
 	{
-		{ JoypadButton::Up, L"Up" },
-		{ JoypadButton::Down, L"Down" },
-		{ JoypadButton::Left, L"Left" },
-		{ JoypadButton::Right, L"Right" },
-		{ JoypadButton::A, L"A" },
-		{ JoypadButton::B, L"B" },
-		{ JoypadButton::Start, L"Start" },
-		{ JoypadButton::Select, L"Select" },
+		{ static_cast<size_t>(JoypadButton::Up), L"Up" },
+		{ static_cast<size_t>(JoypadButton::Down), L"Down" },
+		{ static_cast<size_t>(JoypadButton::Left), L"Left" },
+		{ static_cast<size_t>(JoypadButton::Right), L"Right" },
+		{ static_cast<size_t>(JoypadButton::A), L"A" },
+		{ static_cast<size_t>(JoypadButton::B), L"B" },
+		{ static_cast<size_t>(JoypadButton::Start), L"Start" },
+		{ static_cast<size_t>(JoypadButton::Select), L"Select" },
+		{ GbaButtonL, L"L (GBA)" },
+		{ GbaButtonR, L"R (GBA)" },
 	};
 
 	const std::pair<Hotkey, const wchar_t*> hotkeys[] =
@@ -138,7 +140,7 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{
 			Row row;
 			row.device = device;
-			row.index = static_cast<size_t>(button);
+			row.index = button;
 			row.name = name;
 			m_Rows.push_back(row);
 		}
