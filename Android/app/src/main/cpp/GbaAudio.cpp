@@ -4,6 +4,8 @@
 #include <GbaCore/Ppu.h>
 #include <RetroGBm/Logger.h>
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace
@@ -18,6 +20,11 @@ namespace
 
     // After a failed open, wait this long before trying again.
     constexpr auto RetryDelay = std::chrono::seconds(1);
+
+    // The speeds PlayFrame resamples for. Beyond these the sound is
+    // too high or low to be any use.
+    constexpr double MinSpeed = 0.25;
+    constexpr double MaxSpeed = 8.0;
 }
 
 GbaAudio::GbaAudio()
@@ -32,13 +39,15 @@ GbaAudio::~GbaAudio()
     Close();
 }
 
-void GbaAudio::PlayFrame(std::span<const int16_t> samples)
+void GbaAudio::PlayFrame(std::span<const int16_t> input, float speed)
 {
-    const auto frames = static_cast<int32_t>(samples.size() / Channels);
-    if (frames == 0) return;
-
     std::lock_guard lock(m_Mutex);
     if (!Playing()) return;
+
+    Resample(input, speed);
+    const std::span<const int16_t> samples = m_Resampled;
+    const auto frames = static_cast<int32_t>(samples.size() / Channels);
+    if (frames == 0) return;
     if (m_Stream == nullptr)
     {
         if (std::chrono::steady_clock::now() < m_RetryAt || !Open()) return;
@@ -165,6 +174,43 @@ void GbaAudio::Close()
     if (m_Stream == nullptr) return;
     AAudioStream_close(m_Stream);
     m_Stream = nullptr;
+}
+
+void GbaAudio::Resample(std::span<const int16_t> samples, float speed)
+{
+    const size_t frames = samples.size() / Channels;
+    if (frames == 0 || speed == 1.0f)
+    {
+        m_Resampled.assign(samples.begin(), samples.begin() + frames * Channels);
+        if (frames > 0) m_Last = { samples[2 * frames - 2], samples[2 * frames - 1] };
+        m_Position = 0;
+        return;
+    }
+
+    // Each output sample steps speed samples through the input, between
+    // the two either side by linear interpolation. Index 0 is the previous
+    // frame's last sample and 1 to frames are this frame's.
+    const double step = std::clamp(static_cast<double>(speed), MinSpeed, MaxSpeed);
+    const auto at = [&](size_t index, int channel) -> double
+    {
+        return index == 0 ? m_Last[channel] : samples[(index - 1) * Channels + channel];
+    };
+
+    m_Resampled.clear();
+    double position = m_Position;
+    for (; position < static_cast<double>(frames); position += step)
+    {
+        const auto index = static_cast<size_t>(position);
+        const double fraction = position - static_cast<double>(index);
+        for (int channel = 0; channel < Channels; ++channel)
+        {
+            const double value = at(index, channel) + (at(index + 1, channel) - at(index, channel)) * fraction;
+            m_Resampled.push_back(static_cast<int16_t>(std::lround(value)));
+        }
+    }
+
+    m_Position = position - static_cast<double>(frames);
+    m_Last = { samples[2 * frames - 2], samples[2 * frames - 1] };
 }
 
 bool GbaAudio::Write(const int16_t* samples, int32_t frames)

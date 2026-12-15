@@ -2,6 +2,7 @@
 
 #include <aaudio/AAudio.h>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -17,9 +18,11 @@ public:
     GbaAudio();
     ~GbaAudio();
 
-    // Queue a frame of stereo samples (left, right, left, ...). Dropped
-    // when a few frames are already waiting to play.
-    void PlayFrame(std::span<const int16_t> samples);
+    // Queue a frame of stereo samples (left, right, left, ...), made at
+    // speed times the GBA's own speed. It's resampled to play in the time
+    // the frame took, so fast-forward sounds higher rather than broken up.
+    // Dropped when a few frames are already waiting to play.
+    void PlayFrame(std::span<const int16_t> samples, float speed);
     void Pause(bool pause);
     // Enable Sound. While it's off, frames are thrown away.
     void SetEnabled(bool enabled);
@@ -37,6 +40,8 @@ private:
     // Write without waiting. False when the stream has gone, such as when
     // headphones are unplugged.
     bool Write(const int16_t* samples, int32_t frames);
+    // Fill m_Resampled with samples sped up by speed.
+    void Resample(std::span<const int16_t> samples, float speed);
 
     std::mutex m_Mutex;
     AAudioStream* m_Stream = nullptr;
@@ -45,4 +50,12 @@ private:
     // When Open may try again after it failed.
     std::chrono::steady_clock::time_point m_RetryAt;
     std::vector<int16_t> m_Silence;
+
+    // The resampled frame, and the state carried between frames so
+    // resampling doesn't click at their edges: where the next output
+    // sample falls, counted from the previous frame's last sample, and
+    // that sample.
+    std::vector<int16_t> m_Resampled;
+    double m_Position = 0;
+    std::array<int16_t, 2> m_Last = {};
 };
