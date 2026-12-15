@@ -31,6 +31,7 @@
 #include "SettingsParser.h"
 
 #include <RetroGBm/Joypad.h>
+#include <RetroGBm/RewindBuffer.h>
 #include <GbaCore/GbaEmulator.h>
 
 class CgbEmulator;
@@ -177,6 +178,13 @@ private:
 	// Kept across loads, so it matches the Double Speed menu tick
 	std::atomic<double> m_GbaSpeed = 1.0;
 	void StartGbaThread();
+	// GBA rewind, kept as the Game Boy core keeps it: a state every few frames. Only the GBA thread uses the history,
+	// or another thread while it's stopped
+	RewindBuffer m_GbaRewind;
+	std::atomic<bool> m_GbaRewinding = false;
+	void CaptureGbaRewindState();
+	// Loads the newest state off the history, false when there are none left
+	bool StepGbaRewind();
 	// Where the GBA game's save memory is kept, as a raw .sav file.
 	std::filesystem::path m_GbaSavePath;
 	// Write the GBA save file if the game has changed its save memory.
