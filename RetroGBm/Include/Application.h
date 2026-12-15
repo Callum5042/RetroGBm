@@ -65,6 +65,9 @@ public:
 	void RestartGba();
 	// How many times faster than real time the GBA runs, e.g. 2 for double speed
 	void SetGbaSpeed(double speed) { m_GbaSpeed = speed; }
+	// The GBA thread holds the game at the frame it is on while paused
+	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
+	bool IsGbaPaused() const { return m_GbaPaused; }
 	void StopEmulator();
 
 	void CreateTileWindow();
@@ -177,6 +180,8 @@ private:
 	std::atomic<uint16_t> m_GbaKeys = 0;
 	// Kept across loads, so it matches the Double Speed menu tick
 	std::atomic<double> m_GbaSpeed = 1.0;
+	// Kept across a restart or a state load, cleared when a game is loaded or stopped
+	std::atomic<bool> m_GbaPaused = false;
 	void StartGbaThread();
 	// GBA rewind, kept as the Game Boy core keeps it: a state every few frames. Only the GBA thread uses the history,
 	// or another thread while it's stopped

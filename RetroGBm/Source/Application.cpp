@@ -284,6 +284,7 @@ bool Application::LoadGbaRom(const std::filesystem::path& file)
 	m_GbaEmulator = std::move(gba);
 	m_GbaRewind.SetLimits(CgbEmulator::RewindSeconds * 60 / CgbEmulator::RewindFrameInterval, CgbEmulator::RewindMaxBytes);
 	m_GbaRewind.Clear();
+	m_GbaPaused = false;
 	++m_GameNumber;
 	StartGbaThread();
 	return true;
@@ -316,10 +317,29 @@ void Application::StartGbaThread()
 		int vps = 0, frame_count = 0;
 		int frames_since_rewind_state = 0;
 		std::vector<int16_t> samples;
+		// The thread starts again after a state load, so a paused game shows the loaded picture once
+		bool shown_paused_frame = false;
 		while (!stop.stop_requested())
 		{
 			// Read each frame, so a speed change applies straight away
 			const auto period = duration_cast<steady_clock::duration>(frame_time / m_GbaSpeed.load());
+
+			// Paused, nothing runs, rewind included as on the Game Boy. Carry on from now, not the missed frames.
+			if (m_GbaPaused)
+			{
+				if (!shown_paused_frame)
+				{
+					m_GbaFrame.store(std::make_shared<GbaFrame>(m_GbaEmulator->GetDisplay(),
+						m_GbaEmulator->GetPC(), true, m_GbaEmulator->IsBlocked(), vps));
+					shown_paused_frame = true;
+				}
+
+				std::this_thread::sleep_for(10ms);
+				deadline = steady_clock::now();
+				vps_start = steady_clock::now();
+				frame_count = 0;
+				continue;
+			}
 
 			// While rewinding, nothing runs and each step goes back one state, at the speed the states were taken.
 			// With none left, wait a frame rather than spin
@@ -428,6 +448,8 @@ void Application::RestartGba()
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator->Restart();
 	m_GbaRewind.Clear();
+	// Restarting plays the game, as on the Game Boy
+	m_GbaPaused = false;
 	StartGbaThread();
 }
 
@@ -438,6 +460,7 @@ void Application::StopEmulator()
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator.reset();
 	m_GbaRewind.Clear();
+	m_GbaPaused = false;
 
 	// The cheats window edits the running game's cheats, so close it with the game
 	if (CheatsWindow != nullptr)
