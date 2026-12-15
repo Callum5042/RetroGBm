@@ -1860,6 +1860,70 @@ namespace GbaCoreTests
 			Assert::AreEqual(Rgba(8), PixelAt(bus, 0, 0));
 		}
 
+		TEST_METHOD(Ppu_Mode3DrawsEveryColourWithBit15Ignored)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000000, 0x03E0);
+			bus.WriteHalfword(0x06000000, 0xFC00);
+			bus.WriteHalfword(0x06000002, 0x0000);
+			bus.WriteHalfword(0x06000004, 0x001F);
+			// The last pixel sits past the 64 KB of tiled BG data.
+			bus.WriteHalfword(0x06012BFE, 0x7FFF);
+			bus.WriteHalfword(0x04000000, 0x403);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0x7C00), PixelAt(bus, 0, 0));
+			// Black is a colour, not transparent, so the backdrop doesn't show.
+			Assert::AreEqual(Rgba(0x0000), PixelAt(bus, 1, 0));
+			Assert::AreEqual(Rgba(0x001F), PixelAt(bus, 2, 0));
+			Assert::AreEqual(Rgba(0x7FFF), PixelAt(bus, 239, 159));
+
+			// Mode 3 has one page, so the page select bit changes nothing.
+			bus.WriteHalfword(0x0600A000, 0x001F);
+			bus.WriteHalfword(0x04000000, 0x413);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0x7C00), PixelAt(bus, 0, 0));
+
+			// With BG2 off only the backdrop shows.
+			bus.WriteHalfword(0x04000000, 0x003);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 0, 0));
+		}
+
+		TEST_METHOD(Ppu_Mode3FollowsTheBg2TransformAndClipsToTheBitmap)
+		{
+			Bus bus;
+			bus.WriteHalfword(0x05000000, 0x03E0);
+			bus.WriteHalfword(0x04000000, 0x403);
+			const auto setPixel = [&](int x, int y, uint16_t colour) { bus.WriteHalfword(0x06000000 + (y * Display::Width + x) * 2, colour); };
+			setPixel(0, 0, 1);
+			setPixel(1, 0, 2);
+			setPixel(239, 0, 3);
+			setPixel(0, 1, 4);
+			setPixel(0, 159, 5);
+
+			// PA -1 from X 239 mirrors each line.
+			bus.WriteHalfword(0x04000020, 0xFF00);
+			WriteReferencePoint(bus, 0x04000028, 239 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(3), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 238, 0));
+			Assert::AreEqual(Rgba(1), PixelAt(bus, 239, 0));
+
+			// Pixels past the right and bottom edges show the backdrop, even
+			// with BG2CNT bit 13 set, rather than reading the next row.
+			bus.WriteHalfword(0x0400000C, 0x2000);
+			bus.WriteHalfword(0x04000020, 0x100);
+			WriteReferencePoint(bus, 0x04000028, 1 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(2), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 239, 0));
+			WriteReferencePoint(bus, 0x04000028, 0);
+			WriteReferencePoint(bus, 0x0400002C, 1 << 8);
+			bus.Video.Tick(Ppu::CyclesPerFrame);
+			Assert::AreEqual(Rgba(4), PixelAt(bus, 0, 0));
+			Assert::AreEqual(Rgba(0x03E0), PixelAt(bus, 0, 159));
+		}
+
 		TEST_METHOD(ArmGba_AllCpuChecksPass)
 		{
 			GbaEmulator emulator;
@@ -4446,6 +4510,77 @@ namespace GbaCoreTests
 		TEST_METHOD(SuiteGba_TimerIrqTestsRunToTheirResult)
 		{
 			VerifySuite(4, L"timer IRQ", 0, 90);
+		}
+
+		// The video suite has no score: each test draws a picture the
+		// hardware's way (Actual) and the same picture a simpler way
+		// (Expected), and right switches between them. Open the test from the
+		// video suite's list, hide the Actual/Expected label with Start, and
+		// check both frames match.
+		static void VerifyVideoTest(int index, std::wstring_view name)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			const auto hold = [&](int count, uint16_t keys)
+			{
+				emulator.SetKeys(keys);
+				for (int i = 0; i < count; ++i)
+				{
+					if (!emulator.RunUntilVBlank())
+					{
+						Assert::Fail(std::format(L"INCOMPLETE - suite.gba {} stopped at PC 0x{:08X}, opcode 0x{:08X}",
+							name, emulator.GetPC(), emulator.FetchOpcode().value_or(0)).c_str());
+					}
+				}
+			};
+			const auto press = [&](uint16_t key, int wait)
+			{
+				hold(2, key);
+				hold(wait, 0);
+			};
+
+			hold(4, 0);
+			for (int i = 0; i < 13; ++i) press(Key::Down, 2);
+			press(Key::A, 10);
+			for (int i = 0; i < index; ++i) press(Key::Down, 2);
+			press(Key::A, 4);
+			press(Key::Start, 10);
+			const auto actual = emulator.GetDisplay().pixels;
+			press(Key::Right, 10);
+			const auto& expected = emulator.GetDisplay().pixels;
+
+			for (int y = 0; y < Display::Height; ++y)
+			{
+				for (int x = 0; x < Display::Width; ++x)
+				{
+					const size_t i = y * Display::Width + x;
+					if (actual[i] != expected[i])
+					{
+						Assert::Fail(std::format(L"suite.gba {}: pixel ({}, {}) is 0x{:08X}, expected 0x{:08X}",
+							name, x, y, actual[i], expected[i]).c_str());
+					}
+				}
+			}
+		}
+
+		TEST_METHOD(SuiteGba_VideoBasicMode3MatchesExpected)
+		{
+			VerifyVideoTest(0, L"Basic Mode 3");
+		}
+
+		TEST_METHOD(SuiteGba_VideoBasicMode4MatchesExpected)
+		{
+			VerifyVideoTest(1, L"Basic Mode 4");
+		}
+
+		TEST_METHOD(SuiteGba_VideoDegenerateObjTransformsMatchExpected)
+		{
+			VerifyVideoTest(2, L"Degenerate OBJ transforms");
+		}
+
+		TEST_METHOD(SuiteGba_VideoWindowOffscreenResetMatchesExpected)
+		{
+			VerifyVideoTest(6, L"Window offscreen reset");
 		}
 
 		TEST_METHOD(Execute_LongMultiplyCarryFollowsTheMultiplierArray)

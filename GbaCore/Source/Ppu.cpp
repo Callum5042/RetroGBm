@@ -158,7 +158,7 @@ namespace Gba
 				}
 			}
 		}
-		else if (mode == 4 && (Control & 0x400))
+		else if ((mode == 3 || mode == 4) && (Control & 0x400))
 		{
 			DrawBitmapBackground(line);
 		}
@@ -336,8 +336,10 @@ namespace Gba
 
 	void Ppu::DrawBitmapBackground(Layer& line) const
 	{
-		// Mode 4: each page holds 240 x 160 palette indices.
-		const uint32_t page = (Control & 0x10) ? 0xA000 : 0;
+		// Mode 3 is one page of 240 x 160 BGR555 colours, so it has no page
+		// select. Mode 4 has two pages of 240 x 160 palette indices.
+		const bool direct = (Control & 7) == 3;
+		const uint32_t page = (!direct && (Control & 0x10)) ? 0xA000 : 0;
 		const uint8_t priority = BackgroundControl[2] & 3;
 
 		// BG2's transform picks each pixel, as for an affine background.
@@ -353,6 +355,15 @@ namespace Gba
 			const int bitmapX = pointX >> 8;
 			const int bitmapY = pointY >> 8;
 			if (bitmapX < 0 || bitmapY < 0 || bitmapX >= Display::Width || bitmapY >= Display::Height) continue;
+
+			if (direct)
+			{
+				// Every colour is drawn, black included. Bit 15 is unused.
+				const uint32_t address = (bitmapY * Display::Width + bitmapX) * 2;
+				line.colours[x] = (Vram[address] | (Vram[address + 1] << 8)) & 0x7FFF;
+				line.priorities[x] = priority;
+				continue;
+			}
 
 			// Index 0 is transparent.
 			const uint8_t index = Vram[page + bitmapY * Display::Width + bitmapX];

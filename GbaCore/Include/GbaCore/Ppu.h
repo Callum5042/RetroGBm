@@ -83,8 +83,8 @@ namespace Gba
 		// Draw BG2 or BG3 as an affine background over the pixels already in
 		// line, from its internal reference point. Colour 0 is transparent.
 		void DrawAffineBackground(int background, Layer& line) const;
-		// Draw the mode 4 bitmap as BG2 over the pixels already in line,
-		// through BG2's transform. Index 0 is transparent.
+		// Draw the mode 3 or 4 bitmap as BG2 over the pixels already in line,
+		// through BG2's transform. In mode 4, index 0 is transparent.
 		void DrawBitmapBackground(Layer& line) const;
 		// Copy the written BGxX and BGxY of BG2 and BG3 to the internal
 		// reference points, all of them or one background's.
