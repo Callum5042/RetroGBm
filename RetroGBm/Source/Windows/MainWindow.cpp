@@ -328,11 +328,15 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 		//	break;
 		//}
 
+		// Dragging, resizing and open menus all run their own modal message loop, which
+		// starves the main loop, so keep the emulator going from a timer until they end
 		case WM_ENTERSIZEMOVE:
+		case WM_ENTERMENULOOP:
 			SetTimer(m_Hwnd, m_RenderTimer, 1, NULL);
 			break;
 
 		case WM_EXITSIZEMOVE:
+		case WM_EXITMENULOOP:
 			KillTimer(m_Hwnd, m_RenderTimer);
 			break;
 
