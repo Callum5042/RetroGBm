@@ -21,7 +21,7 @@ public:
     // Queue a frame of stereo samples (left, right, left, ...), made at
     // speed times the GBA's own speed. It's resampled to play in the time
     // the frame took, so fast-forward sounds higher rather than broken up.
-    // Dropped when a few frames are already waiting to play.
+    // What doesn't fit in the stream's buffer is dropped.
     void PlayFrame(std::span<const int16_t> samples, float speed);
     void Pause(bool pause);
     // Enable Sound. While it's off, frames are thrown away.

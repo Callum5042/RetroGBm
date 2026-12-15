@@ -12,11 +12,15 @@ namespace
 {
     constexpr int32_t Channels = 2;
 
-    // About 549 frames of stereo samples come from each GBA frame. Up to
-    // four GBA frames wait to play, as on Windows, so a late frame doesn't
-    // cut the sound out but it stays close to the picture.
+    // About 549 frames of stereo samples come from each GBA frame. The
+    // stream holds about five GBA frames, so a late frame doesn't cut the
+    // sound out but it stays close to the picture.
     constexpr int32_t FramesPerGbaFrame = Gba::Ppu::CyclesPerFrame / Gba::Apu::CyclesPerSample + 1;
-    constexpr int32_t MaxQueuedFrames = 4 * FramesPerGbaFrame;
+    constexpr int32_t BufferFrames = 5 * FramesPerGbaFrame;
+
+    // How long Pause waits for the stream to finish pausing before it
+    // drops what was queued.
+    constexpr int64_t PauseTimeoutNanos = 100'000'000;
 
     // After a failed open, wait this long before trying again.
     constexpr auto RetryDelay = std::chrono::seconds(1);
@@ -53,8 +57,10 @@ void GbaAudio::PlayFrame(std::span<const int16_t> input, float speed)
         if (std::chrono::steady_clock::now() < m_RetryAt || !Open()) return;
     }
 
+    // The writes don't wait, so once the stream's buffer is full the rest
+    // of the frame is dropped. Some phones play nothing until the buffer
+    // has filled once, so it has to be allowed to fill.
     const int64_t queued = AAudioStream_getFramesWritten(m_Stream) - AAudioStream_getFramesRead(m_Stream);
-    if (queued + frames > MaxQueuedFrames) return;
 
     // The queue ran dry, at the start or after the emulation fell behind,
     // so a frame of silence ahead of this one keeps the next late frame
@@ -98,9 +104,12 @@ void GbaAudio::PlayingChanged(bool was_playing)
 
     if (!Playing())
     {
-        // Drop what was queued, so the sound doesn't come back old
+        // Drop what was queued, so the sound doesn't come back old. A
+        // stream can only be flushed once it has finished pausing.
         AAudioStream_requestPause(m_Stream);
-        AAudioStream_requestFlush(m_Stream);
+        aaudio_stream_state_t state = AAUDIO_STREAM_STATE_PAUSING;
+        AAudioStream_waitForStateChange(m_Stream, AAUDIO_STREAM_STATE_PAUSING, &state, PauseTimeoutNanos);
+        if (state == AAUDIO_STREAM_STATE_PAUSED) AAudioStream_requestFlush(m_Stream);
     }
     else
     {
@@ -132,7 +141,7 @@ bool GbaAudio::Open()
     AAudioStreamBuilder_setChannelCount(builder, Channels);
     // AAudio converts to the device's own rate
     AAudioStreamBuilder_setSampleRate(builder, Gba::Apu::SampleRate);
-    AAudioStreamBuilder_setBufferCapacityInFrames(builder, MaxQueuedFrames + FramesPerGbaFrame);
+    AAudioStreamBuilder_setBufferCapacityInFrames(builder, BufferFrames);
     AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_GAME);
     AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_MUSIC);
 
@@ -153,7 +162,7 @@ bool GbaAudio::Open()
         return false;
     }
 
-    // Let the whole capacity fill, since PlayFrame keeps its own limit
+    // Let the whole capacity fill
     AAudioStream_setBufferSizeInFrames(m_Stream, AAudioStream_getBufferCapacityInFrames(m_Stream));
 
     if (Playing())
