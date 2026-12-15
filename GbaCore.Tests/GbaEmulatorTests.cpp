@@ -4,13 +4,16 @@
 #include <GbaCore/GbaEmulator.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <ctime>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
+#include <sstream>
 #include <string_view>
 #include <utility>
 
@@ -4685,6 +4688,642 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x04000128, 0x6081));
 			Assert::AreEqual(0x6081u, uint32_t(bus.ReadHalfword(0x04000128).value()));
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
+		}
+
+		// Save states
+
+		static std::string StateOf(const GbaEmulator& emulator)
+		{
+			std::stringstream out;
+			emulator.SaveState(out);
+			return out.str();
+		}
+
+		static void LoadStateFrom(GbaEmulator& emulator, const std::string& state)
+		{
+			std::stringstream in(state);
+			emulator.LoadState(in);
+		}
+
+		static std::string StateOf(const Bus& bus)
+		{
+			std::stringstream out;
+			State::Writer writer(out);
+			bus.SaveState(writer);
+			return out.str();
+		}
+
+		static void LoadStateFrom(Bus& bus, const std::string& state)
+		{
+			std::stringstream in(state);
+			State::Reader reader(in);
+			bus.LoadState(reader);
+		}
+
+		static void AssertSameState(const std::string& expected, const std::string& actual, std::wstring_view what)
+		{
+			if (expected == actual) return;
+			const auto mismatch = std::ranges::mismatch(expected, actual);
+			Assert::Fail(std::format(L"{}: the states differ from byte {} of {} (sizes {} and {})",
+				what, mismatch.in1 - expected.begin(), expected.size(), expected.size(), actual.size()).c_str());
+		}
+
+		static std::vector<uint8_t> ReadRom(const std::filesystem::path& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			return std::vector<uint8_t>(std::istreambuf_iterator<char>{file}, {});
+		}
+
+		// Run a game, save a state partway, and run on. Then load the state
+		// into an emulator that has run the same game for a different time,
+		// run the same steps, and check both end in the same state. A field
+		// missing from the state would carry the second emulator's value and
+		// make the two drift apart.
+		static void VerifyStateRoundTrip(const std::vector<uint8_t>& rom, int saveAt, int after,
+			const std::function<void(GbaEmulator&, int step)>& step, std::wstring_view what)
+		{
+			GbaEmulator first;
+			Assert::IsTrue(first.LoadRom(rom));
+			for (int i = 0; i < saveAt; ++i) step(first, i);
+			const auto saved = StateOf(first);
+			for (int i = saveAt; i < saveAt + after; ++i) step(first, i);
+			const auto expected = StateOf(first);
+			Assert::AreNotEqual(saved, expected, std::format(L"{}: nothing changed after the save", what).c_str());
+
+			GbaEmulator second;
+			Assert::IsTrue(second.LoadRom(rom));
+			for (int i = 0; i < saveAt / 2 + 3; ++i) step(second, i);
+			LoadStateFrom(second, saved);
+			AssertSameState(saved, StateOf(second), std::format(L"{} straight after loading", what));
+			for (int i = saveAt; i < saveAt + after; ++i) step(second, i);
+			AssertSameState(expected, StateOf(second), what);
+			Assert::IsTrue(first.GetDisplay().pixels == second.GetDisplay().pixels, std::format(L"{}: the pictures differ", what).c_str());
+		}
+
+		// One frame of the mGBA suite with the keys that pick a suite from its
+		// menu by index and start it, as RunSuite presses them.
+		static void SuiteFrame(GbaEmulator& emulator, int frame, int index)
+		{
+			uint16_t keys = 0;
+			const int menu = frame - 4;
+			if (menu >= 0 && menu < index * 4) keys = menu % 4 < 2 ? Key::Down : 0;
+			else if (menu >= index * 4 && menu < index * 4 + 2) keys = Key::A;
+			emulator.SetKeys(keys);
+			Assert::IsTrue(emulator.RunUntilVBlank(), std::format(L"suite.gba stopped at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
+		static void Instruction(GbaEmulator& emulator, int)
+		{
+			Assert::IsTrue(emulator.Tick().has_value(), std::format(L"stopped at PC 0x{:08X}", emulator.GetPC()).c_str());
+		}
+
+		TEST_METHOD(SaveState_SuiteRunsOnTheSameFromAStateMidTest)
+		{
+			const auto rom = ReadRom(SuiteRomPath());
+			// Timers and their IRQs, DMA, and memory, which logs to SRAM.
+			for (const auto& [index, name] : { std::pair{ 4, L"timer IRQ" }, std::pair{ 9, L"DMA" }, std::pair{ 0, L"memory" } })
+			{
+				const int started = 4 + index * 4 + 2;
+				VerifyStateRoundTrip(rom, started + 5, 40, [index](GbaEmulator& emulator, int frame) { SuiteFrame(emulator, frame, index); },
+					std::format(L"suite.gba {}", name));
+			}
+		}
+
+		TEST_METHOD(SaveState_SaveRomsRunOnTheSameFromAStateMidTest)
+		{
+			// Saved at several points, to catch the flash chip in the middle of commands.
+			for (const char* name : { "sram", "flash64", "flash128" })
+			{
+				const auto rom = ReadRom(SaveRomPath(name));
+				for (int saveAt : { 300, 1000, 3000, 10000 })
+				{
+					VerifyStateRoundTrip(rom, saveAt, 3000, Instruction, std::format(L"{} after {} instructions", std::wstring(name, name + std::strlen(name)), saveAt));
+				}
+			}
+		}
+
+		TEST_METHOD(SaveState_BiosRomRunsOnTheSameFromAStateInAnIrq)
+		{
+			// bios.gba takes SWIs and IRQs, which cover the CPU modes and the BIOS latch.
+			const auto rom = ReadRom(BiosRomPath());
+			for (int saveAt : { 50, 5000, 20000, 60000 })
+			{
+				VerifyStateRoundTrip(rom, saveAt, 5000, Instruction, std::format(L"bios.gba after {} instructions", saveAt));
+			}
+		}
+
+		TEST_METHOD(SaveState_EepromRequestCarriesOnFromAState)
+		{
+			Bus first = FlashBus("EEPROM_V124");
+			first.Save.BeginEepromTransfer(73);
+			WriteEepromBlock(first, 6, 5, 0x0123456789ABCDEF);
+			// Halfway through the address of a read.
+			SendEepromBits(first, 0b11, 2);
+			SendEepromBits(first, 0, 3);
+
+			Bus second = FlashBus("EEPROM_V124");
+			LoadStateFrom(second, StateOf(first));
+			Assert::AreEqual(size_t(512), second.Save.Data().size());
+			for (Bus* bus : { &first, &second })
+			{
+				SendEepromBits(*bus, 0b101, 3);
+				SendEepromBits(*bus, 0, 1);
+				for (int i = 0; i < 4; ++i) bus->ReadHalfword(0x0D000000);
+				uint64_t data = 0;
+				for (int i = 0; i < 64; ++i) data = (data << 1) | bus->ReadHalfword(0x0D000000).value();
+				Assert::AreEqual(0x0123456789ABCDEFull, data);
+			}
+
+			// Part way through a reply: 4 unused bits and the first 8 data bits read.
+			SendEepromBits(first, 0b11, 2);
+			SendEepromBits(first, 5, 6);
+			SendEepromBits(first, 0, 1);
+			for (int i = 0; i < 12; ++i) first.ReadHalfword(0x0D000000);
+			Bus third = FlashBus("EEPROM_V124");
+			LoadStateFrom(third, StateOf(first));
+			for (Bus* bus : { &first, &third })
+			{
+				uint64_t rest = 0;
+				for (int i = 0; i < 56; ++i) rest = (rest << 1) | bus->ReadHalfword(0x0D000000).value();
+				Assert::AreEqual(0x23456789ABCDEFull, rest);
+				Assert::AreEqual(1u, uint32_t(bus->ReadHalfword(0x0D000000).value()));
+			}
+		}
+
+		TEST_METHOD(SaveState_CpuKeepsEveryModesRegisters)
+		{
+			// Supervisor, then FIQ, which has its own R8-R14. Each mode's
+			// registers differ, and FIQ is left active.
+			Cpu first;
+			for (uint32_t mode : { 0x13u, 0x12u, 0x11u })
+			{
+				Assert::IsTrue(first.WriteStatus(false, 1, mode));
+				for (uint8_t i = 0; i < 15; ++i) first.SetRegister(i, mode << 24 | i);
+				Assert::IsTrue(first.WriteStatus(true, 9, mode << 24 | 0x1F));
+			}
+			std::stringstream out;
+			State::Writer writer(out);
+			first.SaveState(writer);
+
+			Cpu second;
+			State::Reader reader(out);
+			second.LoadState(reader);
+			Assert::AreEqual(first.GetCpsr(), second.GetCpsr());
+			for (uint32_t mode : { 0x11u, 0x12u, 0x13u, 0x1Fu })
+			{
+				Assert::IsTrue(first.WriteStatus(false, 1, mode));
+				Assert::IsTrue(second.WriteStatus(false, 1, mode));
+				for (uint8_t i = 0; i < 15; ++i) Assert::AreEqual(first.GetRegister(i), second.GetRegister(i));
+				if (first.HasSpsr()) Assert::AreEqual(first.GetSpsr(), second.GetSpsr());
+			}
+		}
+
+		TEST_METHOD(SaveState_ClockTransferAndTimeCarryOnFromAState)
+		{
+			int64_t seconds = 0;
+			Bus first = ClockBus(&seconds);
+			RtcPins firstPins{ first };
+			firstPins.Command(0x26, { 0x24, 0x02, 0x29, 0x00, 0x13, 0x45, 0x30 });
+			first.Clock.ClearChanged();
+			// Three bytes into reading the date and time.
+			firstPins.Begin();
+			firstPins.Send(0xA6);
+			for (int i = 0; i < 3; ++i) firstPins.Receive();
+
+			Bus second = ClockBus(&seconds);
+			LoadStateFrom(second, StateOf(first));
+			// The game set the time, which the second emulator's save file doesn't have yet.
+			Assert::IsTrue(second.Clock.Changed());
+			RtcPins secondPins{ second };
+			for (RtcPins* pins : { &firstPins, &secondPins })
+			{
+				Assert::AreEqual(0x04u, uint32_t(pins->Receive())); // Thursday
+				Assert::AreEqual(0x13u, uint32_t(pins->Receive()));
+				pins->End();
+			}
+
+			// The clock runs on from where the state left it.
+			seconds = 90;
+			const std::array<uint8_t, 7> later = { 0x24, 0x02, 0x29, 0x04, 0x13, 0x47, 0x00 };
+			Assert::IsTrue(later == secondPins.ReadDateTime());
+		}
+
+		TEST_METHOD(SaveState_LoadMarksTheSaveChangedOnlyWhenItsDataDiffers)
+		{
+			std::vector<uint8_t> data(32 * 1024, 0x5A);
+			GbaEmulator first;
+			Assert::IsTrue(first.LoadRom(RomWithLibrary("SRAM_V113")));
+			first.LoadSaveData(data);
+			const auto state = StateOf(first);
+
+			GbaEmulator second;
+			Assert::IsTrue(second.LoadRom(RomWithLibrary("SRAM_V113")));
+			LoadStateFrom(second, state);
+			Assert::IsTrue(second.SaveChanged());
+			Assert::IsTrue(std::ranges::equal(data, second.SaveData()));
+
+			GbaEmulator same;
+			Assert::IsTrue(same.LoadRom(RomWithLibrary("SRAM_V113")));
+			same.LoadSaveData(data);
+			LoadStateFrom(same, state);
+			Assert::IsFalse(same.SaveChanged());
+		}
+
+		// Fill every I/O register, the video memory and the state behind the
+		// registers with values that depend on the seed, so two buses filled
+		// with different seeds differ in everything a state should hold.
+		static void FillState(Bus& bus, uint32_t seed)
+		{
+			const auto value = [seed](uint32_t address) { return static_cast<uint16_t>(((address ^ seed) * 2654435761u) >> 16); };
+			for (uint32_t address = 0x04000000; address < 0x04000400; address += 2)
+			{
+				uint16_t written = value(address);
+				// A DMA started here would copy from wherever the values point.
+				const uint32_t dma = address - DmaChannel::Base;
+				if (dma < 4 * DmaChannel::Size && dma % DmaChannel::Size == 10) written &= ~DmaChannel::Enable;
+				// HALTCNT would halt both; the test halts one.
+				if (address == 0x04000300) bus.WriteByte(address, static_cast<uint8_t>(written));
+				else bus.WriteHalfword(address, written);
+			}
+			// Mode 1 with BG2 on, wrapping round its map, so every pixel drawn
+			// goes through BG2's affine reference point.
+			bus.WriteHalfword(0x04000000, 0x0401);
+			bus.WriteHalfword(0x0400000C, 0x2000);
+			for (size_t i = 0; i < bus.Video.Vram.size(); ++i) bus.Video.Vram[i] = static_cast<uint8_t>(value(static_cast<uint32_t>(i)));
+			for (size_t i = 0; i < bus.Video.Palette.size(); ++i) bus.Video.Palette[i] = value(static_cast<uint32_t>(i) * 2);
+			for (size_t i = 0; i < bus.Video.Oam.size(); ++i) bus.Video.Oam[i] = static_cast<uint8_t>(value(static_cast<uint32_t>(i) * 3));
+			bus.IntrWaitMask = value(0x1234);
+			// Draw part of a frame, which moves the affine reference points on.
+			bus.Tick(Ppu::CyclesPerLine * (20 + seed % 50) + seed % 1000);
+		}
+
+		// Everything the game could read back from the bus agrees.
+		static void AssertSameReads(const Bus& expected, const Bus& actual, std::wstring_view what)
+		{
+			AssertSameState(StateOf(expected), StateOf(actual), what);
+			const auto same = [&](uint32_t address, auto read)
+			{
+				const auto e = read(expected, address);
+				const auto a = read(actual, address);
+				if (e != a)
+				{
+					Assert::Fail(std::format(L"{}: 0x{:08X} reads 0x{:X}, expected 0x{:X}", what, address, a.value_or(0xDEAD), e.value_or(0xDEAD)).c_str());
+				}
+			};
+			const auto halfword = [](const Bus& bus, uint32_t address) { return bus.ReadHalfword(address); };
+			const auto byte = [](const Bus& bus, uint32_t address) { return bus.ReadByte(address); };
+			const auto word = [](const Bus& bus, uint32_t address) { return bus.ReadWord(address); };
+			for (uint32_t address = 0x04000000; address < 0x04000400; address += 2) same(address, halfword);
+			// EWRAM, IWRAM, palette, VRAM and OAM.
+			for (const auto [base, size] : { std::pair{ 0x02000000u, 256u * 1024 }, std::pair{ 0x03000000u, 32u * 1024 },
+				std::pair{ 0x05000000u, 1024u }, std::pair{ 0x06000000u, 96u * 1024 }, std::pair{ 0x07000000u, 1024u } })
+			{
+				for (uint32_t address = base; address < base + size; address += 2) same(address, halfword);
+			}
+			for (uint32_t address = MgbaDebug::Buffer; address < MgbaDebug::Enable + 2; ++address) same(address, byte);
+			// The BIOS latch, the open bus after the BIOS and past the cartridge, and save memory.
+			for (uint32_t address : { 0x00000000u, 0x00004000u, 0x10000000u }) same(address, word);
+			for (uint32_t address = SaveMemory::Base; address < SaveMemory::Base + 4; ++address) same(address, byte);
+			Assert::AreEqual(expected.IsHalted(), actual.IsHalted(), std::format(L"{}: halted", what).c_str());
+			Assert::AreEqual(expected.IntrWaitMask, actual.IntrWaitMask, std::format(L"{}: IntrWait mask", what).c_str());
+			Assert::IsTrue(expected.Clock.DateTime() == actual.Clock.DateTime(), std::format(L"{}: clock", what).c_str());
+			Assert::IsTrue(expected.Video.GetDisplay().pixels == actual.Video.GetDisplay().pixels, std::format(L"{}: picture", what).c_str());
+		}
+
+		TEST_METHOD(SaveState_EveryRegisterAndLatchComesBackFromAState)
+		{
+			int64_t seconds = 0;
+			Bus first = ClockBus(&seconds);
+			Bus second = ClockBus(&seconds);
+			FillState(first, 0x1357);
+			FillState(second, 0xACE0);
+
+			// State that only shows through later accesses: the BIOS latch, the
+			// instruction the open bus follows, the debug registers, a flash
+			// command and bank, the last value DMA moved, and a clock transfer.
+			// The first runs Thumb code in IWRAM after a SWI, the second the BIOS.
+			for (uint32_t i = 0; i < 8; ++i) Assert::IsTrue(first.WriteWord(0x03000100 + i * 4, 0xCAFE0000 + i));
+			first.BeginInstruction(0x00000100, 4);
+			first.LeaveBios(BiosSwiExit);
+			first.BeginInstruction(0x03000102, 2);
+			second.BeginInstruction(0x00000200, 4);
+			// DMA0 copies a word to EWRAM each HBlank, moving its destination on.
+			Assert::IsTrue(first.WriteWord(0x040000B0, 0x03000100));
+			Assert::IsTrue(first.WriteWord(0x040000B4, 0x02001000));
+			Assert::IsTrue(first.WriteWord(0x040000B8, 0xA6000001)); // HBlank, repeat, word, one
+			first.Tick(Ppu::CyclesPerLine * 3);
+			first.Halt();
+			Assert::IsTrue(first.WriteHalfword(MgbaDebug::Enable, 0xC0DE));
+			Assert::IsTrue(first.WriteByte(MgbaDebug::Buffer, 'x'));
+			const auto flash = [&](uint32_t offset, uint8_t value) { Assert::IsTrue(first.WriteByte(SaveMemory::Base + offset, value)); };
+			const auto unlock = [&] { flash(0x5555, 0xAA); flash(0x2AAA, 0x55); };
+			unlock(); flash(0x5555, 0xB0); flash(0, 1); // Bank 1
+			unlock(); flash(0x5555, 0xA0); flash(2, 0x42); // Program a byte
+			unlock(); // A command may follow
+			Assert::IsTrue(first.WriteWord(0x03000000, 0x12345678));
+			Assert::IsTrue(first.WriteWord(0x040000D4, 0x03000000)); // DMA3 from IWRAM
+			Assert::IsTrue(first.WriteWord(0x040000D8, 0x02000000));
+			Assert::IsTrue(first.WriteWord(0x040000DC, 0x84000001)); // One word, now
+			RtcPins pins{ first };
+			pins.Begin();
+			pins.Send(0xA6);
+			pins.Receive();
+
+			LoadStateFrom(second, StateOf(first));
+			AssertSameReads(first, second, L"after loading");
+
+			for (Bus* bus : { &first, &second })
+			{
+				// The chip ID command, once unlocked. Then DMA from the BIOS repeats the latch.
+				Assert::IsTrue(bus->WriteByte(SaveMemory::Base + 0x5555, 0x90));
+				Assert::IsTrue(bus->WriteWord(0x040000D4, 0x00000000));
+				Assert::IsTrue(bus->WriteWord(0x040000D8, 0x02000004));
+				Assert::IsTrue(bus->WriteWord(0x040000DC, 0x84000001));
+				RtcPins{ *bus }.Receive();
+			}
+			Assert::AreEqual(0x12345678u, second.ReadWord(0x02000004).value());
+			AssertSameReads(first, second, L"after later accesses");
+
+			// Timers, prescalers and drawing carry on alike.
+			first.Tick(Ppu::CyclesPerFrame + 12345);
+			second.Tick(Ppu::CyclesPerFrame + 12345);
+			AssertSameReads(first, second, L"after running on");
+		}
+
+		// Loading a state that can't be used throws and leaves the emulator as it was.
+		static void VerifyStateRejected(GbaEmulator& emulator, const std::string& state)
+		{
+			const auto before = StateOf(emulator);
+			const bool changed = emulator.SaveChanged();
+			Assert::ExpectException<State::InvalidState>([&] { LoadStateFrom(emulator, state); });
+			AssertSameState(before, StateOf(emulator), L"after a rejected state");
+			Assert::AreEqual(changed, emulator.SaveChanged());
+		}
+
+		static GbaEmulator RunningSuite(int frames)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int i = 0; i < frames; ++i) SuiteFrame(emulator, i, 9);
+			return emulator;
+		}
+
+		TEST_METHOD(SaveState_RejectsAStateCutShort)
+		{
+			auto emulator = RunningSuite(60);
+			const auto state = StateOf(RunningSuite(20));
+			// Cut in the CPU, in RAM, and in the last byte.
+			for (size_t size : { size_t(10), state.size() / 2, state.size() - 1 })
+			{
+				VerifyStateRejected(emulator, state.substr(0, size));
+			}
+		}
+
+		TEST_METHOD(SaveState_RejectsValuesTheHardwareCantHold)
+		{
+			auto emulator = RunningSuite(60);
+			const auto state = StateOf(RunningSuite(20));
+			// The CPSR follows R0-R12, SP, PC and LR. Mode 0 doesn't exist.
+			auto mode = state;
+			mode[64] = 0;
+			VerifyStateRejected(emulator, mode);
+			// The flag after the CPU says whether it is blocked.
+			auto flag = state;
+			flag[64 + 4 + 6 * 12 + 5 * 4] = 2;
+			VerifyStateRejected(emulator, flag);
+		}
+
+		TEST_METHOD(SaveState_RejectsAnotherSaveTypeOrClock)
+		{
+			GbaEmulator flash;
+			Assert::IsTrue(flash.LoadRom(RomWithLibrary("FLASH1M_V103")));
+			GbaEmulator sram;
+			Assert::IsTrue(sram.LoadRom(RomWithLibrary("SRAM_V113")));
+			VerifyStateRejected(sram, StateOf(flash));
+
+			GbaEmulator clock;
+			Assert::IsTrue(clock.LoadRom(ClockRom()));
+			VerifyStateRejected(flash, StateOf(clock));
+			VerifyStateRejected(clock, StateOf(flash));
+		}
+
+		TEST_METHOD(SaveState_NeedsAGameLoaded)
+		{
+			GbaEmulator game;
+			Assert::IsTrue(game.LoadRom(RomWithLibrary("NONE")));
+			GbaEmulator empty;
+			Assert::ExpectException<State::InvalidState>([&] { LoadStateFrom(empty, StateOf(game)); });
+		}
+
+		// Save state files
+
+		static std::filesystem::path TemporaryStatePath(std::wstring_view name)
+		{
+			auto path = std::filesystem::temp_directory_path() / std::format(L"RetroGBm-{}.state", name);
+			std::filesystem::remove(path);
+			return path;
+		}
+
+		static std::string ReadFile(const std::filesystem::path& path)
+		{
+			std::ifstream file(path, std::ios::binary);
+			Assert::IsTrue(file.is_open());
+			return std::string(std::istreambuf_iterator<char>{file}, {});
+		}
+
+		static void WriteFile(const std::filesystem::path& path, const std::string& data)
+		{
+			std::ofstream file(path, std::ios::binary | std::ios::trunc);
+			file.write(data.data(), static_cast<std::streamsize>(data.size()));
+		}
+
+		template<class T>
+		static T ReadLittleEndian(const std::string& data, size_t offset)
+		{
+			uint64_t bits = 0;
+			for (size_t i = 0; i < sizeof(T); ++i) bits |= uint64_t(static_cast<uint8_t>(data.at(offset + i))) << (i * 8);
+			if constexpr (std::is_floating_point_v<T>) return std::bit_cast<T>(bits);
+			else return static_cast<T>(bits);
+		}
+
+		// The emulator's clock for save state files, moved on by the test.
+		struct StateClock
+		{
+			int64_t seconds = 0;
+			void Use(GbaEmulator& emulator) { emulator.SetStateTimeSource([this] { return ClockTime(seconds); }); }
+		};
+
+		TEST_METHOD(StateFile_HeaderIsLaidOutAsTheGameBoyCoresThenTheState)
+		{
+			StateClock clock;
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int i = 0; i < 20; ++i) SuiteFrame(emulator, i, 9);
+			clock.seconds = 125;
+			const auto path = TemporaryStatePath(L"Header");
+			Assert::IsTrue(emulator.SaveStateFile(path));
+
+			const auto file = ReadFile(path);
+			const auto state = StateOf(emulator);
+			Assert::AreEqual(size_t(64) + state.size(), file.size());
+			Assert::AreEqual(std::string("RETROGBA"), file.substr(0, 8));
+			Assert::AreEqual(1, ReadLittleEndian<int32_t>(file, 8));
+			const int64_t unix = 1705320000 + 125;
+			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 12)); // Created
+			Assert::AreEqual(unix, ReadLittleEndian<int64_t>(file, 20)); // Modified
+			Assert::AreEqual(125.0, ReadLittleEndian<double>(file, 28)); // Time played
+			Assert::IsTrue(std::ranges::equal(emulator.RomChecksum(), std::string_view(file).substr(36, 16), [](uint8_t a, char b) { return a == static_cast<uint8_t>(b); }));
+			Assert::AreEqual(std::string(12, '\0'), file.substr(52, 12));
+			Assert::IsTrue(file.substr(64) == state);
+			Assert::IsFalse(std::filesystem::exists(path.wstring() + L".tmp"));
+
+			const auto info = GbaEmulator::ReadStateFileInfo(path);
+			Assert::IsTrue(info.has_value());
+			Assert::AreEqual(1, info->version);
+			Assert::IsTrue(info->created == ClockTime(125) && info->modified == ClockTime(125));
+			Assert::AreEqual(125.0, info->timePlayed.count());
+			Assert::IsTrue(info->romChecksum == emulator.RomChecksum());
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_LoadsBackAndRunsOn)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(SuiteRomPath()));
+			for (int i = 0; i < 30; ++i) SuiteFrame(emulator, i, 9);
+			const auto path = TemporaryStatePath(L"LoadsBack");
+			Assert::IsTrue(emulator.SaveStateFile(path));
+			const auto saved = StateOf(emulator);
+			for (int i = 30; i < 40; ++i) SuiteFrame(emulator, i, 9);
+			const auto later = StateOf(emulator);
+
+			emulator.LoadStateFile(path);
+			AssertSameState(saved, StateOf(emulator), L"loaded from the file");
+			for (int i = 30; i < 40; ++i) SuiteFrame(emulator, i, 9);
+			AssertSameState(later, StateOf(emulator), L"run on from the file");
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_TimePlayedCarriesOnFromTheStateLoaded)
+		{
+			StateClock clock;
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			const auto first = TemporaryStatePath(L"Played1");
+			const auto second = TemporaryStatePath(L"Played2");
+
+			clock.seconds = 100;
+			Assert::IsTrue(emulator.SaveStateFile(first));
+			// Overwriting the slot keeps its creation date.
+			clock.seconds = 300;
+			Assert::IsTrue(emulator.SaveStateFile(first));
+			auto info = GbaEmulator::ReadStateFileInfo(first);
+			Assert::IsTrue(info->created == ClockTime(100) && info->modified == ClockTime(300));
+			Assert::AreEqual(300.0, info->timePlayed.count());
+
+			// Loading picks up its time, whichever slot is saved next.
+			clock.seconds = 1000;
+			emulator.LoadStateFile(first);
+			clock.seconds = 1030;
+			Assert::IsTrue(emulator.SaveStateFile(second));
+			info = GbaEmulator::ReadStateFileInfo(second);
+			Assert::AreEqual(330.0, info->timePlayed.count());
+			Assert::IsTrue(info->created == ClockTime(1030));
+
+			// A restart is a new game.
+			emulator.Restart();
+			clock.seconds = 1040;
+			Assert::IsTrue(emulator.SaveStateFile(second));
+			Assert::AreEqual(10.0, GbaEmulator::ReadStateFileInfo(second)->timePlayed.count());
+			std::filesystem::remove(first);
+			std::filesystem::remove(second);
+		}
+
+		TEST_METHOD(StateFile_AnotherGamesFileInTheSlotDoesNotGiveItsDate)
+		{
+			StateClock clock;
+			GbaEmulator other;
+			clock.Use(other);
+			Assert::IsTrue(other.LoadRom(RomWithLibrary("SRAM_V113")));
+			const auto path = TemporaryStatePath(L"OtherGame");
+			Assert::IsTrue(other.SaveStateFile(path));
+
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			Assert::IsFalse(emulator.RomChecksum() == other.RomChecksum());
+			clock.seconds = 50;
+			Assert::IsTrue(emulator.SaveStateFile(path));
+			Assert::IsTrue(GbaEmulator::ReadStateFileInfo(path)->created == ClockTime(50));
+			std::filesystem::remove(path);
+		}
+
+		// Loading the file throws with this message and leaves the emulator as it was.
+		static void VerifyStateFileRejected(GbaEmulator& emulator, const std::filesystem::path& path, std::string_view message)
+		{
+			const auto before = StateOf(emulator);
+			try
+			{
+				emulator.LoadStateFile(path);
+				Assert::Fail(L"The save state loaded");
+			}
+			catch (const State::InvalidState& error)
+			{
+				Assert::AreEqual(std::string(message), std::string(error.what()));
+			}
+			AssertSameState(before, StateOf(emulator), L"after a rejected file");
+		}
+
+		TEST_METHOD(StateFile_RejectsOtherFilesWithAMessage)
+		{
+			auto emulator = RunningSuite(30);
+			const auto path = TemporaryStatePath(L"Rejected");
+			Assert::IsTrue(RunningSuite(10).SaveStateFile(path));
+			const auto good = ReadFile(path);
+			const auto with = [&](size_t offset, std::string_view bytes)
+			{
+				auto data = good;
+				data.replace(offset, bytes.size(), bytes);
+				WriteFile(path, data);
+			};
+
+			with(0, "RETROGBM");
+			VerifyStateFileRejected(emulator, path, "This save state is for a Game Boy game");
+			with(0, "NOTSTATE");
+			VerifyStateFileRejected(emulator, path, "This file isn't a save state");
+			with(8, std::string("\x02\0\0\0", 4));
+			VerifyStateFileRejected(emulator, path, "This save state was made by a newer version of RetroGBm");
+			with(8, std::string("\0\0\0\0", 4));
+			VerifyStateFileRejected(emulator, path, "This save state was made by an older version of RetroGBm and can't be loaded");
+			with(40, "x");
+			VerifyStateFileRejected(emulator, path, "This save state is for a different game");
+			WriteFile(path, good.substr(0, 40));
+			VerifyStateFileRejected(emulator, path, "The save state is cut short");
+			WriteFile(path, good.substr(0, good.size() - 1));
+			VerifyStateFileRejected(emulator, path, "The save state is cut short");
+			std::filesystem::remove(path);
+			VerifyStateFileRejected(emulator, path, "Unable to open the save state");
+
+			Assert::IsFalse(GbaEmulator::ReadStateFileInfo(path).has_value());
+			with(0, "RETROGBM");
+			Assert::IsFalse(GbaEmulator::ReadStateFileInfo(path).has_value());
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(StateFile_FailedWriteLeavesNothing)
+		{
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			const auto folder = std::filesystem::temp_directory_path() / L"RetroGBm-NoSuchFolder";
+			std::filesystem::remove_all(folder);
+			Assert::IsFalse(emulator.SaveStateFile(folder / L"Save-1.state"));
+			Assert::IsFalse(std::filesystem::exists(folder));
+
+			GbaEmulator empty;
+			Assert::IsFalse(empty.SaveStateFile(TemporaryStatePath(L"NoGame")));
 		}
 
 	};

@@ -7,6 +7,7 @@
 #include "GbaCore/Ppu.h"
 #include "GbaCore/Rtc.h"
 #include "GbaCore/SaveMemory.h"
+#include "GbaCore/State.h"
 #include "GbaCore/Timers.h"
 
 #include <array>
@@ -65,6 +66,10 @@ namespace Gba
 		std::optional<uint16_t> LoadHalfword(uint32_t address) const;
 		std::optional<uint32_t> LoadWord(uint32_t address) const;
 
+		// Everything but the ROM and the keys held, which the frontend sets.
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		std::vector<uint8_t> m_Rom;
 		std::vector<uint8_t> m_Ewram = std::vector<uint8_t>(256 * 1024);
@@ -121,5 +126,6 @@ namespace Gba
 		// The bytes for an access that fits inside EWRAM, IWRAM, VRAM or OAM.
 		const uint8_t* Ram(uint32_t address, uint32_t size) const;
 		uint8_t* Ram(uint32_t address, uint32_t size);
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

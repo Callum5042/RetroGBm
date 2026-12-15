@@ -168,6 +168,7 @@
     <ClInclude Include="Include\GbaCore\Ppu.h" />
     <ClInclude Include="Include\GbaCore\SaveMemory.h" />
     <ClInclude Include="Include\GbaCore\Rtc.h" />
+    <ClInclude Include="Include\GbaCore\State.h" />
     <ClInclude Include="Include\GbaCore\Bios.h" />
     <ClInclude Include="Include\GbaCore\Bus.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />

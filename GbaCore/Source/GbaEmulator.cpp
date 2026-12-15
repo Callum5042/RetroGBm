@@ -1,11 +1,71 @@
 #include "GbaCore/GbaEmulator.h"
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
+#include <algorithm>
+#include <bit>
 #include <fstream>
+#include <sstream>
 #include <utility>
 
 namespace Gba
 {
+	namespace
+	{
+		using StateIdentifier = std::array<char, 8>;
+		constexpr StateIdentifier GbaStateIdentifier = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'A' };
+		constexpr StateIdentifier GbStateIdentifier = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
+
+		// The 64 bytes before the state, at the same offsets as the Game Boy
+		// core's SaveStateHeader, so slot lists read both.
+		struct StateFileHeader
+		{
+			StateIdentifier identifier = GbaStateIdentifier;
+			int32_t version = GbaEmulator::StateFileVersion;
+			int64_t created = 0; // Unix time
+			int64_t modified = 0;
+			uint64_t timePlayed = 0; // Seconds, as a double's bits
+			std::array<uint8_t, 16> romChecksum = {};
+			std::array<char, 12> reserved = {};
+		};
+
+		template<class Header, class Archive>
+		void SerializeHeader(Header& header, Archive& state)
+		{
+			state(header.identifier);
+			state(header.version);
+			state(header.created);
+			state(header.modified);
+			state(header.timePlayed);
+			state(header.romChecksum);
+			state(header.reserved);
+		}
+
+		int64_t UnixSeconds(std::chrono::system_clock::time_point time)
+		{
+			return std::chrono::duration_cast<std::chrono::seconds>(time.time_since_epoch()).count();
+		}
+
+		std::chrono::system_clock::time_point FromUnixSeconds(int64_t seconds)
+		{
+			return std::chrono::system_clock::time_point(std::chrono::seconds(seconds));
+		}
+
+		// FNV-1a over the ROM, then its size, both 64-bit little-endian.
+		std::array<uint8_t, 16> ChecksumOf(std::span<const uint8_t> rom)
+		{
+			uint64_t hash = 0xCBF29CE484222325;
+			for (uint8_t byte : rom) hash = (hash ^ byte) * 0x100000001B3;
+			const uint64_t size = rom.size();
+			std::array<uint8_t, 16> checksum = {};
+			for (int i = 0; i < 8; ++i)
+			{
+				checksum[i] = static_cast<uint8_t>(hash >> (i * 8));
+				checksum[8 + i] = static_cast<uint8_t>(size >> (i * 8));
+			}
+			return checksum;
+		}
+	}
+
 	bool GbaEmulator::LoadRom(const std::filesystem::path& path)
 	{
 		std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -27,6 +87,7 @@ namespace Gba
 			return false;
 		}
 
+		m_RomChecksum = ChecksumOf(rom);
 		m_Bus.LoadRom(std::move(rom));
 		Restart();
 		return true;
@@ -90,6 +151,8 @@ namespace Gba
 		m_Pipeline.reset();
 		m_Bus.Reset();
 		m_Cpu.ProgramCounter = RomBase;
+		m_PlayStart = m_StateNow();
+		m_PlayedBefore = {};
 	}
 
 	std::optional<uint32_t> GbaEmulator::FetchOpcode() const
@@ -156,5 +219,162 @@ namespace Gba
 			if (!Tick()) return false;
 		}
 		return true;
+	}
+
+	void GbaEmulator::SaveState(std::ostream& out) const
+	{
+		State::Writer state(out);
+		WriteState(state);
+	}
+
+	void GbaEmulator::LoadState(std::istream& in)
+	{
+		if (!m_Bus.HasRom()) throw State::InvalidState("No game is loaded");
+
+		// Keep what is running, so a state that fails partway can be undone.
+		std::stringstream backup;
+		SaveState(backup);
+		const bool saveChanged = m_Bus.Save.Changed();
+		const bool clockChanged = m_Bus.Clock.Changed();
+		try
+		{
+			State::Reader state(in);
+			ReadState(state);
+		}
+		catch (...)
+		{
+			State::Reader restore(backup);
+			ReadState(restore);
+			if (!saveChanged) m_Bus.Save.ClearChanged();
+			if (!clockChanged) m_Bus.Clock.ClearChanged();
+			throw;
+		}
+	}
+
+	void GbaEmulator::WriteState(State::Writer& state) const
+	{
+		m_Cpu.SaveState(state);
+		state(m_Blocked);
+		state(m_Pipeline.has_value());
+		if (m_Pipeline)
+		{
+			state(m_Pipeline->address);
+			state(m_Pipeline->thumb);
+			state(m_Pipeline->opcodes);
+		}
+		m_Bus.SaveState(state);
+	}
+
+	void GbaEmulator::ReadState(State::Reader& state)
+	{
+		m_Cpu.LoadState(state);
+		state(m_Blocked);
+		bool hasPipeline = false;
+		state(hasPipeline);
+		m_Pipeline.reset();
+		if (hasPipeline)
+		{
+			Pipeline pipeline;
+			state(pipeline.address);
+			state(pipeline.thumb);
+			state(pipeline.opcodes);
+			m_Pipeline = pipeline;
+		}
+		m_Bus.LoadState(state);
+	}
+
+	std::chrono::duration<double> GbaEmulator::TimePlayed() const
+	{
+		return m_PlayedBefore + std::max(std::chrono::duration<double>(m_StateNow() - m_PlayStart), std::chrono::duration<double>::zero());
+	}
+
+	bool GbaEmulator::SaveStateFile(const std::filesystem::path& path)
+	{
+		if (!m_Bus.HasRom()) return false;
+
+		const auto now = m_StateNow();
+		StateFileHeader header;
+		header.created = UnixSeconds(now);
+		const auto existing = ReadStateFileInfo(path);
+		if (existing && existing->romChecksum == m_RomChecksum) header.created = UnixSeconds(existing->created);
+		header.modified = UnixSeconds(now);
+		header.timePlayed = std::bit_cast<uint64_t>(TimePlayed().count());
+		header.romChecksum = m_RomChecksum;
+
+		auto temporary = path;
+		temporary += ".tmp";
+		std::error_code error;
+		try
+		{
+			std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+			if (!file) return false;
+			State::Writer state(file);
+			SerializeHeader(header, state);
+			WriteState(state);
+			file.close();
+			if (!file) throw std::runtime_error("Unable to write the save state");
+		}
+		catch (const std::exception&)
+		{
+			std::filesystem::remove(temporary, error);
+			return false;
+		}
+
+		std::filesystem::rename(temporary, path, error);
+		if (error)
+		{
+			std::filesystem::remove(temporary, error);
+			return false;
+		}
+		return true;
+	}
+
+	void GbaEmulator::LoadStateFile(const std::filesystem::path& path)
+	{
+		if (!m_Bus.HasRom()) throw State::InvalidState("No game is loaded");
+
+		std::ifstream file(path, std::ios::binary);
+		if (!file) throw State::InvalidState("Unable to open the save state");
+		StateFileHeader header;
+		State::Reader reader(file);
+		SerializeHeader(header, reader);
+
+		if (header.identifier == GbStateIdentifier) throw State::InvalidState("This save state is for a Game Boy game");
+		if (header.identifier != GbaStateIdentifier) throw State::InvalidState("This file isn't a save state");
+		if (header.version > StateFileVersion) throw State::InvalidState("This save state was made by a newer version of RetroGBm");
+		if (header.version < StateFileVersion) throw State::InvalidState("This save state was made by an older version of RetroGBm and can't be loaded");
+		if (header.romChecksum != m_RomChecksum) throw State::InvalidState("This save state is for a different game");
+
+		LoadState(file);
+
+		const double played = std::bit_cast<double>(header.timePlayed);
+		m_PlayedBefore = std::chrono::duration<double>(played >= 0 ? played : 0);
+		m_PlayStart = m_StateNow();
+	}
+
+	std::optional<StateFileInfo> GbaEmulator::ReadStateFileInfo(const std::filesystem::path& path)
+	{
+		std::ifstream file(path, std::ios::binary);
+		if (!file) return std::nullopt;
+		StateFileHeader header;
+		try
+		{
+			State::Reader reader(file);
+			SerializeHeader(header, reader);
+		}
+		catch (const State::InvalidState&)
+		{
+			return std::nullopt;
+		}
+		if (header.identifier != GbaStateIdentifier) return std::nullopt;
+
+		StateFileInfo info;
+		info.version = header.version;
+		info.created = FromUnixSeconds(header.created);
+		info.modified = FromUnixSeconds(header.modified);
+		const double played = std::bit_cast<double>(header.timePlayed);
+		info.timePlayed = std::chrono::duration<double>(played >= 0 ? played : 0);
+		info.romChecksum = header.romChecksum;
+		return info;
 	}
 }

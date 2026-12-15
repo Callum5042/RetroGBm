@@ -2,6 +2,27 @@
 
 namespace Gba
 {
+	template<class Self, class Archive>
+	void DmaChannel::Serialize(Self& self, Archive& state)
+	{
+		state(self.Source);
+		state(self.Destination);
+		state(self.Count);
+		state(self.Control);
+		state(self.CurrentSource);
+		state(self.CurrentDestination);
+	}
+
+	void DmaChannel::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void DmaChannel::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+	}
+
 	void DmaChannel::WriteRegister(uint32_t offset, uint16_t value)
 	{
 		const bool last = m_Index == 3;

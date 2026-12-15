@@ -809,4 +809,52 @@ namespace Gba
 		if (SaveMemory::Contains(address)) return static_cast<uint16_t>(Save.Read(address) * 0x0101);
 		return ReadHalfword(address & ~1u);
 	}
+
+	template<class Self, class Archive>
+	void Bus::Serialize(Self& self, Archive& state)
+	{
+		state(self.m_Ewram);
+		state(self.m_Iwram);
+		state(self.m_DmaLatch);
+		state(self.m_SerialMode);
+		state(self.m_Serial);
+		state(self.m_JoyControl);
+		state(self.m_Joybus);
+		state(self.m_KeyControl);
+		state(self.m_WaitControl);
+		state(self.m_PostBoot);
+		state(self.m_InterruptEnable);
+		state(self.m_InterruptFlags);
+		state(self.m_InterruptMasterEnable);
+		state(self.m_Halted);
+		state(self.IntrWaitMask);
+		state(self.m_ExecutingBios);
+		state(self.m_InstructionAddress);
+		state(self.m_InstructionThumb);
+		state(self.m_BiosLatch);
+	}
+
+	void Bus::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+		for (const auto& channel : m_Dma) channel.SaveState(state);
+		Video.SaveState(state);
+		Sound.SaveState(state);
+		Save.SaveState(state);
+		Clock.SaveState(state);
+		Timer.SaveState(state);
+		Debug.SaveState(state);
+	}
+
+	void Bus::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+		for (auto& channel : m_Dma) channel.LoadState(state);
+		Video.LoadState(state);
+		Sound.LoadState(state);
+		Save.LoadState(state);
+		Clock.LoadState(state);
+		Timer.LoadState(state);
+		Debug.LoadState(state);
+	}
 }

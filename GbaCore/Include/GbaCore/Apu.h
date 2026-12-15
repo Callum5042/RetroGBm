@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -27,6 +29,9 @@ namespace Gba
 		// stores that keep the other byte.
 		uint16_t Written(uint32_t address) const;
 
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		static constexpr uint32_t ControlEnd = 0x04000090; // Past SOUNDBIAS's unused half
 		static constexpr uint32_t WaveRam = 0x04000090;
@@ -38,5 +43,6 @@ namespace Gba
 		const std::array<uint16_t, 8>& CpuWaveBank() const;
 		std::array<uint16_t, (ControlEnd - Base) / 2> m_Registers = {};
 		std::array<std::array<uint16_t, 8>, 2> m_WaveBanks = {};
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

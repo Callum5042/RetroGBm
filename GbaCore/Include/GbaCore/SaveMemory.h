@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GbaCore/Cartridge/CartridgeHeader.h"
+#include "GbaCore/State.h"
 
 #include <cstdint>
 #include <span>
@@ -53,6 +54,11 @@ namespace Gba
 		bool Changed() const { return m_Changed; }
 		void ClearChanged() { m_Changed = false; }
 
+		// The data and any command in progress. Loading needs the same save
+		// type, and marks the data changed if it differs.
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		bool IsFlash() const { return m_Type == SaveType::Flash64 || m_Type == SaveType::Flash128; }
 		void WriteFlash(uint32_t offset, uint8_t value);
@@ -84,5 +90,6 @@ namespace Gba
 		uint32_t m_EepromReadBlock = 0;
 		mutable int m_EepromReadBit = EepromReplyBits;
 		static constexpr int EepromReplyBits = 68;
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

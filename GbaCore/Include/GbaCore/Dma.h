@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GbaCore/State.h"
+
 #include <cstdint>
 #include <optional>
 
@@ -34,7 +36,11 @@ namespace Gba
 		// HBlank, 3 on a special request.
 		unsigned Timing() const { return (Control >> 12) & 3; }
 
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
+
 	private:
 		int m_Index;
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

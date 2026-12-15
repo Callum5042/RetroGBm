@@ -409,4 +409,43 @@ namespace Gba
 			}
 		}
 	}
+
+	template<class Self, class Archive>
+	void Ppu::Serialize(Self& self, Archive& state)
+	{
+		state(self.Control);
+		state(self.GreenSwap);
+		state(self.StatusControl);
+		state(self.BackgroundControl);
+		state(self.HorizontalOffset);
+		state(self.VerticalOffset);
+		state(self.Affine);
+		state(self.WindowBounds);
+		state(self.WindowInside);
+		state(self.WindowOutside);
+		state(self.Mosaic);
+		state(self.BlendControl);
+		state(self.BlendAlpha);
+		state(self.BlendBrightness);
+		state(self.Palette);
+		state(self.Vram);
+		state(self.Oam);
+		state(self.m_ReferenceX);
+		state(self.m_ReferenceY);
+		state(self.m_Line);
+		state(self.m_Cycles);
+		state(self.m_FrameNumber);
+		state(self.m_Display.pixels);
+	}
+
+	void Ppu::SaveState(State::Writer& state) const
+	{
+		Serialize(*this, state);
+	}
+
+	void Ppu::LoadState(State::Reader& state)
+	{
+		Serialize(*this, state);
+		if (m_Line >= LinesPerFrame || m_Cycles >= CyclesPerLine) throw State::InvalidState("Invalid PPU timing in the save state");
+	}
 }

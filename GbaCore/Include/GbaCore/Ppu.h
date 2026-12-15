@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GbaCore/Display.h"
+#include "GbaCore/State.h"
 
 #include <array>
 
@@ -34,6 +35,10 @@ namespace Gba
 		uint32_t ObjectVramOffset() const { return (Control & 7) >= 3 ? 0x14000 : 0x10000; }
 		uint64_t FrameNumber() const { return m_FrameNumber; }
 		const Display& GetDisplay() const { return m_Display; }
+
+		// The registers, memory, timing and the picture drawn so far.
+		void SaveState(State::Writer& state) const;
+		void LoadState(State::Reader& state);
 
 		uint16_t Control = 0;
 		uint16_t GreenSwap = 0; // Stored, not yet drawn
@@ -97,5 +102,6 @@ namespace Gba
 		unsigned m_Cycles = 0;
 		uint64_t m_FrameNumber = 0;
 		Display m_Display;
+		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }
