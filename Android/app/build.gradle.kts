@@ -60,6 +60,8 @@ android {
     buildFeatures {
         viewBinding = true
         compose = true
+        // For BuildConfig.DEBUG, which FeatureFlags reads
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.2"

@@ -61,10 +61,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
+import com.retrogbm.FeatureFlags
 import com.retrogbm.R
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.TimeFormatter
+import com.retrogbm.utilities.canPlayRom
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,7 +79,7 @@ class HomeActivity : ComponentActivity() {
 
     companion object {
         private const val ROM_DIRECTORY_KEY = "rom_directory"
-        private val RomExtensions = listOf(".gb", ".gbc", ".gba")
+        private val RomExtensions = if (FeatureFlags.GameBoyAdvance) listOf(".gb", ".gbc", ".gba") else listOf(".gb", ".gbc")
     }
 
     // Dependency
@@ -255,7 +257,7 @@ fun Content(previewRomData: ProfileRomData) {
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
         onResult = { uri ->
-            if (uri != null) {
+            if (uri != null && canPlayRom(context, uri)) {
                 val intent = Intent(context, EmulatorActivity::class.java)
                 intent.putExtra("ROM_URI", uri.toString())
                 context.startActivity(intent)

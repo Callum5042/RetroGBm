@@ -11,7 +11,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.provider.OpenableColumns
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -63,6 +62,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.retrogbm.CheatCode
 import com.retrogbm.JoyPadButton
 import com.retrogbm.profile.ProfileCheatCode
+import com.retrogbm.utilities.canPlayRom
+import com.retrogbm.utilities.getFileName
+import com.retrogbm.utilities.isGbaFile
 import kotlin.math.abs
 
 class EmulatorActivity : ComponentActivity() {
@@ -164,7 +166,7 @@ class EmulatorActivity : ComponentActivity() {
                         val openDocumentLauncher = rememberLauncherForActivityResult(
                             contract = ActivityResultContracts.OpenDocument(),
                             onResult = { uri ->
-                                if (uri != null) {
+                                if (uri != null && canPlayRom(context, uri)) {
                                     val currentActivity = context as? Activity
                                     currentActivity?.let { activity ->
 
@@ -513,7 +515,7 @@ class EmulatorActivity : ComponentActivity() {
         val skipBootRom = sharedPreferences.getBoolean("skip_boot_rom", true)
 
         // Load ROM. GBA saves use the raw .sav layout other emulators share, so their saves can be copied in.
-        if (fileName.endsWith(".gba", ignoreCase = true)) {
+        if (isGbaFile(fileName)) {
             viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")
         } else {
             val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
@@ -568,25 +570,6 @@ class EmulatorActivity : ComponentActivity() {
         }
 
         return outputStream.toByteArray()
-    }
-
-    private fun getFileName(context: Context, uri: Uri): String? {
-        return when (uri.scheme) {
-            "content" -> {
-                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                    val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (nameIndex != -1 && cursor.moveToFirst()) {
-                        cursor.getString(nameIndex)
-                    } else {
-                        null
-                    }
-                }
-            }
-            "file" -> {
-                File(uri.path ?: return null).name
-            }
-            else -> null
-        }
     }
 
     private fun updateProfile() {
