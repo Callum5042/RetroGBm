@@ -59,6 +59,11 @@ namespace Gba
 		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
 		bool RunUntilVBlank();
 
+		// Sound comes out as 16-bit stereo at Apu::SampleRate. Add the
+		// samples (left, right, left, ...) made since the last call to out.
+		// Up to a second is kept for a frontend that falls behind.
+		void TakeSamples(std::vector<int16_t>& out) { m_Bus.Sound.TakeSamples(out); }
+
 		// The cartridge's battery-backed save memory, in the raw layout of a
 		// .sav file, which other emulators share.
 		SaveType GetSaveType() const { return m_Bus.Save.Type(); }

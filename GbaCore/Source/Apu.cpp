@@ -1,6 +1,7 @@
 #include "GbaCore/Apu.h"
 
 #include <algorithm>
+#include <limits>
 
 namespace Gba
 {
@@ -12,6 +13,11 @@ namespace Gba
 		// SOUNDCNT_H bits for FIFO A, and for FIFO B four bits higher.
 		constexpr uint16_t FifoTimer = 0x0400;
 		constexpr uint16_t FifoReset = 0x0800;
+		// SOUNDCNT_H bits for FIFO A's volume and its right and left
+		// outputs, and for FIFO B one bit or four bits higher.
+		constexpr uint16_t FifoFullVolume = 0x0004;
+		constexpr uint16_t FifoRight = 0x0100;
+		constexpr uint16_t FifoLeft = 0x0200;
 		// A FIFO this empty asks DMA to refill it.
 		constexpr size_t FifoRefillLevel = 16;
 		constexpr uint32_t SoundBias = 0x04000088;
@@ -35,6 +41,8 @@ namespace Gba
 		m_Registers.fill(0);
 		for (auto& bank : m_WaveBanks) bank.fill(0);
 		m_Fifos = {};
+		m_SampleCycles = 0;
+		m_Output.clear();
 		// The BIOS centres the output before the game starts.
 		m_Registers[(SoundBias - Base) / 2] = 0x200;
 	}
@@ -123,6 +131,54 @@ namespace Gba
 		return requests;
 	}
 
+	void Apu::Tick(unsigned cycles)
+	{
+		m_SampleCycles += cycles;
+		while (m_SampleCycles >= CyclesPerSample)
+		{
+			m_SampleCycles -= CyclesPerSample;
+			if (m_Output.size() >= 2 * MaxBufferedSamples) continue;
+			const auto sample = Mix();
+			m_Output.push_back(sample[0]);
+			m_Output.push_back(sample[1]);
+		}
+	}
+
+	void Apu::TakeSamples(std::vector<int16_t>& out)
+	{
+		out.insert(out.end(), m_Output.begin(), m_Output.end());
+		m_Output.clear();
+	}
+
+	std::array<int16_t, 2> Apu::Mix() const
+	{
+		if (!Enabled()) return {};
+		const uint16_t control = m_Registers[(DirectSoundControl - Base) / 2];
+
+		// The mixer works in 10 bits: a FIFO sample is worth 4 at full
+		// volume and 2 at half.
+		std::array<int, 2> levels = {};
+		for (int index = 0; index < 2; ++index)
+		{
+			const int sample = m_Fifos[index].sample * ((control & (FifoFullVolume << index)) ? 4 : 2);
+			if (control & (FifoLeft << (4 * index))) levels[0] += sample;
+			if (control & (FifoRight << (4 * index))) levels[1] += sample;
+		}
+
+		// The bias lifts the sum into 0-0x3FF, where it clips. Taking the
+		// bias away again centres the output on zero, as the console's
+		// output capacitor does.
+		const int bias = m_Registers[(SoundBias - Base) / 2] & 0x3FE;
+		std::array<int16_t, 2> output;
+		for (size_t side = 0; side < 2; ++side)
+		{
+			const int level = std::clamp(levels[side] + bias, 0, 0x3FF) - bias;
+			output[side] = static_cast<int16_t>(std::clamp(level * 64,
+				int(std::numeric_limits<int16_t>::min()), int(std::numeric_limits<int16_t>::max())));
+		}
+		return output;
+	}
+
 	uint16_t Apu::Written(uint32_t address) const
 	{
 		if (address >= Fifo) return 0;
@@ -152,6 +208,7 @@ namespace Gba
 			state(fifo.size);
 			state(fifo.sample);
 		}
+		state(self.m_SampleCycles);
 	}
 
 	void Apu::SaveState(State::Writer& state) const
@@ -166,5 +223,6 @@ namespace Gba
 		{
 			if (fifo.read >= FifoCapacity || fifo.size > FifoCapacity) throw State::InvalidState("Invalid sound FIFO in the save state");
 		}
+		if (m_SampleCycles >= CyclesPerSample) throw State::InvalidState("Invalid sound timing in the save state");
 	}
 }

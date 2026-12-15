@@ -5,13 +5,15 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace Gba
 {
 	// The sound registers at 0x04000060-0x040000AF (GBATEK "GBA Sound
 	// Controller"). They are kept and read back like the hardware's. The
 	// Direct Sound FIFOs take samples and play them on timer overflows,
-	// but nothing is mixed or heard yet.
+	// and the mixer turns them into stereo output. The four PSG channels
+	// aren't played yet.
 	class Apu
 	{
 	public:
@@ -43,6 +45,18 @@ namespace Gba
 		int8_t FifoSample(int fifo) const { return m_Fifos[fifo].sample; }
 		size_t FifoSize(int fifo) const { return m_Fifos[fifo].size; }
 
+		// Output is made at 32768 Hz, the rate of SOUNDBIAS's default
+		// resolution, whatever resolution the game picks.
+		static constexpr int SampleRate = 32768;
+		static constexpr unsigned CyclesPerSample = 16777216 / SampleRate;
+		// Samples the frontend hasn't taken are kept up to a second, then
+		// new ones are dropped.
+		static constexpr size_t MaxBufferedSamples = SampleRate;
+		void Tick(unsigned cycles);
+		// Add the stereo samples (left, right, left, ...) made since the
+		// last call to out, and forget them.
+		void TakeSamples(std::vector<int16_t>& out);
+
 		void SaveState(State::Writer& state) const;
 		void LoadState(State::Reader& state);
 
@@ -52,6 +66,8 @@ namespace Gba
 		static constexpr uint32_t Fifo = FifoA;
 		static constexpr uint16_t MasterEnable = 0x80;
 		bool Enabled() const;
+		// The output now, left then right.
+		std::array<int16_t, 2> Mix() const;
 		// The wave RAM bank the CPU sees: the one channel 3 isn't playing.
 		std::array<uint16_t, 8>& CpuWaveBank();
 		const std::array<uint16_t, 8>& CpuWaveBank() const;
@@ -70,6 +86,9 @@ namespace Gba
 			void Clear() { read = size = 0; }
 		};
 		std::array<SampleFifo, 2> m_Fifos = {};
+
+		uint32_t m_SampleCycles = 0; // Cycles toward the next sample
+		std::vector<int16_t> m_Output;
 		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);
 	};
 }

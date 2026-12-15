@@ -5379,6 +5379,99 @@ namespace GbaCoreTests
 			Assert::IsTrue((bus.Dma(1).Control & DmaChannel::Enable) == 0);
 		}
 
+		// Give FIFO A and B these samples to play, with SOUNDCNT_H as given.
+		static void PlayFifoSamples(Apu& apu, int8_t a, int8_t b, uint16_t control)
+		{
+			apu.WriteHalfword(0x04000084, 0x80);
+			apu.WriteHalfword(0x04000082, 0x4000);
+			apu.WriteFifoByte(Apu::FifoA, static_cast<uint8_t>(a));
+			apu.WriteFifoByte(Apu::FifoB, static_cast<uint8_t>(b));
+			apu.TimerOverflow(0, 1);
+			apu.TimerOverflow(1, 1);
+			apu.WriteHalfword(0x04000082, control);
+		}
+
+		static std::vector<int16_t> TakeOneSample(Apu& apu)
+		{
+			std::vector<int16_t> samples;
+			apu.TakeSamples(samples);
+			apu.Tick(Apu::CyclesPerSample);
+			samples.clear();
+			apu.TakeSamples(samples);
+			return samples;
+		}
+
+		TEST_METHOD(Apu_MixesTheFifosWithTheirVolumeAndPanning)
+		{
+			Apu apu;
+			// FIFO A at full volume on the left, FIFO B at half on both sides.
+			PlayFifoSamples(apu, 64, -32, 0x3204);
+			Assert::IsTrue(std::vector<int16_t>{ 12288, -4096 } == TakeOneSample(apu));
+
+			// Nothing routed is silence.
+			apu.WriteHalfword(0x04000082, 0x000C);
+			Assert::IsTrue(std::vector<int16_t>{ 0, 0 } == TakeOneSample(apu));
+
+			// The sum clips at the top of the 10-bit range.
+			Apu loud;
+			PlayFifoSamples(loud, 127, 127, 0x330C);
+			Assert::IsTrue(std::vector<int16_t>{ 32704, 32704 } == TakeOneSample(loud));
+
+			// A lower bias clips sooner below.
+			Apu low;
+			PlayFifoSamples(low, -128, 0, 0x0104);
+			low.WriteHalfword(0x04000088, 0x100);
+			Assert::IsTrue(std::vector<int16_t>{ 0, -16384 } == TakeOneSample(low));
+
+			// With the master enable clear the output is silent.
+			apu.WriteHalfword(0x04000082, 0x3304);
+			apu.WriteHalfword(0x04000084, 0);
+			Assert::IsTrue(std::vector<int16_t>{ 0, 0 } == TakeOneSample(apu));
+		}
+
+		TEST_METHOD(Apu_MakesASampleEvery512CyclesAndKeepsUpToASecond)
+		{
+			Apu apu;
+			std::vector<int16_t> samples;
+			apu.Tick(Apu::CyclesPerSample - 1);
+			apu.TakeSamples(samples);
+			Assert::AreEqual(size_t(0), samples.size());
+			apu.Tick(1);
+			apu.Tick(2 * Apu::CyclesPerSample);
+			apu.TakeSamples(samples);
+			Assert::AreEqual(size_t(6), samples.size());
+			// Taking them empties the buffer.
+			apu.TakeSamples(samples);
+			Assert::AreEqual(size_t(6), samples.size());
+
+			// Past a second untaken, new samples are dropped.
+			apu.Tick(2 * Apu::SampleRate * Apu::CyclesPerSample);
+			samples.clear();
+			apu.TakeSamples(samples);
+			Assert::AreEqual(2 * Apu::MaxBufferedSamples, samples.size());
+
+			// The CPU clock makes 32768 samples a second.
+			Assert::AreEqual(16777216u, Apu::CyclesPerSample * Apu::SampleRate);
+		}
+
+		TEST_METHOD(GbaEmulator_GivesTheSoundOfAFrame)
+		{
+			// A game that branches to itself forever.
+			std::vector<uint8_t> rom(CartridgeHeaderEnd);
+			for (size_t i = 0; i < rom.size(); i += 4) std::memcpy(&rom[i], "\xFE\xFF\xFF\xEA", 4);
+			GbaEmulator emulator;
+			Assert::IsTrue(emulator.LoadRom(std::move(rom)));
+			std::vector<int16_t> samples;
+			Assert::IsTrue(emulator.RunUntilVBlank());
+			emulator.TakeSamples(samples);
+			samples.clear();
+			Assert::IsTrue(emulator.RunUntilVBlank());
+			emulator.TakeSamples(samples);
+			// A frame is about 548.6 samples.
+			const size_t pairs = samples.size() / 2;
+			Assert::IsTrue(pairs == Ppu::CyclesPerFrame / Apu::CyclesPerSample || pairs == Ppu::CyclesPerFrame / Apu::CyclesPerSample + 1);
+		}
+
 		TEST_METHOD(Bus_SerialRegistersReadBackAndANormalTransferFinishesAlone)
 		{
 			Bus bus;

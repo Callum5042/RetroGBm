@@ -253,6 +253,7 @@ namespace Gba
 				if (requests & 1) TriggerSoundDma(Apu::FifoA);
 				if (requests & 2) TriggerSoundDma(Apu::FifoB);
 			}
+			Sound.Tick(step);
 			if (video.vblank) TriggerDma(1);
 			if (video.hblank) TriggerDma(2);
 		}
