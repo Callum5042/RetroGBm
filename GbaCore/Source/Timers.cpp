@@ -1,5 +1,7 @@
 #include "GbaCore/Timers.h"
 
+#include <algorithm>
+
 namespace Gba
 {
 	namespace
@@ -73,6 +75,21 @@ namespace Gba
 			cascade = overflows;
 		}
 		return result;
+	}
+
+	unsigned Timers::CyclesToOverflow() const
+	{
+		unsigned cycles = ~0u;
+		for (size_t index = 0; index < m_Timers.size(); ++index)
+		{
+			const Timer& timer = m_Timers[index];
+			if (!(timer.control & Enable) || (index && (timer.control & CountUp))) continue;
+			const unsigned shift = PrescalerShift[timer.control & 3];
+			// At most 0x10000 counts of 1024 cycles, so it fits.
+			const unsigned left = ((0x10000u - timer.counter) << shift) - timer.prescaler;
+			cycles = std::min(cycles, left);
+		}
+		return cycles;
 	}
 
 	template<class Self, class Archive>

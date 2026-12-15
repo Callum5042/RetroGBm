@@ -149,6 +149,7 @@ namespace Gba
 		Timer.Reset();
 		Debug.Reset();
 		m_Halted = false;
+		m_HeldCycles = m_CyclesToEvent = 0;
 		IntrWaitMask = 0;
 		m_ExecutingBios = false;
 		m_BiosLatch = BiosWord(BiosStartupExit + 8);
@@ -235,8 +236,17 @@ namespace Gba
 		if (channel.Control & 0x4000) m_InterruptFlags |= static_cast<uint16_t>(0x100 << index);
 	}
 
-	void Bus::Tick(unsigned cycles)
+	void Bus::Sync() const
 	{
+		// Bus objects are never const themselves, only the accessors are,
+		// so reads of I/O can bring the hardware up to date.
+		if (m_HeldCycles) const_cast<Bus*>(this)->RunHeldCycles();
+	}
+
+	void Bus::RunHeldCycles()
+	{
+		// DMA and I/O reached from here find nothing held.
+		unsigned cycles = std::exchange(m_HeldCycles, 0u);
 		// Advance in steps shorter than HBlank, so each HBlank and VBlank
 		// runs its DMA before the next line.
 		constexpr unsigned MaxStep = 64;
@@ -258,6 +268,7 @@ namespace Gba
 			if (video.hblank) TriggerDma(2);
 		}
 		if (m_InterruptEnable & m_InterruptFlags) m_Halted = false;
+		m_CyclesToEvent = std::min({ Video.CyclesToEvent(), Timer.CyclesToOverflow(), Sound.CyclesToSample() });
 	}
 
 	void Bus::BeginInstruction(uint32_t pc, uint32_t size)
@@ -485,6 +496,9 @@ namespace Gba
 
 	void Bus::WriteIo(uint32_t address, uint16_t value)
 	{
+		// The write lands at the right time, and may move the next event.
+		Sync();
+		m_CyclesToEvent = 0;
 		if (address == DisplayControl)
 		{
 			Video.WriteControl(value);
@@ -618,6 +632,8 @@ namespace Gba
 
 	void Bus::WriteIoByte(uint32_t address, uint8_t value)
 	{
+		Sync();
+		m_CyclesToEvent = 0;
 		const uint32_t even = address & ~1u;
 		const unsigned shift = (address & 1) * 8;
 		if (even == InterruptFlags)
@@ -675,6 +691,7 @@ namespace Gba
 
 	std::optional<uint16_t> Bus::ReadIo(uint32_t address) const
 	{
+		Sync();
 		if (address == DisplayControl) return Video.Control;
 		if (address == DisplayControl + 2) return Video.GreenSwap;
 		if (address == DisplayStatus) return Video.Status();
@@ -897,6 +914,8 @@ namespace Gba
 
 	void Bus::SaveState(State::Writer& state) const
 	{
+		// Held cycles aren't in the state, so run them first.
+		Sync();
 		Serialize(*this, state);
 		for (const auto& channel : m_Dma) channel.SaveState(state);
 		Video.SaveState(state);
@@ -917,5 +936,6 @@ namespace Gba
 		Clock.LoadState(state);
 		Timer.LoadState(state);
 		Debug.LoadState(state);
+		m_HeldCycles = m_CyclesToEvent = 0;
 	}
 }

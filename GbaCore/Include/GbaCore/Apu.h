@@ -53,6 +53,8 @@ namespace Gba
 		// new ones are dropped.
 		static constexpr size_t MaxBufferedSamples = SampleRate;
 		void Tick(unsigned cycles);
+		// Cycles until the next sample is mixed.
+		unsigned CyclesToSample() const { return CyclesPerSample - m_SampleCycles; }
 		// Add the stereo samples (left, right, left, ...) made since the
 		// last call to out, and forget them.
 		void TakeSamples(std::vector<int16_t>& out);

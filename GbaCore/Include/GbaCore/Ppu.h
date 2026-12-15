@@ -29,6 +29,8 @@ namespace Gba
 			bool hblank = false;
 		};
 		Events Tick(unsigned cycles);
+		// Cycles until HBlank or the end of the line.
+		unsigned CyclesToEvent() const { return (m_Cycles < HBlankStart ? HBlankStart : CyclesPerLine) - m_Cycles; }
 		uint16_t Status() const;
 		uint16_t Line() const { return m_Line; }
 		// OBJ tiles start after the BG data, which is larger in the bitmap modes.

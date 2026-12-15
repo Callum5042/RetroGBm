@@ -31,6 +31,9 @@ namespace Gba
 			std::array<unsigned, 2> overflows = {};
 		};
 		TickResult Tick(unsigned cycles);
+		// Cycles until a timer on the prescaler overflows. A count-up timer
+		// only overflows when the one before it does.
+		unsigned CyclesToOverflow() const;
 
 		void SaveState(State::Writer& state) const;
 		void LoadState(State::Reader& state);
