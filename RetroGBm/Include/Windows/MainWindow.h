@@ -132,6 +132,8 @@ private:
 	static const UINT m_MenuOptionsControls = 409;
 	static const UINT m_MenuOptionsSgbBorder = 410;
 
+	HMENU m_GameBoyMenuItem = NULL;
+
 	HMENU m_SaveSlotMenuItem = NULL;
 	static const UINT m_MenuSaveSlot1 = 2100;
 
