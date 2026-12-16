@@ -381,7 +381,9 @@ void ControlsWindow::CreateControls()
 		}
 
 		y += 6;
-		const wchar_t* hint = controller ? L"Click a box, then press a button on the controller. Esc cancels." : L"Click a box, then press a key. Esc cancels.";
+		const wchar_t* hint = controller
+			? L"Click a box, then press a controller button. Del clears. Esc cancels."
+			: L"Click a box and press a key. Del clears or binds if empty. Esc cancels.";
 		m_LabelHint[static_cast<int>(device)] = add(create(L"STATIC", hint, SS_LEFT | SS_NOPREFIX, 0, m_Font, left, y, m_ClientWidth - left * 2, 18));
 		y += 18 + 14;
 
@@ -595,6 +597,22 @@ bool ControlsWindow::HandleDialogMessage(MSG* msg)
 		{
 			m_SwallowKeyUp = 0;
 			return true;
+		}
+
+		// Require a separate press to bind Delete after clearing a keyboard binding.
+		if (msg->message == WM_KEYDOWN && msg->wParam == VK_DELETE)
+		{
+			const int row = m_Listening >= 0 ? m_Listening : GetDlgCtrlID(msg->hwnd) - m_ControlBindingId;
+			if (row >= 0 && row < static_cast<int>(m_Rows.size()) && m_Rows[row].device == m_Device)
+			{
+				m_SwallowKeyUp = VK_DELETE;
+				if ((msg->lParam & (1L << 30)) == 0)
+				{
+					const bool bind_delete = m_Device == Device::Keyboard && GetBinding(m_Rows[row]) == 0;
+					SetBinding(row, bind_delete ? VK_DELETE : 0);
+				}
+				return true;
+			}
 		}
 
 		if (m_Listening >= 0)
