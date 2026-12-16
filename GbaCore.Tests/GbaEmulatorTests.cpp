@@ -4970,16 +4970,15 @@ namespace GbaCoreTests
 			VerifySuite(9, L"DMA", 1184, 1244);
 		}
 
-		// Most timer checks count cycles exactly, which needs instruction and
-		// bus timing. Until then they finish with a partial score.
-		TEST_METHOD(SuiteGba_TimerCountUpTestsPassAtLeast183Of936)
+		// Prescaled timers still depend on the phase at which the loop starts.
+		TEST_METHOD(SuiteGba_TimerCountUpTestsPassAtLeast729Of936)
 		{
-			VerifySuite(3, L"timer count-up", 183, 936);
+			VerifySuite(3, L"timer count-up", 729, 936);
 		}
 
-		TEST_METHOD(SuiteGba_TimerIrqTestsRunToTheirResult)
+		TEST_METHOD(SuiteGba_TimerIrqTestsPass90Of90)
 		{
-			VerifySuite(4, L"timer IRQ", 0, 90);
+			VerifySuite(4, L"timer IRQ", 90, 90);
 		}
 
 		// The video suite has no score: each test draws a picture the
@@ -5227,6 +5226,8 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0xC0));
 			Assert::AreEqual(0xFFF0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
 			Assert::AreEqual(0xC0u, uint32_t(bus.ReadHalfword(0x04000102).value()));
+			bus.Tick(1);
+			Assert::AreEqual(0xFFF0u, uint32_t(bus.ReadHalfword(0x04000100).value()));
 			bus.Tick(15);
 			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000100).value()));
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000202).value()));
@@ -5247,12 +5248,31 @@ namespace GbaCoreTests
 
 			// Timer 1 counts every 64 cycles.
 			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0x81));
-			bus.Tick(63);
+			bus.Tick(64);
 			Assert::AreEqual(0u, uint32_t(bus.ReadHalfword(0x04000104).value()));
 			bus.Tick(1);
 			Assert::AreEqual(1u, uint32_t(bus.ReadHalfword(0x04000104).value()));
 			bus.Tick(64 * 3);
 			Assert::AreEqual(4u, uint32_t(bus.ReadHalfword(0x04000104).value()));
+		}
+
+		TEST_METHOD(Bus_TimerIrqDelaySurvivesSaveAndRepeatedOverflows)
+		{
+			Bus bus;
+			Assert::IsTrue(bus.WriteHalfword(0x04000200, 8));
+			Assert::IsTrue(bus.WriteHalfword(0x04000208, 1));
+			Assert::IsTrue(bus.WriteWord(0x04000100, 0x00C0FFFF));
+			bus.Tick(4); // Startup, first overflow, then two more cycles.
+			Assert::IsTrue(bus.InterruptPending());
+			Assert::IsFalse(bus.IrqReady());
+			const auto saved = StateOf(bus);
+			bus.Tick(3);
+			Assert::IsTrue(bus.IrqReady());
+			LoadStateFrom(bus, saved);
+			bus.Tick(2);
+			Assert::IsFalse(bus.IrqReady());
+			bus.Tick(1);
+			Assert::IsTrue(bus.IrqReady());
 		}
 
 		TEST_METHOD(Bus_CountUpTimersCountTheTimerBeforeOverflowing)
@@ -5266,6 +5286,7 @@ namespace GbaCoreTests
 			Assert::IsTrue(bus.WriteHalfword(0x04000106, 0xC4));
 			// Timer 2 counts timer 1's overflows but is stopped.
 			Assert::IsTrue(bus.WriteHalfword(0x0400010A, 0x44));
+			bus.Tick(1); // Timer 0 starts.
 			bus.Tick(2);
 			Assert::AreEqual(0xFFFEu, uint32_t(bus.ReadHalfword(0x04000100).value()));
 			Assert::AreEqual(0xFFFFu, uint32_t(bus.ReadHalfword(0x04000104).value()));
@@ -5298,6 +5319,8 @@ namespace GbaCoreTests
 			// Timer 0 overflows every 2 cycles, and FIFO A plays its oldest byte.
 			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFE));
 			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			bus.Tick(1);
+			Assert::AreEqual(0, int(bus.Sound.FifoSample(0)));
 			bus.Tick(2);
 			Assert::AreEqual(1, int(bus.Sound.FifoSample(0)));
 			bus.Tick(4);
@@ -5354,6 +5377,8 @@ namespace GbaCoreTests
 			// The first overflow finds FIFO A empty, so DMA fills 16 bytes.
 			Assert::IsTrue(bus.WriteHalfword(0x04000100, 0xFFFF));
 			Assert::IsTrue(bus.WriteHalfword(0x04000102, 0x80));
+			bus.Tick(1);
+			Assert::AreEqual(size_t(0), bus.Sound.FifoSize(0));
 			bus.Tick(1);
 			Assert::AreEqual(size_t(16), bus.Sound.FifoSize(0));
 			Assert::AreEqual(0x02000010u, bus.Dma(1).CurrentSource);

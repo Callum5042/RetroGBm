@@ -26,8 +26,12 @@ namespace Gba
 		{
 			timer.counter = timer.reload;
 			timer.prescaler = 0;
+			// A clocked timer skips the first cycle after the enable write.
+			const bool cascade = address != Base + 2 && (value & CountUp);
+			timer.startup = cascade ? 0 : 1;
 		}
 		timer.control = value & 0xC7;
+		timer.prescaler &= (1u << PrescalerShift[timer.control & 3]) - 1;
 	}
 
 	uint16_t Timers::ReadHalfword(uint32_t address) const
@@ -52,7 +56,9 @@ namespace Gba
 			else
 			{
 				const unsigned shift = PrescalerShift[timer.control & 3];
-				timer.prescaler += cycles;
+				const unsigned idle = std::min(timer.startup, cycles);
+				timer.startup -= idle;
+				timer.prescaler += cycles - idle;
 				counts = timer.prescaler >> shift;
 				timer.prescaler &= (1u << shift) - 1;
 			}
@@ -87,7 +93,7 @@ namespace Gba
 			const unsigned shift = PrescalerShift[timer.control & 3];
 			// At most 0x10000 counts of 1024 cycles, so it fits.
 			const unsigned left = ((0x10000u - timer.counter) << shift) - timer.prescaler;
-			cycles = std::min(cycles, left);
+			cycles = std::min(cycles, left + timer.startup);
 		}
 		return cycles;
 	}
@@ -101,6 +107,7 @@ namespace Gba
 			state(timer.counter);
 			state(timer.control);
 			state(timer.prescaler);
+			state(timer.startup);
 		}
 	}
 
