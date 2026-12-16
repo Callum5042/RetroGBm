@@ -39,12 +39,18 @@ namespace Gba
 		void Tick(unsigned cycles)
 		{
 			m_HeldCycles += cycles;
+			if (m_TimerIrqDelay) m_TimerIrqDelay = cycles >= m_TimerIrqDelay ? 0 : m_TimerIrqDelay - cycles;
 			if (m_HeldCycles >= m_CyclesToEvent) RunHeldCycles();
 		}
 		// Run the held cycles, so the hardware is up to date.
 		void Sync() const;
 		// IME is set and an enabled interrupt has been requested.
 		bool InterruptPending() const { return m_InterruptMasterEnable && (m_InterruptEnable & m_InterruptFlags); }
+		bool IrqReady() const
+		{
+			const auto pending = m_InterruptEnable & m_InterruptFlags;
+			return m_InterruptMasterEnable && (m_TimerIrqDelay ? pending & ~TimerIrqs : pending);
+		}
 		// Stop the CPU until an enabled interrupt is requested, even with IME clear.
 		void Halt()
 		{
@@ -113,6 +119,9 @@ namespace Gba
 		uint16_t m_Keys = 0; // Pressed keys, bit set when held
 		uint16_t m_InterruptEnable = 0;
 		uint16_t m_InterruptFlags = 0;
+		static constexpr uint16_t TimerIrqs = 0x78;
+		static constexpr unsigned TimerIrqLatency = 5;
+		unsigned m_TimerIrqDelay = 0;
 		uint16_t m_InterruptMasterEnable = 0;
 		bool m_Halted = false;
 		// Cycles Tick has taken but not yet run, and how many it can take

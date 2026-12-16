@@ -44,7 +44,8 @@ namespace Gba
 			uint16_t reload = 0;
 			uint16_t counter = 0;
 			uint16_t control = 0;
-			unsigned prescaler = 0; // Cycles toward the next count
+			unsigned prescaler = 0;
+			unsigned startup = 0;
 		};
 		std::array<Timer, 4> m_Timers = {};
 		template<class Self, class Archive> static void Serialize(Self& self, Archive& state);

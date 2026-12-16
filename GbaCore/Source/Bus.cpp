@@ -139,6 +139,7 @@ namespace Gba
 		Save.Reset();
 		Clock.Reset();
 		m_InterruptEnable = m_InterruptFlags = m_InterruptMasterEnable = 0;
+		m_TimerIrqDelay = 0;
 		m_SerialMode = 0;
 		m_Serial.fill(0);
 		m_JoyControl = 0;
@@ -252,10 +253,17 @@ namespace Gba
 		constexpr unsigned MaxStep = 64;
 		while (cycles)
 		{
-			const unsigned step = std::min(cycles, MaxStep);
+			unsigned step = std::min(cycles, MaxStep);
+			const auto enabledTimers = m_InterruptEnable & TimerIrqs;
+			const bool waitingForTimer = enabledTimers && !(m_InterruptFlags & enabledTimers);
+			if (waitingForTimer) step = std::min(step, Timer.CyclesToOverflow());
 			cycles -= step;
 			const auto video = Video.Tick(step);
 			const auto timers = Timer.Tick(step);
+			// IF is visible immediately. The CPU samples the timer IRQ later.
+			// Account for cycles already elapsed since the overflow in this batch.
+			if (waitingForTimer && (timers.interrupts & m_InterruptEnable))
+				m_TimerIrqDelay = TimerIrqLatency - std::min(cycles, TimerIrqLatency);
 			m_InterruptFlags |= video.interrupts | timers.interrupts;
 			for (int timer = 0; timer < 2; ++timer)
 			{
@@ -903,6 +911,7 @@ namespace Gba
 		state(self.m_PostBoot);
 		state(self.m_InterruptEnable);
 		state(self.m_InterruptFlags);
+		state(self.m_TimerIrqDelay);
 		state(self.m_InterruptMasterEnable);
 		state(self.m_Halted);
 		state(self.IntrWaitMask);

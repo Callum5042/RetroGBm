@@ -169,6 +169,35 @@ namespace Gba
 		return m_Pipeline && m_Pipeline->address == pc && m_Pipeline->thumb == thumb;
 	}
 
+	// BIOS and IWRAM fetch a whole instruction in one cycle. Assume
+	// single-cycle data accesses until external bus waits are modelled.
+	static unsigned FastInstructionCycles(uint32_t op, bool thumb, bool& store)
+	{
+		bool load = false;
+		unsigned transfers = 1;
+		if (thumb)
+		{
+			if ((op & 0xF800) == 0x4800) load = true;
+			else if ((op & 0xF000) == 0x5000) load = ((op >> 9) & 7) >= 3;
+			else if (op >= 0x6000 && op < 0xA000) load = op & 0x800;
+			else if ((op & 0xF000) == 0xC000 || (op & 0xF600) == 0xB400)
+			{
+				load = op & 0x800;
+				transfers = std::popcount(op & (op < 0xC000 ? 0x1FFu : 0xFFu));
+			}
+			else return 1;
+		}
+		else
+		{
+			if ((op & 0x0E000000) == 0x08000000) transfers = std::popcount(op & 0xFFFF);
+			else if ((op & 0x0C000000) != 0x04000000 &&
+				!((op & 0x0E000090) == 0x90 && (op & 0x60))) return 1;
+			load = op & 0x100000;
+		}
+		store = !load;
+		return 1 + transfers + load;
+	}
+
 	std::optional<uint32_t> GbaEmulator::Tick()
 	{
 		if (m_Blocked) return std::nullopt;
@@ -178,9 +207,10 @@ namespace Gba
 			m_Bus.Tick(4);
 			return FetchOpcode();
 		}
-		if (m_Bus.InterruptPending() && !m_Cpu.IrqDisabled())
+		if (m_Bus.IrqReady() && !m_Cpu.IrqDisabled())
 		{
 			m_Cpu.EnterIrq();
+			m_Bus.Tick(3);
 		}
 		if (!m_Bus.HasRom()) return std::nullopt;
 		const uint32_t pc = GetPC();
@@ -200,14 +230,25 @@ namespace Gba
 		// matters if that instruction is reached.
 		const Pipeline next = { pc + size, thumb, { m_Pipeline->opcodes[1], m_Bus.Fetch(pc + 2 * size, thumb) } };
 		m_Bus.BeginInstruction(pc, size);
+		const bool fast = (pc >> 24) == 3 || pc < 0x4000;
+		unsigned cycles = 4;
+		bool store = false;
+		if (fast)
+		{
+			cycles = thumb || m_Cpu.ConditionPassed(static_cast<uint8_t>(*opcode >> 28))
+				? FastInstructionCycles(*opcode, thumb, store) : 1;
+		}
+		// The fetch cycle precedes the store, so an overflow on that
+		// cycle still uses the previous timer reload value.
+		if (store) m_Bus.Tick(1);
 		if (!m_Cpu.Execute(m_Bus, *opcode))
 		{
 			m_Blocked = true;
 			return std::nullopt;
 		}
 		m_Pipeline = next;
-		// Approximate instruction cost until CPU and bus timing are modelled.
-		m_Bus.Tick(4);
+		m_Bus.Tick(cycles - store);
+		if (fast && !PipelineHolds(GetPC(), IsThumb())) m_Bus.Tick(2);
 		return opcode;
 	}
 
