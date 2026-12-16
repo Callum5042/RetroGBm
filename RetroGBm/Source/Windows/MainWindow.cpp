@@ -492,11 +492,11 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 
 			if (m_Application->SkipBootRom)
 			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_CHECKED);
+				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_CHECKED);
 			}
 			else
 			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_UNCHECKED);
+				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_UNCHECKED);
 			}
 
 			break;
@@ -507,7 +507,7 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			auto& enabled = m_Application->AppSettings.dmg_colourisation;
 			enabled = !enabled;
 			if (auto emulator = m_Application->GetEmulator()) emulator->SetDmgColourisation(enabled);
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsDmgColours, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsDmgColours, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
 			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
@@ -517,7 +517,7 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			auto& enabled = m_Application->AppSettings.sgb_border;
 			enabled = !enabled;
 			if (auto emulator = m_Application->GetEmulator()) emulator->SetSgbBorderEnabled(enabled);
-			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsSgbBorder, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSgbBorder, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
 			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
@@ -1408,6 +1408,12 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationScreenshot, L"Screenshot");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_EmulationMenuItem), L"Emulation");
 
+	// Game Boy settings, a submenu of Options
+	m_GameBoyMenuItem = CreateMenu();
+	AppendMenuW(m_GameBoyMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
+	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
+	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.sgb_border ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSgbBorder, L"Super Game Boy Borders");
+
 	// Options menu
 	m_OptionsMenuItem = CreateMenu();
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsControls, L"Controls");
@@ -1415,9 +1421,8 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsEnableAudio, L"Enable Audio");
 	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsStretchDisplay, L"Stretch Display");
 	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
-	AppendMenuW(m_OptionsMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
-	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
-	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.sgb_border ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSgbBorder, L"Super Game Boy Borders");
+	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
+	AppendMenuW(m_OptionsMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_GameBoyMenuItem), L"Game Boy");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsLinkPlay, L"Link Play");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_OptionsMenuItem), L"Options");
