@@ -1009,6 +1009,54 @@ void Application::ShowPropertiesWindow(const std::filesystem::path& rom_path)
 	m_PropertiesWindow->Show(rom_path);
 }
 
+bool Application::IsFavourite(const std::filesystem::path& rom_path) const
+{
+	for (const auto& game : ProfileDataList.gameData)
+	{
+		if (rom_path.filename() == std::filesystem::path(game.filename))
+		{
+			return game.favourite;
+		}
+	}
+
+	return false;
+}
+
+void Application::ToggleFavourite(const std::filesystem::path& rom_path)
+{
+	ProfileGameData* entry = nullptr;
+	for (auto& game : ProfileDataList.gameData)
+	{
+		if (rom_path.filename() == std::filesystem::path(game.filename))
+		{
+			entry = &game;
+			break;
+		}
+	}
+
+	// A game that has never been played has no entry yet. Give it the checksum, as playing it looks the entry up by checksum
+	if (entry == nullptr)
+	{
+		ProfileGameData new_data;
+		new_data.filename = rom_path.filename().string();
+
+		try
+		{
+			new_data.checksum = hashpp::get::getFileHash(hashpp::ALGORITHMS::SHA2_256, rom_path.string()).getString();
+		}
+		catch (const std::exception& e)
+		{
+			Logger::Warning("Could not hash " + new_data.filename + ": " + e.what());
+		}
+
+		ProfileDataList.gameData.push_back(new_data);
+		entry = &ProfileDataList.gameData.back();
+	}
+
+	entry->favourite = !entry->favourite;
+	SaveProfile("profile.json", ProfileDataList);
+}
+
 void Application::ShowLinkPlayWindow()
 {
 	if (m_LinkPlayWindow == nullptr)

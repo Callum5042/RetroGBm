@@ -15,7 +15,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +40,9 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,9 +59,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +72,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -75,17 +86,75 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import com.retrogbm.FeatureFlags
 import com.retrogbm.R
+import com.retrogbm.profile.ProfileGameData
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.TimeFormatter
 import com.retrogbm.utilities.canPlayRom
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.time.Duration.Companion.minutes
 
 data class FileInfo(val fileName: String, var fileUri: Uri?)
+
+// Favourites first, then by name
+val RomListOrder: Comparator<ProfileRomGameData> =
+    compareByDescending<ProfileRomGameData> { it.favourite }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+
+private val FavouriteColour = Color(0xFFFFC107)
+
+// Saves are one at a time, so quick taps can't load and save the profile over each other
+private val FavouriteLock = Any()
+
+// Sets a game's favourite in the profile, which is matched by file name like the play stats
+private fun saveFavourite(context: Context, title: String, fileUri: Uri?, favourite: Boolean) = synchronized(FavouriteLock) {
+    val absolutePath = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
+    val profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
+
+    val profileRepository = ProfileRepository()
+    val profileData = profileRepository.loadProfileData(profilePath)
+
+    var entry = profileData.gameData.find { it.fileName == title }
+    if (entry == null) {
+        // A game that has never been played has no entry yet. Give it the checksum, as Windows looks the entry up by checksum
+        entry = ProfileGameData(
+            name = title,
+            fileName = title,
+            checksum = fileUri?.let { romChecksum(context, it) } ?: "",
+            lastPlayed = null,
+            totalPlayTimeMinutes = 0,
+            cheats = mutableListOf()
+        )
+        profileData.gameData.add(entry)
+    }
+
+    entry.favourite = favourite
+    profileRepository.saveProfileData(profilePath, profileData)
+}
+
+// SHA-256 of the ROM, the same as EmulatorActivity and Windows use
+private fun romChecksum(context: Context, uri: Uri): String {
+    return try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val buffer = ByteArray(8192)
+            while (true) {
+                val length = stream.read(buffer)
+                if (length == -1) break
+                digest.update(buffer, 0, length)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (e: Exception) {
+        Log.w("HomeActivity", "Could not hash $uri", e)
+        ""
+    }
+}
 
 class HomeActivity : ComponentActivity() {
 
@@ -137,6 +206,7 @@ class HomeActivity : ComponentActivity() {
 
             profileData.gameData.forEach { gameData ->
                 previewMap[gameData.fileName]?.let { previewGameData ->
+                    previewGameData.favourite = gameData.favourite
                     if (gameData.lastPlayed != null) {
                         previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
                         previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
@@ -144,6 +214,7 @@ class HomeActivity : ComponentActivity() {
                 }
             }
 
+            previewData.sortWith(RomListOrder)
             val previewRomData = ProfileRomData(previewData)
 
             setContent {
@@ -160,6 +231,7 @@ class HomeActivity : ComponentActivity() {
 
             profileData.gameData.forEach { gameData ->
                 previewMap[gameData.fileName]?.let { previewGameData ->
+                    previewGameData.favourite = gameData.favourite
                     if (gameData.lastPlayed != null) {
                         previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
                         previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
@@ -167,6 +239,7 @@ class HomeActivity : ComponentActivity() {
                 }
             }
 
+            previewData.sortWith(RomListOrder)
             val previewRomData = ProfileRomData(previewData)
 
             setContent {
@@ -250,7 +323,8 @@ data class ProfileRomGameData(
     var title: String,
     var lastPlayed: String,
     var totalPlayTimeMinutes: String,
-    var fileUri: Uri?
+    var fileUri: Uri?,
+    var favourite: Boolean = false
 )
 
 data class ProfileRomData(
@@ -434,10 +508,33 @@ fun Content(previewRomData: ProfileRomData) {
 
 @Composable
 fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues, searchQuery: String = "") {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Kept as state so toggling a favourite re-sorts the list straight away, and searching keeps the toggle
+    val games = remember(previewRomData) { mutableStateListOf<ProfileRomGameData>().apply { addAll(previewRomData.gameData) } }
+
     val query = searchQuery.trim()
-    val visibleGames = remember(previewRomData, query) {
-        if (query.isEmpty()) previewRomData.gameData
-        else previewRomData.gameData.filter { it.title.contains(query, ignoreCase = true) }
+    val visibleGames =
+        if (query.isEmpty()) games
+        else games.filter { it.title.contains(query, ignoreCase = true) }
+
+    fun toggleFavourite(game: ProfileRomGameData) {
+        val index = games.indexOf(game)
+        if (index == -1) return
+
+        val favourite = !game.favourite
+        games[index] = game.copy(favourite = favourite)
+        games.sortWith(RomListOrder)
+
+        // Hashing a never played ROM reads the whole file, so keep it off the main thread
+        scope.launch(Dispatchers.IO) {
+            try {
+                saveFavourite(context, game.title, game.fileUri, favourite)
+            } catch (e: Exception) {
+                Log.e("HomeActivity", "Could not save favourite for ${game.title}", e)
+            }
+        }
     }
 
     Column(
@@ -445,28 +542,30 @@ fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues, sea
             .fillMaxSize() // Ensure system bars are handled properly
             .padding(innerPadding)  // Adjust padding if needed
     ) {
-        if (previewRomData.gameData.isEmpty()) {
+        if (games.isEmpty()) {
             NoRomFound()
         } else if (visibleGames.isEmpty()) {
             NoRomFound("No games match \"$query\"")
         } else {
-            List(data = ProfileRomData(visibleGames.toMutableList()))
+            List(games = visibleGames, onToggleFavourite = ::toggleFavourite)
         }
     }
 }
 
 @Composable
-fun List(data: ProfileRomData) {
+fun List(games: List<ProfileRomGameData>, onToggleFavourite: (ProfileRomGameData) -> Unit) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        items(data.gameData) { gameData ->
+        items(games, key = { it.title }) { gameData ->
             RomInfoCard(
                 title = gameData.title,
                 time = gameData.totalPlayTimeMinutes,
                 date = gameData.lastPlayed,
-                fileUri = gameData.fileUri
+                fileUri = gameData.fileUri,
+                favourite = gameData.favourite,
+                onToggleFavourite = { onToggleFavourite(gameData) }
             )
             HorizontalDivider(
                 color = Color.Gray, // Color of the border
@@ -477,53 +576,110 @@ fun List(data: ProfileRomData) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun RomInfoCard(title: String, time: String, date: String, fileUri: Uri?) {
+fun RomInfoCard(
+    title: String,
+    time: String,
+    date: String,
+    fileUri: Uri?,
+    favourite: Boolean = false,
+    onToggleFavourite: () -> Unit = {}
+) {
 
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val titleColor = MaterialTheme.colorScheme.onSurface
     val subtitleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
 
-    Column(
-        modifier = Modifier
-            .padding(horizontal = 0.dp)
-            .clickable {
-                val intent = Intent(context, EmulatorActivity::class.java)
+    // Long press opens the game's menu, Android's version of right-click
+    var showMenu by remember { mutableStateOf(false) }
 
-                if (fileUri != null) {
-                    intent.putExtra("ROM_URI", fileUri.toString())
-                } else {
-                    intent.putExtra("ROM_TITLE", title)
-                }
+    Box {
+        Column(
+            modifier = Modifier
+                .padding(horizontal = 0.dp)
+                .combinedClickable(
+                    onClick = {
+                        val intent = Intent(context, EmulatorActivity::class.java)
 
-                context.startActivity(intent)
-            }
-    ) {
-        Text(
-            text = title,
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            color = titleColor
-        )
-        Row(
-            modifier = Modifier
-                .padding(horizontal = 8.dp)
-                .fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+                        if (fileUri != null) {
+                            intent.putExtra("ROM_URI", fileUri.toString())
+                        } else {
+                            intent.putExtra("ROM_TITLE", title)
+                        }
+
+                        context.startActivity(intent)
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showMenu = true
+                    }
+                )
         ) {
-            Text(
-                text = time,
-                modifier = Modifier,
-                color = subtitleColor,
-                fontSize = 12.sp
-            )
-            Text(
-                text = date,
-                modifier = Modifier,
-                color = subtitleColor,
-                fontSize = 12.sp
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (favourite) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = stringResource(id = R.string.favourite),
+                        tint = FavouriteColour,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Text(
+                    text = title,
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    color = titleColor
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 8.dp)
+                    .fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = time,
+                    modifier = Modifier,
+                    color = subtitleColor,
+                    fontSize = 12.sp
+                )
+                Text(
+                    text = date,
+                    modifier = Modifier,
+                    color = subtitleColor,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { showMenu = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(id = R.string.favourite)) },
+                leadingIcon = {
+                    if (favourite) {
+                        Icon(Icons.Filled.Star, null, tint = FavouriteColour)
+                    } else {
+                        Icon(Icons.Outlined.StarOutline, null)
+                    }
+                },
+                // Ticked like the Windows menu while the game is a favourite
+                trailingIcon = { if (favourite) Icon(Icons.Filled.Check, null) },
+                onClick = {
+                    showMenu = false
+                    onToggleFavourite()
+                }
             )
         }
     }

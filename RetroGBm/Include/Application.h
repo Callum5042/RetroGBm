@@ -95,6 +95,10 @@ public:
 	// Opens the Properties window for a ROM file, or switches the open one to it
 	void ShowPropertiesWindow(const std::filesystem::path& rom_path);
 
+	// Favourites are kept in the profile, matched by file name like the ROM list
+	bool IsFavourite(const std::filesystem::path& rom_path) const;
+	void ToggleFavourite(const std::filesystem::path& rom_path);
+
 	// Opens or focuses Options > Link Play
 	void ShowLinkPlayWindow();
 	inline LinkPlayWindow* GetLinkPlayWindow() const { return m_LinkPlayWindow.get(); }

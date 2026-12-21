@@ -78,7 +78,9 @@ private:
 	static const UINT m_ListMenuPlay = 4101;
 	static const UINT m_ListMenuOpenLocation = 4102;
 	static const UINT m_ListMenuProperties = 4103;
+	static const UINT m_ListMenuFavourite = 4104;
 	void ShowRomListContextMenu(LPARAM lParam);
+	void SelectRomListItem(const std::wstring& filename);
 	void ShowRomListProperties();
 	std::filesystem::path GetRomListItemPath(int row);
 	static LRESULT CALLBACK RomListSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
