@@ -11,6 +11,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,9 +29,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -41,16 +45,24 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -253,6 +265,22 @@ fun Content(previewRomData: ProfileRomData) {
 
     var showMenu by remember { mutableStateOf(false) }
 
+    // Search state. The field replaces the title while search is open
+    var searchActive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    fun closeSearch() {
+        searchActive = false
+        searchQuery = ""
+    }
+
+    BackHandler(enabled = searchActive) { closeSearch() }
+
+    LaunchedEffect(searchActive) {
+        if (searchActive) searchFocusRequester.requestFocus()
+    }
+
     // Launcher for the ACTION_OPEN_DOCUMENT intent
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -296,65 +324,122 @@ fun Content(previewRomData: ProfileRomData) {
                     navigationIconContentColor = Color.White,
                     actionIconContentColor = Color.White,
                 ),
-                title = {
-                    Text("RetroGBm")
-                },
-                actions = {
-                    IconButton(onClick = {
-                        openDocumentLauncher.launch(arrayOf("*/*"))
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.FileOpen,
-                            contentDescription = "Load ROM"
-                        )
-                    }
-                    // Menu
-                    Box {
-                        // Overflow Menu
-                        IconButton(onClick = { showMenu = !showMenu }) {
+                navigationIcon = {
+                    if (searchActive) {
+                        IconButton(onClick = { closeSearch() }) {
                             Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More Options"
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close search"
                             )
                         }
-
-                        // Dropdown menu
-                        DropdownMenu(
-                            expanded = showMenu,
-                            onDismissRequest = { showMenu = false },
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(stringResource(id = R.string.open_rom_directory)) },
-                                leadingIcon = { Icon(Icons.Filled.FolderOpen, null) },
-                                onClick = {
-                                    showMenu = false
-
-                                    openRomDirectoryDocumentLauncher.launch(null)
-                                }
+                    }
+                },
+                title = {
+                    if (searchActive) {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search games") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = Color.White,
+                                focusedPlaceholderColor = Color.Gray,
+                                unfocusedPlaceholderColor = Color.Gray,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
+                        )
+                    } else {
+                        Text("RetroGBm")
+                    }
+                },
+                actions = {
+                    if (searchActive) {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear search"
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { searchActive = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search"
                             )
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text(stringResource(id = R.string.settings)) },
-                                leadingIcon = { Icon(Icons.Filled.Settings, null) },
-                                onClick = {
-                                    showMenu = false
-
-                                    val intent = Intent(context, OptionsActivity::class.java)
-                                    context.startActivity(intent)
-                                }
+                        }
+                        IconButton(onClick = {
+                            openDocumentLauncher.launch(arrayOf("*/*"))
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.FileOpen,
+                                contentDescription = "Load ROM"
                             )
+                        }
+                        // Menu
+                        Box {
+                            // Overflow Menu
+                            IconButton(onClick = { showMenu = !showMenu }) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More Options"
+                                )
+                            }
+
+                            // Dropdown menu
+                            DropdownMenu(
+                                expanded = showMenu,
+                                onDismissRequest = { showMenu = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(id = R.string.open_rom_directory)) },
+                                    leadingIcon = { Icon(Icons.Filled.FolderOpen, null) },
+                                    onClick = {
+                                        showMenu = false
+
+                                        openRomDirectoryDocumentLauncher.launch(null)
+                                    }
+                                )
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(id = R.string.settings)) },
+                                    leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                                    onClick = {
+                                        showMenu = false
+
+                                        val intent = Intent(context, OptionsActivity::class.java)
+                                        context.startActivity(intent)
+                                    }
+                                )
+                            }
                         }
                     }
                 },
             )
         },
     ) { innerPadding ->
-        BodyContent(previewRomData, innerPadding)
+        BodyContent(previewRomData, innerPadding, searchQuery)
     }
 }
 
 @Composable
-fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues) {
+fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues, searchQuery: String = "") {
+    val query = searchQuery.trim()
+    val visibleGames = remember(previewRomData, query) {
+        if (query.isEmpty()) previewRomData.gameData
+        else previewRomData.gameData.filter { it.title.contains(query, ignoreCase = true) }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize() // Ensure system bars are handled properly
@@ -362,8 +447,10 @@ fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues) {
     ) {
         if (previewRomData.gameData.isEmpty()) {
             NoRomFound()
+        } else if (visibleGames.isEmpty()) {
+            NoRomFound("No games match \"$query\"")
         } else {
-            List(data = previewRomData)
+            List(data = ProfileRomData(visibleGames.toMutableList()))
         }
     }
 }
@@ -443,14 +530,14 @@ fun RomInfoCard(title: String, time: String, date: String, fileUri: Uri?) {
 }
 
 @Composable
-fun NoRomFound() {
+fun NoRomFound(message: String = "No ROMS found in directory") {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
     ) {
         Text(
-            text = "No ROMS found in directory",
+            text = message,
             modifier = Modifier
                 .align(Alignment.Center),
             color = Color.DarkGray
