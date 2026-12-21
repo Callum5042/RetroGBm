@@ -170,6 +170,7 @@
   <ItemGroup>
     <ClCompile Include="GbaEmulatorTests.cpp" />
     <ClCompile Include="CartridgeHeaderTests.cpp" />
+    <ClCompile Include="CheatsTests.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\GbaCore\GbaCore.vcxproj">

@@ -150,12 +150,17 @@ class CheatsActivity : ComponentActivity() {
     fun CheatFormDialog(title: String,
                         cheatName: String,
                         cheatCode: String,
+                        cheatIndex: Int,
                         onCancel: () -> Unit,
                         onConfirm: (name: String, code: String) -> Unit
                         ) {
 
         var cheatNameInput by remember { mutableStateOf(cheatName) }
         var cheatCodeInput by remember { mutableStateOf(cheatCode) }
+
+        // GBA codes are checked as they're typed. The Game Boy's aren't yet.
+        val isGba = Emulator.emulator.isGba
+        val codeError = Emulator.emulator.validateCheatCodes(cheatCodeInput, cheatIndex)
 
         Dialog(onDismissRequest = {
             onCancel()
@@ -184,8 +189,17 @@ class CheatsActivity : ComponentActivity() {
                         value = cheatCodeInput,
                         onValueChange = { cheatCodeInput = it },
                         label = { Text("Cheat Code") },
-                        placeholder = { Text("GameShark or Game Genie, one per line\ne.g. 01FF47D3 or 00A-17B-C49") },
-                        modifier = Modifier.height(100.dp), // Or whatever height suits
+                        placeholder = {
+                            Text(
+                                if (isGba) "GameShark or Action Replay, one per line\ne.g. 1A2B3C4D 5E6F7A8B"
+                                else "GameShark or Game Genie, one per line\ne.g. 01FF47D3 or 00A-17B-C49"
+                            )
+                        },
+                        isError = codeError != null && cheatCodeInput.isNotBlank(),
+                        supportingText = if (codeError != null && cheatCodeInput.isNotBlank()) {
+                            { Text(codeError) }
+                        } else null,
+                        modifier = Modifier.height(if (isGba) 130.dp else 100.dp),
                         maxLines = 5
                     )
 
@@ -201,9 +215,12 @@ class CheatsActivity : ComponentActivity() {
 
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        Button(onClick = {
-                            onConfirm(cheatNameInput, cheatCodeInput)
-                        }) {
+                        Button(
+                            enabled = codeError == null,
+                            onClick = {
+                                onConfirm(cheatNameInput, cheatCodeInput)
+                            }
+                        ) {
                             Text("OK")
                         }
                     }
@@ -241,6 +258,7 @@ class CheatsActivity : ComponentActivity() {
                 title = "Add Cheat",
                 cheatName = "",
                 cheatCode = "",
+                cheatIndex = cheats.size,
                 onCancel = { showAddDialog = false },
                 onConfirm = { name, code ->
                     showAddDialog = false
@@ -360,6 +378,7 @@ class CheatsActivity : ComponentActivity() {
                                     title = "Update Cheat",
                                     cheatName = item.name,
                                     cheatCode = item.code.joinToString("\n"),
+                                    cheatIndex = cheats.indexOf(item),
                                     onCancel = { showUpdateDialog = false },
                                     onConfirm = { name, code ->
                                         showUpdateDialog = false

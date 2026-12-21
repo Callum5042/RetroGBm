@@ -171,6 +171,7 @@
     <ClInclude Include="Include\GbaCore\State.h" />
     <ClInclude Include="Include\GbaCore\Bios.h" />
     <ClInclude Include="Include\GbaCore\Bus.h" />
+    <ClInclude Include="Include\GbaCore\Cheats.h" />
     <ClInclude Include="Include\GbaCore\Cpu.h" />
     <ClInclude Include="Include\GbaCore\Dma.h" />
     <ClInclude Include="Include\GbaCore\Timers.h" />
@@ -187,6 +188,7 @@
     <ClCompile Include="Source\Rtc.cpp" />
     <ClCompile Include="Source\Bios.cpp" />
     <ClCompile Include="Source\Bus.cpp" />
+    <ClCompile Include="Source\Cheats.cpp" />
     <ClCompile Include="Source\Cpu.cpp" />
     <ClCompile Include="Source\Dma.cpp" />
     <ClCompile Include="Source\Timers.cpp" />

@@ -137,7 +137,7 @@ fun EmulatorMenuBar(
         mutableStateOf(false)
     }
 
-    // The GBA core has no cheats or link cable yet, so GBA games don't offer them
+    // The GBA core has no link cable yet, so GBA games don't offer it
     val isGba = viewModel.emulator.isGba
 
     TopAppBar(
@@ -311,15 +311,15 @@ fun EmulatorMenuBar(
                         }
                     )
                     HorizontalDivider()
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Filled.Science, null) },
+                        text = { Text("Cheats") },
+                        onClick = {
+                            showMenu = false
+                            onCheats()
+                        }
+                    )
                     if (!isGba) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Filled.Science, null) },
-                            text = { Text("Cheats") },
-                            onClick = {
-                                showMenu = false
-                                onCheats()
-                            }
-                        )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Filled.Link, null) },
                             text = { Text("Link Play") },

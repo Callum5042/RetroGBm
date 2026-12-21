@@ -684,7 +684,7 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			break;
 		case m_MenuToolsCheats:
 		{
-			if (!m_Application->GetEmulator()->IsRunning())
+			if (!m_Application->HasGbaRom() && !m_Application->GetEmulator()->IsRunning())
 			{
 				break;
 			}
@@ -1057,7 +1057,7 @@ void MainWindow::LoadRom(const std::string& path)
 		m_Application->LoadRom(path);
 	}
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
-	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, gba ? MF_DISABLED : MF_ENABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
 
 	std::string filename = std::filesystem::path(m_FilePath).filename().string();

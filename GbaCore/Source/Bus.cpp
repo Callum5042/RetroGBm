@@ -349,6 +349,16 @@ namespace Gba
 		return static_cast<uint16_t>(offset >> 1);
 	}
 
+	std::optional<uint16_t> Bus::PatchRom(uint32_t offset, uint16_t value)
+	{
+		offset &= ~1u;
+		if (offset + 1 >= m_Rom.size()) return std::nullopt;
+		const uint16_t old = static_cast<uint16_t>(m_Rom[offset] | (m_Rom[offset + 1] << 8));
+		m_Rom[offset] = static_cast<uint8_t>(value);
+		m_Rom[offset + 1] = static_cast<uint8_t>(value >> 8);
+		return old;
+	}
+
 	uint32_t Bus::OpenBus() const
 	{
 		// The last prefetched opcode (GBATEK "Unpredictable Things"). Thumb

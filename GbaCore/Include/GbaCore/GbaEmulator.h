@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GbaCore/Bus.h"
+#include "GbaCore/Cheats.h"
 #include "GbaCore/Cpu.h"
 #include "GbaCore/Keypad.h"
 
@@ -57,7 +58,13 @@ namespace Gba
 		void SetKeys(uint16_t keys) { m_Bus.SetKeys(keys); }
 		// Receives messages the game logs through mGBA's debug registers.
 		void SetDebugOutput(std::function<void(int level, std::string_view message)> output) { m_Bus.Debug.Output = std::move(output); }
+		// Run to the start of the next VBlank, then apply the cheats that are on.
 		bool RunUntilVBlank();
+
+		// GameShark and Action Replay cheats. They can be changed from another
+		// thread while the game runs.
+		CheatEngine& Cheats() { return m_Cheats; }
+		const CheatEngine& Cheats() const { return m_Cheats; }
 
 		// Sound comes out as 16-bit stereo at Apu::SampleRate. Add the
 		// samples (left, right, left, ...) made since the last call to out.
@@ -118,6 +125,8 @@ namespace Gba
 		Bus m_Bus;
 		Cpu m_Cpu;
 		bool m_Blocked = false;
+		CheatEngine m_Cheats;
+		void ApplyCheats();
 
 		// The CPU fetches two instructions ahead of the one it runs, so a store
 		// to either of them has no effect until a jump refills the pipeline.

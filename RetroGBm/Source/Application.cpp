@@ -44,6 +44,67 @@ namespace
 		return Utilities::ConvertToWString(result);
 	}
 
+	std::vector<std::string> SplitString(std::string code);
+
+	// The cheats a game's profile entry holds, found by the ROM's checksum
+	std::vector<CheatCode> ProfileCheatCodes(const ProfileData& profile, const std::string& checksum)
+	{
+		std::vector<CheatCode> codes;
+		for (const auto& profileData : profile.gameData)
+		{
+			if (profileData.checksum == checksum)
+			{
+				for (const auto& cheat : profileData.cheats)
+				{
+					CheatCode code;
+					code.name = cheat.name;
+					code.enabled = cheat.enabled;
+
+					// Skip blank lines, which would otherwise be applied as an empty code
+					for (const std::string& line : SplitString(cheat.code))
+					{
+						if (line.find_first_not_of(" \t") != std::string::npos)
+						{
+							code.code.push_back(line);
+						}
+					}
+
+					codes.push_back(code);
+				}
+
+				break;
+			}
+		}
+
+		return codes;
+	}
+
+	std::vector<ProfileCheats> ToProfileCheats(const std::vector<CheatCode>& codes)
+	{
+		std::vector<ProfileCheats> cheats;
+		for (const auto& code : codes)
+		{
+			ProfileCheats cheat;
+			cheat.name = code.name;
+			cheat.code = Utilities::ConvertToString(ConvertCodeToMultiline(code.code));
+			cheat.enabled = code.enabled;
+
+			cheats.push_back(cheat);
+		}
+
+		return cheats;
+	}
+
+	CheatCode ToCheatCode(const Gba::Cheat& cheat)
+	{
+		return { cheat.name, cheat.codes, cheat.enabled };
+	}
+
+	Gba::Cheat ToGbaCheat(const CheatCode& cheat)
+	{
+		return { cheat.name, cheat.code, cheat.enabled };
+	}
+
 	std::vector<std::string> SplitString(std::string code)
 	{
 		std::vector<std::string> tokens;
@@ -208,33 +269,7 @@ void Application::LoadRom(const std::string& file)
 	Checksum = hashpp::get::getFileHash(hashpp::ALGORITHMS::SHA2_256, file).getString();
 
 	// Set cheat codes from saved cheats
-	for (const auto& profileData : ProfileDataList.gameData)
-	{
-		if (profileData.checksum == Checksum)
-		{
-			std::vector<CheatCode> codes;
-			for (const auto& cheat : profileData.cheats)
-			{
-				CheatCode code;
-				code.name = cheat.name;
-				code.enabled = cheat.enabled;
-
-				// Skip blank lines, which would otherwise be applied as an empty code
-				for (const std::string& line : SplitString(cheat.code))
-				{
-					if (line.find_first_not_of(" \t") != std::string::npos)
-					{
-						code.code.push_back(line);
-					}
-				}
-
-				codes.push_back(code);
-			}
-
-			m_Emulator->SetGamesharkCodes(codes);
-			break;
-		}
-	}
+	m_Emulator->SetGamesharkCodes(ProfileCheatCodes(ProfileDataList, Checksum));
 
 	// Automatically set some default cheat codes - Currently not enabled
 	// SetDefaultCheatCodes();
@@ -269,6 +304,29 @@ bool Application::LoadGbaRom(const std::filesystem::path& file)
 
 	StopEmulator();
 
+	// The profile keeps the game's cheats, by the ROM's checksum as on the Game Boy
+	CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	CurrentFilename = file.filename().string();
+	try
+	{
+		Checksum = hashpp::get::getFileHash(hashpp::ALGORITHMS::SHA2_256, file.string()).getString();
+	}
+	catch (const std::exception& e)
+	{
+		Checksum.clear();
+		Logger::Warning("Could not hash " + CurrentFilename + ": " + e.what());
+	}
+
+	std::vector<Gba::Cheat> cheats;
+	if (!Checksum.empty())
+	{
+		for (const CheatCode& code : ProfileCheatCodes(ProfileDataList, Checksum))
+		{
+			cheats.push_back(ToGbaCheat(code));
+		}
+	}
+	gba->Cheats().SetCheats(std::move(cheats));
+
 	// Saves sit with the Game Boy battery saves, in the raw .sav layout other
 	// emulators use, so their saves can be copied in.
 	std::filesystem::path save_path = "RomData";
@@ -301,6 +359,106 @@ void Application::WriteGbaSave()
 	{
 		Logger::Error("Failed to write GBA save: " + m_GbaSavePath.string());
 	}
+}
+
+void Application::SaveGbaCheats()
+{
+	if (!m_GbaEmulator || Checksum.empty())
+	{
+		return;
+	}
+
+	const std::vector<ProfileCheats> cheats = ToProfileCheats(GetCheats());
+
+	ProfileGameData* entry = nullptr;
+	for (auto& profileData : ProfileDataList.gameData)
+	{
+		if (profileData.checksum == Checksum)
+		{
+			entry = &profileData;
+			break;
+		}
+	}
+
+	// A game without cheats doesn't need an entry
+	if (entry == nullptr)
+	{
+		if (cheats.empty())
+		{
+			return;
+		}
+
+		ProfileGameData new_data;
+		new_data.filename = CurrentFilename;
+		new_data.checksum = Checksum;
+		ProfileDataList.gameData.push_back(new_data);
+		entry = &ProfileDataList.gameData.back();
+	}
+
+	entry->cheats = cheats;
+	SaveProfile("profile.json", ProfileDataList);
+}
+
+std::vector<CheatCode> Application::GetCheats() const
+{
+	if (m_GbaEmulator)
+	{
+		std::vector<CheatCode> codes;
+		for (const Gba::Cheat& cheat : m_GbaEmulator->Cheats().GetCheats())
+		{
+			codes.push_back(ToCheatCode(cheat));
+		}
+
+		return codes;
+	}
+
+	return m_Emulator->GetGamesharkCodes();
+}
+
+void Application::AddCheat(const CheatCode& cheat)
+{
+	if (m_GbaEmulator)
+	{
+		m_GbaEmulator->Cheats().AddCheat(ToGbaCheat(cheat));
+		return;
+	}
+
+	m_Emulator->AddGamesharkCode(cheat);
+}
+
+bool Application::UpdateCheat(size_t index, const std::string& name, const std::vector<std::string>& code)
+{
+	if (m_GbaEmulator)
+	{
+		return m_GbaEmulator->Cheats().UpdateCheat(index, name, code);
+	}
+
+	return m_Emulator->UpdateGamesharkCode(index, name, code);
+}
+
+bool Application::RemoveCheat(size_t index)
+{
+	if (m_GbaEmulator)
+	{
+		return m_GbaEmulator->Cheats().RemoveCheat(index);
+	}
+
+	return m_Emulator->RemoveGamesharkCode(index);
+}
+
+bool Application::SetCheatEnabled(size_t index, bool enabled)
+{
+	if (m_GbaEmulator)
+	{
+		return m_GbaEmulator->Cheats().SetCheatEnabled(index, enabled);
+	}
+
+	return m_Emulator->SetGamesharkCodeEnabled(index, enabled);
+}
+
+Gba::CheatSeeds Application::GbaCheatSeedsBefore(size_t index) const
+{
+	return m_GbaEmulator ? m_GbaEmulator->Cheats().SeedsBefore(index) : Gba::CheatSeeds{};
 }
 
 void Application::StartGbaThread()
@@ -457,6 +615,7 @@ void Application::StopEmulator()
 {
 	m_GbaThread = {};
 	WriteGbaSave();
+	SaveGbaCheats();
 	m_GbaFrame.store(nullptr);
 	m_GbaEmulator.reset();
 	m_GbaRewind.Clear();
@@ -519,20 +678,7 @@ void Application::StopEmulator()
 	{
 		if (profileData.checksum == Checksum)
 		{
-			std::vector<CheatCode> codes = m_Emulator->GetGamesharkCodes();
-
-			std::vector<ProfileCheats> cheats;
-			for (auto& code : codes)
-			{
-				ProfileCheats cheat;
-				cheat.name = code.name;
-				cheat.code = Utilities::ConvertToString(ConvertCodeToMultiline(code.code));
-				cheat.enabled = code.enabled;
-
-				cheats.push_back(cheat);
-			}
-
-			profileData.cheats = cheats;
+			profileData.cheats = ToProfileCheats(m_Emulator->GetGamesharkCodes());
 			break;
 		}
 	}
