@@ -9,6 +9,7 @@
 #include <RetroGBm/Logger.h>
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cheats.h>
+#include <GbaCore/Cheats.h>
 #include <filesystem>
 
 #include <stdio.h>
@@ -120,6 +121,55 @@ namespace
 		return text;
 	}
 
+	// The code box checked against the codes of the core the game runs on
+	struct CodeCheck
+	{
+		bool valid = false;
+		std::vector<std::string> codes;
+		size_t error_line = 0;
+		std::string error_text;
+		// Follows the line in a sentence, e.g. "is not a valid code"
+		std::wstring error;
+		// GBA only: which device's codes they are, e.g. "Action Replay v3"
+		std::wstring format;
+	};
+
+	// selected is the cheat being edited, or -1 for a new one. On the GBA the
+	// cheats before it can change how its codes decode.
+	CodeCheck CheckCodes(Application* application, int selected, const std::wstring& code)
+	{
+		CodeCheck check;
+		if (application->HasGbaRom())
+		{
+			const size_t index = selected >= 0 ? static_cast<size_t>(selected) : application->GetCheats().size();
+			Gba::CheatSeeds seeds = application->GbaCheatSeedsBefore(index);
+			const Gba::CheatValidation validation = Gba::ValidateCheatCodes(ConvertToString(code), seeds);
+			check.valid = validation.valid;
+			check.codes = validation.codes;
+			check.error_line = validation.error_line;
+			check.error_text = validation.error_text;
+			check.error = ConvertToWString(validation.error);
+			if (validation.valid)
+			{
+				check.format = ConvertToWString(Gba::CheatFormatName(validation.program.format));
+				if (!validation.program.encrypted)
+				{
+					check.format += L", unencrypted";
+				}
+			}
+
+			return check;
+		}
+
+		const CheatValidation validation = ValidateCheatCodes(ConvertToString(code));
+		check.valid = validation.valid;
+		check.codes = validation.codes;
+		check.error_line = validation.error_line;
+		check.error_text = validation.error_text;
+		check.error = L"is not a valid code";
+		return check;
+	}
+
 }
 
 CheatsWindow::CheatsWindow(Application* application) : m_Application(application)
@@ -215,7 +265,7 @@ void CheatsWindow::Create()
 	lvc.cx = list_width;
 	ListView_InsertColumn(m_ListHwnd, 0, &lvc);
 
-	const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> gameshark_codes = m_Application->GetCheats();
 	for (int i = 0; i < gameshark_codes.size(); ++i)
 	{
 		InsertListItem(i, gameshark_codes[i]);
@@ -271,8 +321,8 @@ void CheatsWindow::Create()
 	SendMessageW(m_EditName, WM_SETFONT, (WPARAM)m_Font, TRUE);
 	Edit_SetCueBannerTextFocused(m_EditName, L"e.g. Infinite health", TRUE);
 
-	// Label: "GameShark or Game Genie codes (one per line):"
-	m_LabelCode = CreateWindowW(L"STATIC", L"GameShark or Game Genie codes (one per line):",
+	// Label: "GameShark or Game Genie codes (one per line):", or GameShark or Action Replay on the GBA
+	m_LabelCode = CreateWindowW(L"STATIC", m_Application->HasGbaRom() ? L"GameShark or Action Replay codes (one per line):" : L"GameShark or Game Genie codes (one per line):",
 		WS_CHILD | WS_VISIBLE,
 		form_x, 83, form_width, 16,
 		m_Hwnd, nullptr, nullptr, nullptr);
@@ -394,7 +444,7 @@ void CheatsWindow::UpdateListColumns()
 
 void CheatsWindow::UpdateEnabledSummary()
 {
-	const std::vector<CheatCode> codes = CgbEmulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> codes = m_Application->GetCheats();
 
 	std::wstring summary = L"none";
 	if (!codes.empty())
@@ -426,7 +476,7 @@ void CheatsWindow::StartNew()
 
 void CheatsWindow::DeleteSelected()
 {
-	if (m_SelectedCheatCodeIndex < 0 || !CgbEmulator::Instance->RemoveGamesharkCode(m_SelectedCheatCodeIndex))
+	if (m_SelectedCheatCodeIndex < 0 || !m_Application->RemoveCheat(m_SelectedCheatCodeIndex))
 	{
 		return;
 	}
@@ -448,7 +498,7 @@ void CheatsWindow::LoadForm()
 	std::wstring name;
 	std::wstring code;
 
-	const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
+	const std::vector<CheatCode> gameshark_codes = m_Application->GetCheats();
 	if (m_SelectedCheatCodeIndex >= 0 && m_SelectedCheatCodeIndex < gameshark_codes.size())
 	{
 		name = ConvertToWString(gameshark_codes[m_SelectedCheatCodeIndex].name);
@@ -473,7 +523,7 @@ void CheatsWindow::UpdateFormState()
 	}
 	else
 	{
-		const std::vector<CheatCode> gameshark_codes = CgbEmulator::Instance->GetGamesharkCodes();
+		const std::vector<CheatCode> gameshark_codes = m_Application->GetCheats();
 		if (m_SelectedCheatCodeIndex < gameshark_codes.size())
 		{
 			const CheatCode& cheat = gameshark_codes[m_SelectedCheatCodeIndex];
@@ -482,7 +532,8 @@ void CheatsWindow::UpdateFormState()
 	}
 
 	// Check the codes and show the result under the code box
-	const CheatValidation validation = ValidateCheatCodes(ConvertToString(code));
+	const CodeCheck validation = CheckCodes(m_Application, m_SelectedCheatCodeIndex, code);
+	const bool gba = m_Application->HasGbaRom();
 
 	std::wstring status;
 	COLORREF status_color;
@@ -490,6 +541,10 @@ void CheatsWindow::UpdateFormState()
 	{
 		const size_t count = validation.codes.size();
 		status = std::to_wstring(count) + (count == 1 ? L" valid code" : L" valid codes");
+		if (!validation.format.empty())
+		{
+			status += L" (" + validation.format + L")";
+		}
 		status_color = RGB(15, 123, 15);
 
 		if (IsBlank(name))
@@ -499,12 +554,12 @@ void CheatsWindow::UpdateFormState()
 	}
 	else if (validation.error_line > 0)
 	{
-		status = L"Line " + std::to_wstring(validation.error_line) + L": \x201C" + ConvertToWString(validation.error_text) + L"\x201D is not a valid code";
+		status = L"Line " + std::to_wstring(validation.error_line) + L": \x201C" + ConvertToWString(validation.error_text) + L"\x201D " + validation.error;
 		status_color = RGB(196, 43, 28);
 	}
 	else
 	{
-		status = L"Paste or type codes, e.g. 01FF47D3 or 00A-17B-C49";
+		status = gba ? L"Paste or type codes, e.g. 1A2B3C4D 5E6F7A8B" : L"Paste or type codes, e.g. 01FF47D3 or 00A-17B-C49";
 		status_color = RGB(92, 92, 92);
 	}
 
@@ -540,15 +595,15 @@ void CheatsWindow::SaveForm()
 
 	// Store the cleaned up codes: uppercase, no whitespace and no blank lines
 	const std::wstring cheat_name = GetEditText(m_EditName);
-	const std::vector<std::string> codes = ValidateCheatCodes(ConvertToString(GetEditText(m_EditCode))).codes;
+	const std::vector<std::string> codes = CheckCodes(m_Application, m_SelectedCheatCodeIndex, GetEditText(m_EditCode)).codes;
 
 	if (m_SelectedCheatCodeIndex < 0)
 	{
 		// Add to the emulator, then the list
 		CheatCode cheat = { ConvertToString(cheat_name), codes, false };
-		CgbEmulator::Instance->AddGamesharkCode(cheat);
+		m_Application->AddCheat(cheat);
 
-		int index = static_cast<int>(CgbEmulator::Instance->GetGamesharkCodes().size()) - 1;
+		int index = static_cast<int>(m_Application->GetCheats().size()) - 1;
 		InsertListItem(index, cheat);
 		UpdateListColumns();
 		UpdateEnabledSummary();
@@ -559,7 +614,7 @@ void CheatsWindow::SaveForm()
 	}
 	else
 	{
-		if (!CgbEmulator::Instance->UpdateGamesharkCode(m_SelectedCheatCodeIndex, ConvertToString(cheat_name), codes))
+		if (!m_Application->UpdateCheat(m_SelectedCheatCodeIndex, ConvertToString(cheat_name), codes))
 		{
 			return;
 		}
@@ -588,7 +643,7 @@ void CheatsWindow::RevertForm()
 void CheatsWindow::ShowCodeError()
 {
 	const std::wstring code = GetEditText(m_EditCode);
-	const CheatValidation validation = ValidateCheatCodes(ConvertToString(code));
+	const CodeCheck validation = CheckCodes(m_Application, m_SelectedCheatCodeIndex, code);
 	if (validation.error_line == 0)
 	{
 		return;
@@ -614,7 +669,10 @@ void CheatsWindow::ShowCodeError()
 
 	EDITBALLOONTIP tip = { sizeof(EDITBALLOONTIP) };
 	tip.pszTitle = title.c_str();
-	tip.pszText = L"Each line must be a GameShark code of 8 hex digits, like 01FF47D3, or a Game Genie code of 6 or 9 hex digits, like 00A-17B or 00A-17B-C49.";
+	const std::wstring text = m_Application->HasGbaRom()
+		? L"The line " + validation.error + L". Each line must be a GameShark or Action Replay code of 16 hex digits, like 1A2B3C4D 5E6F7A8B."
+		: L"Each line must be a GameShark code of 8 hex digits, like 01FF47D3, or a Game Genie code of 6 or 9 hex digits, like 00A-17B or 00A-17B-C49.";
+	tip.pszText = text.c_str();
 	tip.ttiIcon = TTI_ERROR;
 	Edit_ShowBalloonTip(m_EditCode, &tip);
 }
@@ -860,9 +918,9 @@ LRESULT CheatsWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
 
 							int iItem = pnm->iItem;
 
-							if (iItem >= 0 && CgbEmulator::Instance->SetGamesharkCodeEnabled(iItem, isChecked))
+							if (iItem >= 0 && m_Application->SetCheatEnabled(iItem, isChecked))
 							{
-								std::string cheat_name = CgbEmulator::Instance->GetGamesharkCodes()[iItem].name;
+								std::string cheat_name = m_Application->GetCheats()[iItem].name;
 								Logger::Info("Toggled cheat: " + cheat_name + " to " + std::to_string(isChecked));
 
 								UpdateEnabledSummary();

@@ -105,6 +105,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${GbaCoreSrcDir}/Bios.cpp
         ${GbaCoreSrcDir}/Bus.cpp
         ${GbaCoreSrcDir}/Cartridge/CartridgeHeader.cpp
+        ${GbaCoreSrcDir}/Cheats.cpp
         ${GbaCoreSrcDir}/Cpu.cpp
         ${GbaCoreSrcDir}/Dma.cpp
         ${GbaCoreSrcDir}/GbaEmulator.cpp

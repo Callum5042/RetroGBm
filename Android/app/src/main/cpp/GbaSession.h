@@ -55,6 +55,10 @@ public:
     // so 0.5 runs twice as fast.
     void SetFrameTimeMultiplier(float multiplier) { m_FrameTimeMultiplier = multiplier; }
 
+    // GameShark and Action Replay cheats. They lock themselves, so the UI
+    // thread can change them while the game runs.
+    Gba::CheatEngine& Cheats() { return m_Emulator.Cheats(); }
+
     const std::string& Title() const { return m_Title; }
     std::vector<uint32_t> Pixels() const;
 

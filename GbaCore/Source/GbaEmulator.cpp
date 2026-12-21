@@ -89,6 +89,7 @@ namespace Gba
 
 		m_RomChecksum = ChecksumOf(rom);
 		m_Bus.LoadRom(std::move(rom));
+		m_Cheats.ForgetRomPatches();
 		Restart();
 		return true;
 	}
@@ -259,7 +260,59 @@ namespace Gba
 		{
 			if (!Tick()) return false;
 		}
+		ApplyCheats();
 		return true;
+	}
+
+	void GbaEmulator::ApplyCheats()
+	{
+		// Cheats reach memory as the CPU's loads and stores do, but keep off
+		// EEPROM, which reads move on, and don't store to the cartridge, where
+		// the clock's port is.
+		class BusMemory : public CheatMemory
+		{
+		public:
+			explicit BusMemory(Bus& bus) : m_Bus(bus) {}
+
+			std::optional<uint32_t> Read(uint32_t address, int width) override
+			{
+				if ((address >> 24) == 0x0D) return std::nullopt;
+				switch (width)
+				{
+					case 1: return m_Bus.ReadByte(address);
+					case 2: return m_Bus.ReadHalfword(address & ~1u);
+					default: return m_Bus.ReadWord(address & ~3u);
+				}
+			}
+
+			void Write(uint32_t address, int width, uint32_t value) override
+			{
+				if (IsCartridge(address)) return;
+				switch (width)
+				{
+					case 1: m_Bus.WriteByte(address, static_cast<uint8_t>(value)); break;
+					case 2: m_Bus.WriteHalfword(address & ~1u, static_cast<uint16_t>(value)); break;
+					default: m_Bus.WriteWord(address & ~3u, value); break;
+				}
+			}
+
+			std::optional<uint16_t> PatchRom(uint32_t address, uint16_t value) override
+			{
+				return m_Bus.PatchRom((address - RomBase) & 0x01FFFFFF, value);
+			}
+
+		private:
+			static bool IsCartridge(uint32_t address)
+			{
+				const uint32_t region = address >> 24;
+				return region >= 0x08 && region <= 0x0D;
+			}
+
+			Bus& m_Bus;
+		};
+
+		BusMemory memory(m_Bus);
+		m_Cheats.Apply(memory);
 	}
 
 	void GbaEmulator::SaveState(std::ostream& out) const

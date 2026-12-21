@@ -32,6 +32,9 @@ namespace Gba
 		const DmaChannel& Dma(int index) const { return m_Dma.at(index); }
 		void LoadRom(std::vector<uint8_t> rom);
 		bool HasRom() const { return !m_Rom.empty(); }
+		// Change a halfword of the ROM, for cheats. Returns what it held, or
+		// nullopt past the end of the ROM.
+		std::optional<uint16_t> PatchRom(uint32_t offset, uint16_t value);
 		void Reset();
 		// Advance the hardware clocked alongside the CPU. The cycles are held
 		// back until something that can be seen happens: HBlank, the end of a

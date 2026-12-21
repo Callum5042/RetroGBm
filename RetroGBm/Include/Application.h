@@ -35,6 +35,7 @@
 #include <GbaCore/GbaEmulator.h>
 
 class CgbEmulator;
+struct CheatCode;
 
 class Application
 {
@@ -69,6 +70,16 @@ public:
 	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
 	bool IsGbaPaused() const { return m_GbaPaused; }
 	void StopEmulator();
+
+	// The running game's cheats, on the Game Boy or the GBA core. They lock,
+	// so the UI thread can change them while the game runs.
+	std::vector<CheatCode> GetCheats() const;
+	void AddCheat(const CheatCode& cheat);
+	bool UpdateCheat(size_t index, const std::string& name, const std::vector<std::string>& code);
+	bool RemoveCheat(size_t index);
+	bool SetCheatEnabled(size_t index, bool enabled);
+	// The keys the GBA cheat at index decodes with, left by DEADFACE codes in the cheats before it
+	Gba::CheatSeeds GbaCheatSeedsBefore(size_t index) const;
 
 	void CreateTileWindow();
 	void CloseTileWindow();
@@ -198,6 +209,8 @@ private:
 	std::filesystem::path m_GbaSavePath;
 	// Write the GBA save file if the game has changed its save memory.
 	void WriteGbaSave();
+	// Keep the GBA game's cheats in the profile, as the Game Boy's are kept when it stops.
+	void SaveGbaCheats();
 	std::thread m_EmulatorThread;
 
 	// Input

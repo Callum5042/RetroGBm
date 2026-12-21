@@ -140,13 +140,20 @@ class EmulatorWrapper {
         if (isGba) gbaRestart(gbaPtr) else restart(emulatorPtr)
     }
 
-    // GBA games have no cheats yet
     fun getCheatCodes(): Array<CheatCode> {
-        return if (isGba) emptyArray() else getCheatCodes(emulatorPtr)
+        return if (isGba) gbaGetCheatCodes(gbaPtr) else getCheatCodes(emulatorPtr)
     }
 
     fun setCheatCodes(codes: Array<CheatCode>) {
-        if (!isGba) setCheatCodes(emulatorPtr, codes)
+        if (isGba) gbaSetCheatCodes(gbaPtr, codes) else setCheatCodes(emulatorPtr, codes)
+    }
+
+    // GBA only: why the codes, one per line, can't be used, or null when they
+    // can. index is where the cheat sits in the list, or the list's size for a
+    // new one, as the cheats before it can change how its codes decode.
+    fun validateCheatCodes(code: String, index: Int): String? {
+        if (!isGba) return null
+        return gbaValidateCheatCodes(gbaPtr, code, index).ifEmpty { null }
     }
 
     fun linkCableData(data: Byte) {
@@ -195,6 +202,9 @@ class EmulatorWrapper {
     private external fun gbaRestart(gbaPtr: Long)
     private external fun gbaSetRewinding(gbaPtr: Long, rewinding: Boolean)
     private external fun gbaSaveState(gbaPtr: Long, path: String)
+    private external fun gbaGetCheatCodes(gbaPtr: Long): Array<CheatCode>
+    private external fun gbaSetCheatCodes(gbaPtr: Long, codes: Array<CheatCode>)
+    private external fun gbaValidateCheatCodes(gbaPtr: Long, code: String, index: Int): String
     private external fun gbaLoadState(gbaPtr: Long, path: String)
     private external fun gbaSetAudioEnabled(gbaPtr: Long, enabled: Boolean)
     private external fun gbaPressButton(gbaPtr: Long, button: Int, pressed: Boolean)
