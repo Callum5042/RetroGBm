@@ -13,7 +13,9 @@ data class ProfileGameData(
     var checksum: String,
     var lastPlayed: Date?,
     var totalPlayTimeMinutes: Int,
-    var cheats: MutableList<ProfileCheatCode>? = mutableListOf()
+    var cheats: MutableList<ProfileCheatCode>? = mutableListOf(),
+    // Older profiles don't have it, so Gson leaves it false
+    var favourite: Boolean = false
 )
 
 // Shared between devices, so it only holds play stats and cheats. Device settings are in SharedPreferences
