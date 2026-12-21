@@ -17,6 +17,7 @@ struct ProfileGameData
 	std::string filename;
 	std::string lastPlayed;
 	int totalPlayTimeMinutes = 0;
+	bool favourite = false;
 	std::vector<ProfileCheats> cheats;
 };
 

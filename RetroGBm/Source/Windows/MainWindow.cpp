@@ -30,9 +30,80 @@
 #include <CommCtrl.h>
 #include <windowsx.h>
 #include <shellapi.h>
+#include <algorithm>
+#include <cmath>
+#include <objidl.h>
+#include <gdiplus.h>
+
+#pragma comment(lib, "gdiplus.lib")
 
 namespace
 {
+	// An image list holding one small gold star, drawn smooth so it needs no image file
+	HIMAGELIST CreateFavouriteImageList()
+	{
+		const int size = GetSystemMetrics(SM_CXSMICON);
+		HIMAGELIST list = ImageList_Create(size, size, ILC_COLOR32, 1, 0);
+
+		// Top-down 32-bit DIB so GDI+ can draw straight into its pixels
+		BITMAPINFO info = {};
+		info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+		info.bmiHeader.biWidth = size;
+		info.bmiHeader.biHeight = -size;
+		info.bmiHeader.biPlanes = 1;
+		info.bmiHeader.biBitCount = 32;
+		info.bmiHeader.biCompression = BI_RGB;
+
+		void* bits = nullptr;
+		HBITMAP bitmap = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+		if (bitmap == NULL)
+		{
+			return list;
+		}
+
+		ULONG_PTR token = 0;
+		Gdiplus::GdiplusStartupInput input;
+		if (Gdiplus::GdiplusStartup(&token, &input, NULL) == Gdiplus::Ok)
+		{
+			{
+				// Premultiplied alpha, which the image list expects for 32-bit images
+				Gdiplus::Bitmap canvas(size, size, size * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(bits));
+				Gdiplus::Graphics graphics(&canvas);
+				graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+				graphics.Clear(Gdiplus::Color(0, 0, 0, 0));
+
+				// Five points, alternating between the outer and inner radius
+				const float centre_x = size / 2.0f;
+				const float centre_y = size / 2.0f + size * 0.05f;
+				const float outer = size * 0.48f;
+				const float inner = outer * 0.42f;
+				const float pi = 3.14159265f;
+
+				Gdiplus::PointF points[10];
+				for (int i = 0; i < 10; ++i)
+				{
+					const float radius = (i % 2 == 0) ? outer : inner;
+					const float angle = -pi / 2.0f + i * pi / 5.0f;
+					points[i] = Gdiplus::PointF(centre_x + radius * std::cos(angle), centre_y + radius * std::sin(angle));
+				}
+
+				Gdiplus::SolidBrush fill(Gdiplus::Color(255, 255, 193, 7));
+				graphics.FillPolygon(&fill, points, 10);
+
+				// A darker edge so the star stands out on a white or highlighted row
+				Gdiplus::Pen edge(Gdiplus::Color(255, 196, 132, 0), 1.0f);
+				edge.SetLineJoin(Gdiplus::LineJoinRound);
+				graphics.DrawPolygon(&edge, points, 10);
+			}
+
+			Gdiplus::GdiplusShutdown(token);
+		}
+
+		ImageList_Add(list, bitmap, NULL);
+		DeleteObject(bitmap);
+		return list;
+	}
+
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		MainWindow* window = nullptr;
@@ -843,9 +914,13 @@ void MainWindow::ShowRomListContextMenu(LPARAM lParam)
 		ListView_SetItemState(m_ListHwnd, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
 	}
 
+	const bool favourite = m_Application->IsFavourite(GetRomListItemPath(row));
+
 	HMENU menu = CreatePopupMenu();
 	AppendMenuW(menu, MF_STRING, m_ListMenuPlay, L"Play");
 	AppendMenuW(menu, MF_STRING, m_ListMenuOpenLocation, L"Open file location");
+	AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+	AppendMenuW(menu, MF_STRING | (favourite ? MF_CHECKED : MF_UNCHECKED), m_ListMenuFavourite, L"Favourite");
 	AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
 	AppendMenuW(menu, MF_STRING, m_ListMenuProperties, L"Properties\tAlt+Enter");
 	SetMenuDefaultItem(menu, m_ListMenuPlay, FALSE);
@@ -876,6 +951,35 @@ void MainWindow::ShowRomListContextMenu(LPARAM lParam)
 		case m_ListMenuProperties:
 			m_Application->ShowPropertiesWindow(GetRomListItemPath(row));
 			break;
+		case m_ListMenuFavourite:
+		{
+			// The game moves when the list re-sorts, so select it again where it lands
+			const std::filesystem::path path = GetRomListItemPath(row);
+			m_Application->ToggleFavourite(path);
+			RefreshRomList();
+			SelectRomListItem(path.filename().wstring());
+			break;
+		}
+	}
+}
+
+void MainWindow::SelectRomListItem(const std::wstring& filename)
+{
+	if (m_ListHwnd == NULL)
+	{
+		return;
+	}
+
+	LVFINDINFOW find = {};
+	find.flags = LVFI_STRING;
+	find.psz = filename.c_str();
+
+	int row = ListView_FindItem(m_ListHwnd, -1, &find);
+	if (row != -1)
+	{
+		ListView_SetItemState(m_ListHwnd, row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+		ListView_EnsureVisible(m_ListHwnd, row, FALSE);
+		SetFocus(m_ListHwnd);
 	}
 }
 
@@ -1517,10 +1621,15 @@ void MainWindow::CreateRomListWindow()
 		lvCol.cx = 200;
 		ListView_InsertColumn(m_ListHwnd, 2, &lvCol);
 
-		// Add sample items
-		std::vector<std::wstring> titles;
-		std::vector<std::wstring> times;
-		std::vector<std::wstring> history;
+		// One row per ROM, sorted with favourites first and then by name
+		struct RomRow
+		{
+			std::wstring title;
+			std::wstring time_played;
+			std::wstring last_played;
+			bool favourite = false;
+		};
+		std::vector<RomRow> rows;
 
 		// Stop at the first error, such as the folder going away, rather than throwing
 		const std::filesystem::directory_iterator end;
@@ -1530,7 +1639,8 @@ void MainWindow::CreateRomListWindow()
 			const std::wstring extension = entry.path().extension().wstring();
 			if (_wcsicmp(extension.c_str(), L".gb") == 0 || _wcsicmp(extension.c_str(), L".gbc") == 0 || (FeatureFlags::GameBoyAdvance && _wcsicmp(extension.c_str(), L".gba") == 0))
 			{
-				titles.push_back(entry.path().filename().wstring());
+				RomRow row;
+				row.title = entry.path().filename().wstring();
 
 				std::wstring total_time_played = L"No time played";
 				std::wstring last_played = L"Never played";
@@ -1539,6 +1649,14 @@ void MainWindow::CreateRomListWindow()
 				{
 					if (entry.path().filename() == gameData.filename)
 					{
+						row.favourite = gameData.favourite;
+
+						// Favouriting a game that has never been played gives it an entry with no play stats
+						if (gameData.lastPlayed.empty())
+						{
+							continue;
+						}
+
 						// Total Play Time
 						int time_played = gameData.totalPlayTimeMinutes;
 						if (time_played >= 120)
@@ -1579,21 +1697,36 @@ void MainWindow::CreateRomListWindow()
 					}
 				}
 
-				times.push_back(total_time_played);
-				history.push_back(last_played);
+				row.time_played = total_time_played;
+				row.last_played = last_played;
+				rows.push_back(row);
 			}
 		}
 
-		for (int i = 0; i < titles.size(); ++i)
+		std::sort(rows.begin(), rows.end(), [](const RomRow& a, const RomRow& b)
+		{
+			if (a.favourite != b.favourite)
+			{
+				return a.favourite;
+			}
+
+			return lstrcmpiW(a.title.c_str(), b.title.c_str()) < 0;
+		});
+
+		// Favourites show a star before the title. The list destroys the image list with itself
+		ListView_SetImageList(m_ListHwnd, CreateFavouriteImageList(), LVSIL_SMALL);
+
+		for (int i = 0; i < rows.size(); ++i)
 		{
 			LVITEM lvItem = { 0 };
-			lvItem.mask = LVIF_TEXT;
+			lvItem.mask = LVIF_TEXT | LVIF_IMAGE;
 			lvItem.iItem = i;
-			lvItem.pszText = (LPWSTR)titles[i].c_str();
+			lvItem.iImage = rows[i].favourite ? 0 : I_IMAGENONE;
+			lvItem.pszText = (LPWSTR)rows[i].title.c_str();
 			ListView_InsertItem(m_ListHwnd, &lvItem);
 
-			ListView_SetItemText(m_ListHwnd, i, 1, (LPWSTR)times[i].c_str());
-			ListView_SetItemText(m_ListHwnd, i, 2, (LPWSTR)history[i].c_str());
+			ListView_SetItemText(m_ListHwnd, i, 1, (LPWSTR)rows[i].time_played.c_str());
+			ListView_SetItemText(m_ListHwnd, i, 2, (LPWSTR)rows[i].last_played.c_str());
 		}
 
 		ListView_SetExtendedListViewStyle(m_ListHwnd, LVS_EX_FULLROWSELECT);

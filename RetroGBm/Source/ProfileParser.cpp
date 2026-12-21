@@ -24,6 +24,7 @@ void to_json(nlohmann::json& j, const ProfileGameData& p)
 		{"fileName", p.filename},
 		{"lastPlayed", p.lastPlayed},
 		{"totalPlayTimeMinutes", p.totalPlayTimeMinutes},
+		{"favourite", p.favourite},
 		{"cheats", p.cheats}
 	};
 }
@@ -83,6 +84,9 @@ ProfileData ParseProfile(const std::filesystem::path& path)
 			if (game.contains("fileName")) profileData.filename = game["fileName"].get<std::string>();
 			if (game.contains("lastPlayed")) profileData.lastPlayed = game["lastPlayed"].get<std::string>();
 			if (game.contains("totalPlayTimeMinutes")) profileData.totalPlayTimeMinutes = game["totalPlayTimeMinutes"].get<int>();
+
+			// Older profiles don't have "favourite", so those games load as not favourites
+			if (game.contains("favourite") && game["favourite"].is_boolean()) profileData.favourite = game["favourite"].get<bool>();
 
 			// Older profiles can hold blank entries, which match no game. Drop them so they are not saved again
 			if (profileData.checksum.empty() && profileData.filename.empty())

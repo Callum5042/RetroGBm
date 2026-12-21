@@ -294,7 +294,8 @@ std::pair<std::wstring, std::wstring> PropertiesWindow::PlayHistory() const
 	// Matched by file name like the ROM list
 	for (const auto& game : m_Application->ProfileDataList.gameData)
 	{
-		if (!m_RomPath.empty() && m_RomPath.filename() == std::filesystem::path(game.filename))
+		// A favourite that has never been played has an entry but no play stats
+		if (!m_RomPath.empty() && m_RomPath.filename() == std::filesystem::path(game.filename) && !game.lastPlayed.empty())
 		{
 			return { FormatLastPlayed(game.lastPlayed), FormatTimePlayed(game.totalPlayTimeMinutes) };
 		}
