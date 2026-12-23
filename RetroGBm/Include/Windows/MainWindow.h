@@ -26,6 +26,9 @@ public:
 	void Create(const std::string& title, int width, int height);
 	void Update();
 
+	// Opens a ROM passed to the app, or says so when it isn't there
+	void OpenRom(const std::filesystem::path& path);
+
 	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 	inline HWND GetHwnd() { return m_RenderHwnd; }
 	inline HWND GetFrameHwnd() { return m_Hwnd; }

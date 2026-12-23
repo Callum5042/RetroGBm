@@ -205,7 +205,7 @@ Application::~Application()
 {
 }
 
-int Application::Start()
+int Application::Start(const std::filesystem::path& rom)
 {
 	try
 	{
@@ -213,7 +213,7 @@ int Application::Start()
 		Logger::Info("RetroGBm starting");
 
 		Init();
-		Run();
+		Run(rom);
 	}
 	catch (const std::exception& e)
 	{
@@ -687,9 +687,14 @@ void Application::StopEmulator()
 	SaveProfile("profile.json", ProfileDataList);
 }
 
-void Application::Run()
+void Application::Run(const std::filesystem::path& rom)
 {
 	m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
+
+	if (!rom.empty())
+	{
+		m_MainWindow->OpenRom(rom);
+	}
 
 	// UI runs on main thread
 	while (m_Running)

@@ -1004,6 +1004,19 @@ void MainWindow::RefreshRomList()
 	this->CreateRomListWindow();
 }
 
+void MainWindow::OpenRom(const std::filesystem::path& path)
+{
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(path, error))
+	{
+		const std::wstring message = L"Could not find the ROM. Check that the file still exists.\n\n" + path.wstring();
+		MessageBoxW(m_Hwnd, message.c_str(), L"Open ROM", MB_OK | MB_ICONERROR);
+		return;
+	}
+
+	LoadRom(Utilities::ConvertToString(path.wstring()));
+}
+
 void MainWindow::LoadRom(const std::string& path)
 {
 	const bool gba = _wcsicmp(std::filesystem::path(path).extension().c_str(), L".gba") == 0;

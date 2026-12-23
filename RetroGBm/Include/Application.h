@@ -45,7 +45,8 @@ public:
 
 	static Application* Instance;
 
-	int Start();
+	// Opens the ROM once the window is up, unless the path is empty
+	int Start(const std::filesystem::path& rom);
 
 	inline CgbEmulator* GetEmulator() { return m_Emulator.get(); }
 	inline Render::RenderDevice* GetRenderDevice() { return m_RenderDevice.get(); }
@@ -151,7 +152,7 @@ public:
 
 private:
 	void Init();
-	void Run();
+	void Run(const std::filesystem::path& rom);
 	std::atomic_bool m_Running = true;
 
 	// Main window
