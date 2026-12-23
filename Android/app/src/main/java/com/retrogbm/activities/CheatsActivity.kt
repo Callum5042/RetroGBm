@@ -287,7 +287,7 @@ class CheatsActivity : ComponentActivity() {
                         actionIconContentColor = Color.White,
                     ),
                     title = {
-                        Text("RetroGBm")
+                        Text("Cheats")
                     },
                     navigationIcon = {
                         IconButton(onClick = {
@@ -295,7 +295,7 @@ class CheatsActivity : ComponentActivity() {
                         }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Localized description"
+                                contentDescription = stringResource(id = R.string.back)
                             )
                         }
                     },
@@ -305,7 +305,7 @@ class CheatsActivity : ComponentActivity() {
                         }) {
                             Icon(
                                 imageVector = Icons.Filled.Add,
-                                contentDescription = stringResource(id = R.string.quick_save)
+                                contentDescription = "Add cheat"
                             )
                         }
                     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -201,15 +202,36 @@ class SaveStateActivity : ComponentActivity() {
 
 data class SaveStateData(val slot: String, val dateModified: String, val timePlayed: String, val type: SaveStateType)
 
+// Not allowed in a file name on Android or Windows, as each save state is a file named after it
+private const val InvalidNameCharacters = "/\\:*?\"<>|"
+
+// Why a save state can't have this name, or null when it can. takenNames are the other save states
+private fun getNameError(name: String, takenNames: List<String>): String? = when {
+    name.isEmpty() -> "Enter a name"
+    name.length > 50 -> "Use a shorter name"
+    name.any { it in InvalidNameCharacters } || name.startsWith(".") -> "Names can't use $InvalidNameCharacters or start with a dot"
+    // Windows and most phones see these as the same file
+    takenNames.any { it.equals(name, ignoreCase = true) } -> "There is already a save state with this name"
+    else -> null
+}
+
+// "Save 1", or the first number that isn't used yet
+private fun getNewName(takenNames: List<String>): String =
+    generateSequence(1) { it + 1 }.map { "Save $it" }.first { getNameError(it, takenNames) == null }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun InputDialog(
     title: String,
     value: String,
+    takenNames: List<String>,
+    confirmText: String,
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var text by remember { mutableStateOf(value) }
+    val name = text.trim()
+    val error = getNameError(name, takenNames)
 
     Dialog(onDismissRequest = {
         onDismiss()
@@ -231,7 +253,9 @@ fun InputDialog(
                     value = text,
                     onValueChange = { text = it },
                     label = { Text("Name") },
-                    singleLine = true
+                    singleLine = true,
+                    isError = error != null,
+                    supportingText = error?.let { { Text(it) } }
                 )
 
                 Row(
@@ -246,10 +270,11 @@ fun InputDialog(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    Button(onClick = {
-                        onConfirm(text)
-                    }) {
-                        Text("OK")
+                    Button(
+                        enabled = error == null,
+                        onClick = { onConfirm(name) }
+                    ) {
+                        Text(confirmText)
                     }
                 }
             }
@@ -260,7 +285,7 @@ fun InputDialog(
 @Composable
 fun NoSaveStatesFound(saveStateType: SaveStateType) {
     val text = when (saveStateType) {
-        SaveStateType.Save -> "No save states for this game yet\nTap + to add a slot"
+        SaveStateType.Save -> "No save states for this game yet\nTap + to save one"
         else -> "No save states for this game yet"
     }
 
@@ -293,7 +318,6 @@ fun Content(
     val context = LocalContext.current as? Activity
 
     var showDialog by remember { mutableStateOf(false) }
-    var userInput by remember { mutableStateOf("") }
 
     Scaffold(
         topBar = {
@@ -305,7 +329,7 @@ fun Content(
                     actionIconContentColor = Color.White,
                 ),
                 title = {
-                    Text("RetroGBm")
+                    Text(stringResource(id = if (saveStateType == SaveStateType.Save) R.string.save_state else R.string.load_state))
                 },
                 navigationIcon = {
                     IconButton(onClick = {
@@ -313,18 +337,18 @@ fun Content(
                     }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Localized description"
+                            contentDescription = stringResource(id = R.string.back)
                         )
                     }
                 },
                 actions = {
-                    IconButton(enabled = saveStateType == SaveStateType.Save, onClick = {
-                        showDialog = true
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = stringResource(id = R.string.quick_save)
-                        )
+                    if (saveStateType == SaveStateType.Save) {
+                        IconButton(onClick = { showDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.Add,
+                                contentDescription = "New save state"
+                            )
+                        }
                     }
                 }
             )
@@ -341,12 +365,13 @@ fun Content(
                 modifier = Modifier
                     .fillMaxSize()
             ) {
-                items(count = saveStates.size) { index ->
-                    val item = saveStates[index]
+                // By name, so an open dialog stays with its save state when another is deleted
+                items(items = saveStates, key = { it.slot }) { item ->
                     SaveStateSlotCard(
                         SaveStateData(item.slot, item.dateModified, item.timePlayed, saveStateType),
+                        takenNames = saveStates.map { it.slot } - item.slot,
                         onUpdate = { oldPath, path ->
-                            saveStates[index] = saveStates[index].copy(slot = path)
+                            saveStates[saveStates.indexOf(item)] = item.copy(slot = path)
                             onUpdate(oldPath, path)
                         },
                         onDelete = {
@@ -363,20 +388,16 @@ fun Content(
             }
 
             if (showDialog) {
+                val names = saveStates.map { it.slot }
                 InputDialog(
-                    title = "Add SaveState Slot",
-                    value = "",
+                    title = "New Save State",
+                    value = getNewName(names),
+                    takenNames = names,
+                    confirmText = "Save",
                     onDismiss = { showDialog = false },
-                    onConfirm = {
+                    onConfirm = { name ->
                         showDialog = false
-
-                        saveStates.add(
-                            SaveStateData(
-                            slot = it,
-                            "Never Played",
-                            "No Time Played",
-                            saveStateType)
-                        )
+                        context?.finishWithSlot(name, SaveStateType.Save)
                     }
                 )
             }
@@ -384,9 +405,19 @@ fun Content(
     }
 }
 
+// Goes back to the game, which saves to the slot or loads from it
+private fun Activity.finishWithSlot(slot: String, type: SaveStateType) {
+    val resultIntent = Intent().apply {
+        putExtra("Slot", slot)
+        putExtra("StateType", type)
+    }
+    setResult(Activity.RESULT_OK, resultIntent)
+    finish()
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun SaveStateSlotCard(data: SaveStateData, onUpdate: (oldPath: String, path: String) -> Unit, onDelete: (path: String) -> Unit) {
+fun SaveStateSlotCard(data: SaveStateData, takenNames: List<String>, onUpdate: (oldPath: String, path: String) -> Unit, onDelete: (path: String) -> Unit) {
     val context = LocalContext.current as? Activity
     val titleColor = MaterialTheme.colorScheme.onSurface
     val subtitleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
@@ -401,8 +432,10 @@ fun SaveStateSlotCard(data: SaveStateData, onUpdate: (oldPath: String, path: Str
 
     if (showUpdateDialog) {
         InputDialog(
-            title = "Update SaveState Slot",
+            title = "Rename Save State",
             value = title,
+            takenNames = takenNames,
+            confirmText = "Rename",
             onDismiss = { showUpdateDialog = false },
             onConfirm = {
                 showUpdateDialog = false
@@ -421,13 +454,14 @@ fun SaveStateSlotCard(data: SaveStateData, onUpdate: (oldPath: String, path: Str
 //            },
             title = { Text("Delete Save State") },
             text = {
-                Text("This action is irreversible and cannot be undone.")
+                Text("\"$title\" will be deleted. This can't be undone.")
             },
             confirmButton = {
                 TextButton(onClick = {
+                    showDeleteDialog = false
                     onDelete(title)
                 }) {
-                    Text("Confirm")
+                    Text("Delete")
                 }
             },
             dismissButton = {
@@ -449,12 +483,7 @@ fun SaveStateSlotCard(data: SaveStateData, onUpdate: (oldPath: String, path: Str
                 .padding(horizontal = 0.dp)
                 .combinedClickable(
                     onClick = {
-                        val resultIntent = Intent().apply {
-                            putExtra("Slot", data.slot)
-                            putExtra("StateType", data.type)
-                        }
-                        context?.setResult(Activity.RESULT_OK, resultIntent)
-                        context?.finish()
+                        context?.finishWithSlot(data.slot, data.type)
                     },
                     onLongClick = {
                         showContextMenu = true
@@ -500,7 +529,7 @@ fun SaveStateSlotCard(data: SaveStateData, onUpdate: (oldPath: String, path: Str
                         .align(Alignment.BottomEnd)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Update") },
+                        text = { Text("Rename") },
                         leadingIcon = { Icon(Icons.Filled.Edit, null) },
                         onClick = {
                             showContextMenu = false

@@ -34,8 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import com.retrogbm.R
 import com.retrogbm.describe
 import com.retrogbm.composables.CustomPopup
 import com.retrogbm.composables.OptionsCard
@@ -77,7 +79,7 @@ fun Content() {
                     actionIconContentColor = Color.White,
                 ),
                 title = {
-                    Text("RetroGBm")
+                    Text(stringResource(id = R.string.settings))
                 },
                 navigationIcon = {
                     IconButton(onClick = {
@@ -85,7 +87,7 @@ fun Content() {
                     }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Localized description"
+                            contentDescription = stringResource(id = R.string.back)
                         )
                     }
                 }

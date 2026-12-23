@@ -216,9 +216,6 @@ class EmulatorActivity : ComponentActivity() {
                                     stateType,
                                     context
                                 )
-
-                                val toastText = if (stateType == SaveStateType.Save) "State Saved" else "State Loaded"
-                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
                             }
                         }
 
@@ -238,8 +235,6 @@ class EmulatorActivity : ComponentActivity() {
                                     SaveStateType.Save,
                                     context
                                 )
-
-                                Toast.makeText(context, "State Saved", Toast.LENGTH_SHORT).show()
                             },
                             onQuickLoad = {
                                 handleSaveState(
@@ -250,8 +245,6 @@ class EmulatorActivity : ComponentActivity() {
                                     SaveStateType.Load,
                                     context
                                 )
-
-                                Toast.makeText(context, "State Loaded", Toast.LENGTH_SHORT).show()
                             },
                             onEmulationSpeed = {
 
@@ -649,6 +642,12 @@ class EmulatorActivity : ComponentActivity() {
             Log.i("SaveState", "Created folder $saveStateFolder")
         }
 
+        // Only Quick Load gets here, as the Load State screen lists the ones there are
+        if (stateType == SaveStateType.Load && !File(saveStatePath).exists()) {
+            Toast.makeText(context, "No quick save for this game yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         // Save or load
         try {
             if (stateType == SaveStateType.Save) {
@@ -658,12 +657,15 @@ class EmulatorActivity : ComponentActivity() {
                 emulator.loadState(saveStatePath)
                 Log.i("SaveState", "State loaded from $saveStatePath")
             }
+
+            Toast.makeText(context, if (stateType == SaveStateType.Save) "State Saved" else "State Loaded", Toast.LENGTH_SHORT).show()
         }
         catch (ex: Exception) {
             val builder = AlertDialog.Builder(context)
             builder
                 .setMessage(ex.message)
-                .setTitle("Error")
+                .setTitle(if (stateType == SaveStateType.Save) "Couldn't save" else "Couldn't load")
+                .setPositiveButton("OK", null)
 
             val dialog = builder.create()
             dialog.show()
