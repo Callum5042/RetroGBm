@@ -104,6 +104,12 @@ namespace
 		return list;
 	}
 
+	// "1 minute", "5 minutes"
+	std::wstring CountOf(int64_t count, const std::wstring& unit)
+	{
+		return std::to_wstring(count) + L" " + unit + (count == 1 ? L"" : L"s");
+	}
+
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		MainWindow* window = nullptr;
@@ -250,9 +256,14 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 		case WM_CLOSE:
 		{
-			if (m_Application->GetEmulator()->IsRunning())
+			CgbEmulator* emulator = m_Application->GetEmulator();
+			const bool gba = m_Application->HasGbaRom();
+			if (gba || emulator->IsRunning())
 			{
-				m_Application->GetEmulator()->Pause(true);
+				// Hold the game while asking, and put it back as it was if the answer is no
+				auto pause = [&](bool paused) { gba ? m_Application->SetGbaPaused(paused) : emulator->Pause(paused); };
+				const bool was_paused = gba ? m_Application->IsGbaPaused() : emulator->IsPaused();
+				pause(true);
 
 				int result = MessageBox(m_Hwnd, L"Do you want to exit the emulator?", L"Exit Emulator", MB_OKCANCEL | MB_ICONQUESTION);
 				if (result == IDOK)
@@ -261,7 +272,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				}
 				else
 				{
-					m_Application->GetEmulator()->Pause(false);
+					pause(was_paused);
 				}
 			}
 			else
@@ -458,7 +469,8 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			RestartEmulation();
 			break;
 		case m_MenuFileExitId:
-			PostQuitMessage(0);
+			// Asks first during a game, like the window's X
+			SendMessageW(m_Hwnd, WM_CLOSE, 0, 0);
 			break;
 
 			// Emulation Menu
@@ -1191,18 +1203,24 @@ std::wstring MainWindow::GetSaveStateDetails(const std::filesystem::path& savest
 	std::wstringstream ss;
 	ss << date_modified_str << " - ";
 
-	// Hours
-	if (duration_in_hours.count() != 0)
+	// Hours and minutes
+	const auto hours = duration_in_hours.count();
+	const auto minutes = duration_in_minutes.count();
+	if (hours == 0 && minutes == 0)
 	{
-		ss << duration_in_hours.count() << " hours";
-		if (duration_in_minutes.count() != 0)
-		{
-			ss << " " << duration_in_minutes.count() << " minutes";
-		}
+		ss << L"Less than a minute";
 	}
 	else
 	{
-		ss << duration_in_minutes.count() << " minutes";
+		if (hours != 0)
+		{
+			ss << CountOf(hours, L"hour") << (minutes != 0 ? L" " : L"");
+		}
+
+		if (minutes != 0)
+		{
+			ss << CountOf(minutes, L"minute");
+		}
 	}
 
 	return ss.str();
@@ -1231,7 +1249,7 @@ bool MainWindow::OpenFileDialog(std::string* filepath)
 	// Show the Open dialog box
 	const COMDLG_FILTERSPEC filters[] =
 	{
-		{ L"Gameboy ROM", FeatureFlags::GameBoyAdvance ? L"*.gb;*.gbc;*.gba" : L"*.gb;*.gbc" },
+		{ L"Game Boy ROM", FeatureFlags::GameBoyAdvance ? L"*.gb;*.gbc;*.gba" : L"*.gb;*.gbc" },
 		{ L"All Files",L"*.*" }
 	};
 
@@ -1295,7 +1313,7 @@ bool MainWindow::OpenFileDialogRomDirectory(std::string* filepath)
 	hr = file_open->GetOptions(&dwOptions);
 
 	// Show the Open dialog box
-	file_open->SetTitle(L"Open ROM Directory");
+	file_open->SetTitle(L"Choose ROM Folder");
 	file_open->SetOptions(dwOptions | FOS_PICKFOLDERS);
 
 	hr = file_open->Show(m_Hwnd);
@@ -1526,7 +1544,7 @@ void MainWindow::CreateMenuBar()
 	// File menu
 	m_FileMenuItem = CreateMenu();
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenId, L"Open ROM");
-	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenRomDirectoryId, L"Open ROM Directory");
+	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenRomDirectoryId, L"Choose ROM Folder");
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileRefreshId, L"Refresh");
 	AppendMenuW(m_FileMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileCloseId, L"Close");
@@ -1688,14 +1706,15 @@ void MainWindow::CreateRomListWindow()
 						int time_played = gameData.totalPlayTimeMinutes;
 						if (time_played >= 120)
 						{
-							uint64_t minutes = time_played % 60;
-							uint64_t hours = (time_played - minutes) / 60;
-
-							total_time_played = std::to_wstring(hours) + L" hours " + std::to_wstring(minutes) + L" minutes";
+							total_time_played = CountOf(time_played / 60, L"hour");
+							if (time_played % 60 != 0)
+							{
+								total_time_played += L" " + CountOf(time_played % 60, L"minute");
+							}
 						}
-						else if (time_played > 0 && time_played < 120)
+						else if (time_played > 0)
 						{
-							total_time_played = std::to_wstring(time_played) + L" minutes";
+							total_time_played = CountOf(time_played, L"minute");
 						}
 						else
 						{
@@ -1745,7 +1764,7 @@ void MainWindow::CreateRomListWindow()
 			// An empty list doesn't say what to do next
 			const std::wstring extensions = FeatureFlags::GameBoyAdvance ? L".gb, .gbc or .gba" : L".gb or .gbc";
 			ShowListMessage(L"No games found in:\n" + std::filesystem::absolute(rom_directory, error).wstring()
-				+ L"\n\nAdd " + extensions + L" files there and choose File > Refresh,\nor choose another folder with File > Open ROM Directory.");
+				+ L"\n\nAdd " + extensions + L" files there and choose File > Refresh,\nor choose another folder with File > Choose ROM Folder.");
 			return;
 		}
 
@@ -1801,7 +1820,7 @@ void MainWindow::CreateRomListWindow()
 	else
 	{
 		ShowListMessage(L"ROM folder not found:\n" + std::filesystem::absolute(rom_directory, error).wstring()
-			+ L"\n\nChoose the folder your games are in with File > Open ROM Directory.");
+			+ L"\n\nChoose the folder your games are in with File > Choose ROM Folder.");
 	}
 }
 

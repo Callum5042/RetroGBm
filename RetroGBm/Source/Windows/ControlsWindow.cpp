@@ -1,5 +1,6 @@
 #include "Windows/ControlsWindow.h"
 #include "Application.h"
+#include "FeatureFlags.h"
 
 #include <CommCtrl.h>
 #include <windowsx.h>
@@ -138,6 +139,12 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 	{
 		for (const auto& [button, name] : buttons)
 		{
+			// No game uses L and R until GBA games can be played
+			if (button >= GameBoyButtonCount && !FeatureFlags::GameBoyAdvance)
+			{
+				continue;
+			}
+
 			Row row;
 			row.device = device;
 			row.index = button;

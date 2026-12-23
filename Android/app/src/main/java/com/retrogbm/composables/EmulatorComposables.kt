@@ -38,6 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -70,6 +71,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
@@ -188,17 +191,18 @@ fun EmulatorMenuBar(
                     contentDescription = stringResource(id = R.string.rewind)
                 )
             }
-            // Emulation speed
-            IconButton(onClick = {
-                viewModel.setFastForward(!fastForward, getFastForwardSpeed(activity))
-            }) {
+            // Fast forward, filled in while it is on
+            IconButton(
+                onClick = { viewModel.setFastForward(!fastForward, getFastForwardSpeed(activity)) },
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = if (fastForward) Color.White else Color.Transparent,
+                    contentColor = if (fastForward) Color.Black else Color.White
+                ),
+                modifier = Modifier.semantics { stateDescription = if (fastForward) "On" else "Off" }
+            ) {
                 Icon(
-                    imageVector = if (fastForward) {
-                        Icons.Filled.FastForward
-                    } else {
-                        Icons.Filled.PlayArrow
-                    },
-                    contentDescription = "Emulation Speed"
+                    imageVector = Icons.Filled.FastForward,
+                    contentDescription = stringResource(id = R.string.fast_forward)
                 )
             }
 
@@ -550,34 +554,8 @@ fun EmulatorScreen(innerPadding: PaddingValues, viewModel: EmulatorViewModel = v
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Row(modifier = Modifier.align(Alignment.BottomCenter)) {
-
-                                // Select Button
-                                EmulatorButton(
-                                    painterResource(R.drawable.startselect_button),
-                                    onPress = {
-                                        viewModel.emulator.pressButton(JoyPadButton.Select, true)
-                                    },
-                                    onRelease = {
-                                        viewModel.emulator.pressButton(JoyPadButton.Select, false)
-                                    },
-                                    modifier = Modifier
-                                        .padding(10.dp)
-                                        .size(40.dp)
-                                )
-
-                                // Start Button
-                                EmulatorButton(
-                                    painterResource(R.drawable.startselect_button),
-                                    onPress = {
-                                        viewModel.emulator.pressButton(JoyPadButton.Start, true)
-                                    },
-                                    onRelease = {
-                                        viewModel.emulator.pressButton(JoyPadButton.Start, false)
-                                    },
-                                    modifier = Modifier
-                                        .padding(10.dp)
-                                        .size(40.dp)
-                                )
+                                StartSelectButton("Select", JoyPadButton.Select)
+                                StartSelectButton("Start", JoyPadButton.Start)
                             }
                         }
                     }
@@ -766,34 +744,8 @@ fun EmulatorControlsPortrait(viewModel: EmulatorViewModel = viewModel()) {
             modifier = Modifier.fillMaxSize()
         ) {
             Row(modifier = Modifier.align(Alignment.BottomCenter)) {
-
-                // Select Button
-                EmulatorButton(
-                    painterResource(R.drawable.startselect_button),
-                    onPress = {
-                        viewModel.emulator.pressButton(JoyPadButton.Select, true)
-                    },
-                    onRelease = {
-                        viewModel.emulator.pressButton(JoyPadButton.Select, false)
-                    },
-                    modifier = Modifier
-                        .padding(10.dp)
-                        .size(40.dp)
-                )
-
-                // Start Button
-                EmulatorButton(
-                    painterResource(R.drawable.startselect_button),
-                    onPress = {
-                        viewModel.emulator.pressButton(JoyPadButton.Start, true)
-                    },
-                    onRelease = {
-                        viewModel.emulator.pressButton(JoyPadButton.Start, false)
-                    },
-                    modifier = Modifier
-                        .padding(10.dp)
-                        .size(40.dp)
-                )
+                StartSelectButton("Select", JoyPadButton.Select)
+                StartSelectButton("Start", JoyPadButton.Start)
             }
         }
     }
@@ -841,6 +793,32 @@ fun EmulatorButton(
                 }
             },
     )
+}
+
+// Start and Select look the same, so each has its name below it, as on a Game Boy
+@Composable
+fun StartSelectButton(
+    label: String,
+    button: JoyPadButton,
+    viewModel: EmulatorViewModel = viewModel()
+) {
+    Column(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        EmulatorButton(
+            painterResource(R.drawable.startselect_button),
+            onPress = { viewModel.emulator.pressButton(button, true) },
+            onRelease = { viewModel.emulator.pressButton(button, false) },
+            modifier = Modifier.size(width = 56.dp, height = 36.dp)
+        )
+
+        Text(
+            text = label,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp
+        )
+    }
 }
 
 // The GBA's L and R buttons: the Start/Select button shape, larger, with its letter on it
