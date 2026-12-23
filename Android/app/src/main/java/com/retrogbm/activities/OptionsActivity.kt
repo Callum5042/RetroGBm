@@ -27,7 +27,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,6 +45,10 @@ import com.retrogbm.composables.OptionsSlider
 import com.retrogbm.composables.OptionsSwitch
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
+import com.retrogbm.utilities.FastForwardSpeeds
+import com.retrogbm.utilities.getFastForwardSpeed
+import com.retrogbm.utilities.setFastForwardSpeed
+import kotlin.math.roundToInt
 
 class OptionsActivity : ComponentActivity() {
 
@@ -106,7 +110,7 @@ fun ListContent() {
     }
 
     var emulationSpeed by remember {
-        mutableFloatStateOf(sharedPreferences.getFloat("emulation_speed", 2.0f))
+        mutableIntStateOf(getFastForwardSpeed(context))
     }
 
     var enableHapticFeedback by remember {
@@ -138,14 +142,14 @@ fun ListContent() {
             title = "Emulation"
         ) {
             OptionsSlider(
-                text = "Set Speed Multiplier x$emulationSpeed",
-                value = emulationSpeed,
-                steps = 8,
-                valueRange = 1f..1.0f,
+                text = "Fast-Forward Speed: ${emulationSpeed}x",
+                value = emulationSpeed.toFloat(),
+                // The stops between the slowest and fastest
+                steps = FastForwardSpeeds.count() - 2,
+                valueRange = FastForwardSpeeds.first.toFloat()..FastForwardSpeeds.last.toFloat(),
                 onValueChanged = { value ->
-                    sharedPreferences.edit {
-                        putFloat("emulation_speed", value)
-                    }
+                    emulationSpeed = value.roundToInt()
+                    setFastForwardSpeed(context, emulationSpeed)
                 }
             )
             OptionsDivider()

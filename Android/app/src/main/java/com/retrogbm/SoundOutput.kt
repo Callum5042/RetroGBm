@@ -26,14 +26,30 @@ class SoundOutput {
     }
 
     fun playBufferedSamples(samples: ByteArray) {
-        if (this.audioOn) {
-            audioTrack.write(samples, 0, samples.size)
+        if (!this.audioOn) {
+            return
         }
+
+        // At normal speed the game waits for the sound, which keeps them together. While fast-forwarding
+        // it must not wait, so what doesn't fit is dropped
+        val mode = if (fastForward) AudioTrack.WRITE_NON_BLOCKING else AudioTrack.WRITE_BLOCKING
+        audioTrack.write(samples, 0, samples.size, mode)
     }
 
     fun toggleAudio(audioOn: Boolean) {
         this.audioOn = audioOn
     }
+
+    // Plays the sound faster too, so it is higher rather than broken up. The phone limits how fast that can be
+    fun setSpeed(speed: Int) {
+        fastForward = speed > 1
+
+        val fastest = 2 * AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC)
+        audioTrack.playbackRate = (sampleRate * speed).coerceAtMost(fastest)
+    }
+
+    @Volatile
+    private var fastForward = false
 
     private var audioOn = true;
 

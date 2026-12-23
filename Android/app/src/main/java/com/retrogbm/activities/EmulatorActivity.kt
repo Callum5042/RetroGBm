@@ -64,6 +64,7 @@ import com.retrogbm.CheatCode
 import com.retrogbm.JoyPadButton
 import com.retrogbm.profile.ProfileCheatCode
 import com.retrogbm.utilities.canPlayRom
+import com.retrogbm.utilities.getFastForwardSpeed
 import com.retrogbm.utilities.getFileName
 import com.retrogbm.utilities.isGbaFile
 import com.retrogbm.utilities.readRom
@@ -384,6 +385,9 @@ class EmulatorActivity : ComponentActivity() {
         super.onResume()
         if (viewModel.game != null) {
             viewModel.emulator.resume()
+
+            // The speed may have been changed in the settings
+            viewModel.setFastForward(viewModel.fastForward.value, getFastForwardSpeed(this))
         }
     }
 

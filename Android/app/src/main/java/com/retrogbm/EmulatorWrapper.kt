@@ -45,6 +45,9 @@ class EmulatorWrapper {
     }
 
     fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true, sgbBorder: Boolean = false) {
+        // The sound output is shared, and the last game may have been fast-forwarding
+        soundOutput.setSpeed(1)
+
         gbaPtr = 0
         emulatorPtr = createEmulator(
             displayOutput.nativePtr,
@@ -103,8 +106,15 @@ class EmulatorWrapper {
         }
     }
 
-    fun setEmulationSpeed(speedMultiplier: Float) {
-        if (isGba) gbaSetFrameTimeMultiplier(gbaPtr, speedMultiplier) else setEmulationSpeedMultiplier(emulatorPtr, speedMultiplier)
+    // How many times faster than normal the game runs. The cores take the time a frame lasts
+    fun setSpeed(speed: Int) {
+        val frameTime = 1.0f / speed
+        if (isGba) {
+            gbaSetFrameTimeMultiplier(gbaPtr, frameTime)
+        } else {
+            soundOutput.setSpeed(speed)
+            setEmulationSpeedMultiplier(emulatorPtr, frameTime)
+        }
     }
 
     // While rewinding, emulation goes back through the last few seconds.

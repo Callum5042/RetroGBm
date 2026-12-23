@@ -96,6 +96,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import com.retrogbm.ui.theme.RetroGBmTheme
+import com.retrogbm.utilities.getFastForwardSpeed
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -124,17 +125,7 @@ fun EmulatorMenuBar(
     val activity = LocalContext.current as EmulatorActivity
     val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
 
-    val sharedPreferences = remember {
-        activity.getSharedPreferences("retrogbm_settings_prefs", Context.MODE_PRIVATE)
-    }
-
-    var emulationSpeed by remember {
-        mutableFloatStateOf(sharedPreferences.getFloat("emulation_speed", 2.0f))
-    }
-
-    var emulationDoubleSpeed by remember {
-        mutableStateOf(false)
-    }
+    val fastForward by viewModel.fastForward.collectAsState()
 
     // The GBA core has no link cable yet, so GBA games don't offer it
     val isGba = viewModel.emulator.isGba
@@ -199,17 +190,10 @@ fun EmulatorMenuBar(
             }
             // Emulation speed
             IconButton(onClick = {
-                val speed = if (emulationDoubleSpeed) {
-                    1.0f
-                } else {
-                    1.0f / emulationSpeed
-                }
-
-                viewModel.emulator.setEmulationSpeed(speed)
-                emulationDoubleSpeed = !emulationDoubleSpeed
+                viewModel.setFastForward(!fastForward, getFastForwardSpeed(activity))
             }) {
                 Icon(
-                    imageVector = if (emulationDoubleSpeed) {
+                    imageVector = if (fastForward) {
                         Icons.Filled.FastForward
                     } else {
                         Icons.Filled.PlayArrow
