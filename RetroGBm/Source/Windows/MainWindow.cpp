@@ -506,32 +506,18 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 		// Options Menu
 		case m_MenuOptionsEnableAudio:
 		{
-			m_Application->SoundOutput->EnableAudio = !m_Application->SoundOutput->EnableAudio;
-
-			if (m_Application->SoundOutput->EnableAudio)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.enable_audio;
+			enabled = !enabled;
+			m_Application->SoundOutput->EnableAudio = enabled;
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsStretchDisplay:
 		{
-			m_StretchDisplay = !m_StretchDisplay;
-
-			if (m_StretchDisplay)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | MF_UNCHECKED);
-			}
+			auto& enabled = m_Application->AppSettings.stretch_display;
+			enabled = !enabled;
 
 			RECT rect;
 			if (GetWindowRect(m_RenderHwnd, &rect))
@@ -539,41 +525,30 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 				int width = (rect.right - rect.left);
 				int height = (rect.bottom - rect.top);
 
-				m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+				m_Application->m_RenderShader->UpdateSize(width, height, enabled);
 			}
 
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsLinearFilter:
 		{
-			m_Application->m_RenderShader->UseLinearFiltering = !m_Application->m_RenderShader->UseLinearFiltering;
-
-			if (m_Application->m_RenderShader->UseLinearFiltering)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.linear_filtering;
+			enabled = !enabled;
+			m_Application->m_RenderShader->UseLinearFiltering = enabled;
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsSkipBootRom:
 		{
-			m_Application->SkipBootRom = !m_Application->SkipBootRom;
-
-			if (m_Application->SkipBootRom)
-			{
-				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.skip_boot_rom;
+			enabled = !enabled;
+			CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
@@ -787,18 +762,17 @@ void MainWindow::ToggleEmulationDoubleSpeed()
 		return;
 	}
 
-	static bool checked = false;
-	checked = !checked;
-	CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
+	m_DoubleSpeed = !m_DoubleSpeed;
+	CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | (m_DoubleSpeed ? MF_CHECKED : MF_UNCHECKED));
 
 	// The Game Boy takes a frame time multiplier, the GBA a speed
 	if (emulator->IsRunning())
 	{
-		emulator->SetEmulationSpeedMultipler(checked ? 0.5f : 1.0f);
+		emulator->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
 
 	// Always set, so a GBA game loaded later runs at the ticked speed
-	m_Application->SetGbaSpeed(checked ? 2.0 : 1.0);
+	m_Application->SetGbaSpeed(m_DoubleSpeed ? 2.0 : 1.0);
 }
 
 void MainWindow::ToggleTileWindowMenuItem(bool checked)
@@ -1049,22 +1023,22 @@ void MainWindow::LoadRom(const std::string& path)
 		return;
 	}
 
-	m_Application->m_RenderShader->UseLinearFiltering = true;
-	m_Application->SoundOutput->EnableAudio = false;
-
 	RECT rect;
 	if (GetWindowRect(m_RenderHwnd, &rect))
 	{
 		int width = (rect.right - rect.left);
 		int height = (rect.bottom - rect.top);
 
-		m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+		m_Application->m_RenderShader->UpdateSize(width, height, m_Application->AppSettings.stretch_display);
 	}
 
 	m_FilePath = path;
 	if (!gba)
 	{
 		m_Application->LoadRom(path);
+
+		// The new game starts at normal speed, so carry on at the ticked one
+		m_Application->GetEmulator()->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
@@ -1451,7 +1425,7 @@ void MainWindow::OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	if (m_MainRenderTarget != nullptr)
 	{
 		m_MainRenderTarget->Resize(render_width, render_height);
-		m_Application->m_RenderShader->UpdateSize(render_width, render_height, m_StretchDisplay);
+		m_Application->m_RenderShader->UpdateSize(render_width, render_height, m_Application->AppSettings.stretch_display);
 	}
 }
 
@@ -1539,7 +1513,7 @@ void MainWindow::CreateMenuBar()
 
 	// Game Boy settings, a submenu of Options
 	m_GameBoyMenuItem = CreateMenu();
-	AppendMenuW(m_GameBoyMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
+	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.skip_boot_rom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
 	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
 	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.sgb_border ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSgbBorder, L"Super Game Boy Borders");
 
@@ -1547,9 +1521,9 @@ void MainWindow::CreateMenuBar()
 	m_OptionsMenuItem = CreateMenu();
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsControls, L"Controls");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsEnableAudio, L"Enable Audio");
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsStretchDisplay, L"Stretch Display");
-	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.enable_audio ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsEnableAudio, L"Enable Audio");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.stretch_display ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsStretchDisplay, L"Stretch Display");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.linear_filtering ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsLinearFilter, L"Linear Filtering");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_GameBoyMenuItem), L"Game Boy");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1798,7 +1772,7 @@ void MainWindow::CreateRenderWindow()
 	m_MainRenderTexture->Create(160, 144);
 
 	// Shader
-	m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+	m_Application->m_RenderShader->UpdateSize(width, height, m_Application->AppSettings.stretch_display);
 
 	m_Application->m_DisplayOutput = std::make_unique<DisplayOutput>(m_MainRenderTexture.get());
 }

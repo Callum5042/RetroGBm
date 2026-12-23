@@ -52,6 +52,10 @@ struct Settings
 	std::string rom_directories = "ROMS";
 	bool dmg_colourisation = true;
 	bool sgb_border = false;
+	bool skip_boot_rom = true;
+	bool enable_audio = true;
+	bool stretch_display = false;
+	bool linear_filtering = true;
 
 	// Keyboard, as virtual key codes. Indexed by button and Hotkey
 	ButtonBindings keyboard_buttons = { 'X', 'Z', VK_RETURN, VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'A', 'S' };

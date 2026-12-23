@@ -247,7 +247,7 @@ void Application::LoadRom(const std::string& file)
 	// The new joypad starts with nothing pressed
 	m_JoypadButtons = {};
 
-	bool enable_bootrom = !SkipBootRom;
+	bool enable_bootrom = !AppSettings.skip_boot_rom;
 	m_Emulator->SetBootRom(enable_bootrom);
 	m_Emulator->SetDmgColourisation(AppSettings.dmg_colourisation);
 	m_Emulator->SetSgbBorderEnabled(AppSettings.sgb_border);
@@ -995,12 +995,14 @@ void Application::Init()
 
 	m_RenderShader = std::make_unique<Render::RenderShader>(m_RenderDevice.get());
 	m_RenderShader->Create();
+	m_RenderShader->UseLinearFiltering = AppSettings.linear_filtering;
 
 	// Create windows
 	CreateMainWindow();
 
 	// Initialize audio
 	SoundOutput = std::make_unique<XAudio2Output>();
+	SoundOutput->EnableAudio = AppSettings.enable_audio;
 
 	// Initialize network
 	m_NetworkOutput = std::make_unique<WinNetworkOutput>();

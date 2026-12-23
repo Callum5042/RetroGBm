@@ -124,6 +124,10 @@ namespace
 		}
 		ReadValue(doc, "dmgColourisation", &settings.dmg_colourisation);
 		ReadValue(doc, "sgbBorder", &settings.sgb_border);
+		ReadValue(doc, "skipBootRom", &settings.skip_boot_rom);
+		ReadValue(doc, "enableAudio", &settings.enable_audio);
+		ReadValue(doc, "stretchDisplay", &settings.stretch_display);
+		ReadValue(doc, "linearFiltering", &settings.linear_filtering);
 
 		for (size_t i = 0; i < JoypadButtonCount; ++i)
 		{
@@ -256,6 +260,10 @@ void SaveSettings(const std::filesystem::path& path, const Settings& settings)
 	j["romDirectories"] = settings.rom_directories;
 	j["dmgColourisation"] = settings.dmg_colourisation;
 	j["sgbBorder"] = settings.sgb_border;
+	j["skipBootRom"] = settings.skip_boot_rom;
+	j["enableAudio"] = settings.enable_audio;
+	j["stretchDisplay"] = settings.stretch_display;
+	j["linearFiltering"] = settings.linear_filtering;
 
 	for (size_t i = 0; i < JoypadButtonCount; ++i)
 	{

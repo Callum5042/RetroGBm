@@ -54,7 +54,11 @@ void XAudio2Output::Stop()
 
 void XAudio2Output::SetFrequencyRatio(float ratio)
 {
-	m_SourceVoice->SetFrequencyRatio(ratio);
+	// There is no voice on a PC without a sound device
+	if (m_SourceVoice)
+	{
+		m_SourceVoice->SetFrequencyRatio(ratio);
+	}
 }
 
 void XAudio2Output::PlayGbaFrame(std::span<const int16_t> samples, double speed)
@@ -119,7 +123,7 @@ void XAudio2Output::Play(int left, int right)
 		return;
 	}
 
-	if (!EnableAudio)
+	if (!m_SourceVoice || !EnableAudio)
 	{
 		return;
 	}
