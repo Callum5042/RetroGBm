@@ -75,7 +75,10 @@ private:
 	void CreateRomListWindow();
 	HWND m_ListHwnd = NULL;
 	static const UINT m_ListMenuId = 4001;
-	bool m_ListIsEmpty = false;
+
+	// Shown in place of the list when there are no ROMs to list
+	void ShowListMessage(const std::wstring& message);
+	std::wstring m_ListMessage;
 
 	// ROM list right-click menu
 	static const UINT m_ListMenuPlay = 4101;

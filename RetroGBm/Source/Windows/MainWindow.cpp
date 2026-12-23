@@ -354,8 +354,8 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// Fill screen with colour to avoid horrible effect
 			FillRect(hdc, &ps.rcPaint, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
 
-			// Text to display
-			if (m_ListIsEmpty)
+			// Text to display in place of the list
+			if (hwnd == m_Hwnd && !m_ListMessage.empty())
 			{
 				// Create a modern font (Segoe UI, 20pt)
 				HFONT hFont = CreateFontW(
@@ -368,15 +368,17 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				// Select it into the DC
 				HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
 
-				const std::wstring text = L"ROM folder not found: " + GetRomDirectory().wstring()
-					+ L". Choose one with File > Open ROM Directory.";
-
 				// Get client rectangle of parent window
 				RECT rect;
 				GetClientRect(hwnd, &rect);
 
-				// Set text format options
-				DrawTextW(hdc, text.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+				// Several lines, wrapped to the window, so measure them to centre them. A folder name can hold an &
+				const UINT format = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
+				InflateRect(&rect, -20, 0);
+				RECT text_rect = rect;
+				DrawTextW(hdc, m_ListMessage.c_str(), -1, &text_rect, format | DT_CALCRECT);
+				rect.top = (std::max)(0L, (rect.bottom - (text_rect.bottom - text_rect.top)) / 2);
+				DrawTextW(hdc, m_ListMessage.c_str(), -1, &rect, format);
 
 				// Clean up: restore old font and delete new font
 				SelectObject(hdc, hOldFont);
@@ -1604,38 +1606,11 @@ void MainWindow::CreateRomListWindow()
 
 	// Populate ROM paths
 	m_ListHwnd = NULL;
-	m_ListIsEmpty = false;
+	m_ListMessage.clear();
 	const std::filesystem::path rom_directory = GetRomDirectory();
 	std::error_code error;
 	if (std::filesystem::is_directory(rom_directory, error))
 	{
-		int width, height;
-		ComputeRenderWindowSize(&width, &height);
-
-		// Create ListView
-		m_ListHwnd = CreateWindow(WC_LISTVIEW, L"",
-			WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
-			0, 0, width, height, m_Hwnd, reinterpret_cast<HMENU>((UINT_PTR)m_ListMenuId), hInstance, this);
-
-		// Add columns
-		LVCOLUMN lvCol = { 0 };
-		lvCol.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
-
-		const wchar_t* title = L"Title";
-		lvCol.pszText = const_cast<wchar_t*>(title);
-		lvCol.cx = 400;
-		ListView_InsertColumn(m_ListHwnd, 0, &lvCol);
-
-		const wchar_t* time_played = L"Time Played";
-		lvCol.pszText = const_cast<wchar_t*>(time_played);
-		lvCol.cx = 200;
-		ListView_InsertColumn(m_ListHwnd, 1, &lvCol);
-
-		const wchar_t* last_played = L"Last Played";
-		lvCol.pszText = const_cast<wchar_t*>(last_played);
-		lvCol.cx = 200;
-		ListView_InsertColumn(m_ListHwnd, 2, &lvCol);
-
 		// One row per ROM, sorted with favourites first and then by name
 		struct RomRow
 		{
@@ -1728,6 +1703,42 @@ void MainWindow::CreateRomListWindow()
 			return lstrcmpiW(a.title.c_str(), b.title.c_str()) < 0;
 		});
 
+		if (rows.empty())
+		{
+			// An empty list doesn't say what to do next
+			const std::wstring extensions = FeatureFlags::GameBoyAdvance ? L".gb, .gbc or .gba" : L".gb or .gbc";
+			ShowListMessage(L"No games found in:\n" + std::filesystem::absolute(rom_directory, error).wstring()
+				+ L"\n\nAdd " + extensions + L" files there and choose File > Refresh,\nor choose another folder with File > Open ROM Directory.");
+			return;
+		}
+
+		int width, height;
+		ComputeRenderWindowSize(&width, &height);
+
+		// Create ListView
+		m_ListHwnd = CreateWindow(WC_LISTVIEW, L"",
+			WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
+			0, 0, width, height, m_Hwnd, reinterpret_cast<HMENU>((UINT_PTR)m_ListMenuId), hInstance, this);
+
+		// Add columns
+		LVCOLUMN lvCol = { 0 };
+		lvCol.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+
+		const wchar_t* title = L"Title";
+		lvCol.pszText = const_cast<wchar_t*>(title);
+		lvCol.cx = 400;
+		ListView_InsertColumn(m_ListHwnd, 0, &lvCol);
+
+		const wchar_t* time_played = L"Time Played";
+		lvCol.pszText = const_cast<wchar_t*>(time_played);
+		lvCol.cx = 200;
+		ListView_InsertColumn(m_ListHwnd, 1, &lvCol);
+
+		const wchar_t* last_played = L"Last Played";
+		lvCol.pszText = const_cast<wchar_t*>(last_played);
+		lvCol.cx = 200;
+		ListView_InsertColumn(m_ListHwnd, 2, &lvCol);
+
 		// Favourites show a star before the title. The list destroys the image list with itself
 		ListView_SetImageList(m_ListHwnd, CreateFavouriteImageList(), LVSIL_SMALL);
 
@@ -1752,10 +1763,16 @@ void MainWindow::CreateRomListWindow()
 	}
 	else
 	{
-		// The main window paints a message in place of the list
-		m_ListIsEmpty = true;
-		InvalidateRect(m_Hwnd, NULL, TRUE);
+		ShowListMessage(L"ROM folder not found:\n" + std::filesystem::absolute(rom_directory, error).wstring()
+			+ L"\n\nChoose the folder your games are in with File > Open ROM Directory.");
 	}
+}
+
+void MainWindow::ShowListMessage(const std::wstring& message)
+{
+	// The main window paints it in place of the list
+	m_ListMessage = message;
+	InvalidateRect(m_Hwnd, NULL, TRUE);
 }
 
 void MainWindow::CreateRenderWindow()
