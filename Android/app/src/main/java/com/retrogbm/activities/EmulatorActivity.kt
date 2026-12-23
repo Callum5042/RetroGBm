@@ -27,6 +27,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +51,9 @@ import com.retrogbm.profile.ProfileGameData
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.SaveStateType
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.IntBuffer
 import java.security.MessageDigest
 import java.util.UUID
@@ -64,6 +66,7 @@ import com.retrogbm.profile.ProfileCheatCode
 import com.retrogbm.utilities.canPlayRom
 import com.retrogbm.utilities.getFileName
 import com.retrogbm.utilities.isGbaFile
+import com.retrogbm.utilities.readRom
 import kotlin.math.abs
 
 class EmulatorActivity : ComponentActivity() {
@@ -90,7 +93,15 @@ class EmulatorActivity : ComponentActivity() {
 
         // After a rotation the game is already running
         if (viewModel.game == null) {
-            loadRom(romUri, fileName)
+            try {
+                loadRom(romUri, fileName)
+            } catch (e: Exception) {
+                // The file was checked before this screen opened, so this is rare
+                Log.e("EmulatorActivity", "Could not load $fileName", e)
+                Toast.makeText(this, "Could not open $fileName", Toast.LENGTH_LONG).show()
+                finish()
+                return
+            }
         }
 
         // Observe the app lifecycle
@@ -330,6 +341,21 @@ class EmulatorActivity : ComponentActivity() {
                         endGame()
                         finish()
                     })
+
+                    val gameError by viewModel.gameError.collectAsState()
+                    gameError?.let { error ->
+                        val close = {
+                            endGame()
+                            finish()
+                        }
+
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = close,
+                            title = { Text("Game stopped") },
+                            text = { Text("The game stopped because of a problem and can't carry on.\n\nDetails: $error") },
+                            confirmButton = { TextButton(onClick = close) { Text("OK") } }
+                        )
+                    }
                 }
             }
         }
@@ -467,7 +493,7 @@ class EmulatorActivity : ComponentActivity() {
     }
 
     private fun loadRom(uri: Uri?, fileName: String) {
-        val bytes = getRomBytes(uri!!)
+        val bytes = readRom(this, uri!!) ?: throw IOException("The file is too big")
         val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
 
         LoggerWrapper().info("Loading ROM file: $absolutePath/$fileName")
@@ -491,7 +517,9 @@ class EmulatorActivity : ComponentActivity() {
 
         // Load ROM. GBA saves use the raw .sav layout other emulators share, so their saves can be copied in.
         if (isGbaFile(fileName)) {
-            viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")
+            if (!viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")) {
+                throw IOException("The file isn't a GBA ROM")
+            }
         } else {
             val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
             viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
@@ -529,22 +557,12 @@ class EmulatorActivity : ComponentActivity() {
         viewModel.startGame(GameSession(fileName, checksum))
     }
 
-    private fun getRomBytes(uri: Uri): ByteArray {
-        val inputStream = contentResolver.openInputStream(uri)
-        val outputStream = ByteArrayOutputStream()
-        inputStream?.use { stream ->
-            val buffer = ByteArray(1024)
-            var length: Int
-
-            while (stream.read(buffer).also { length = it } != -1) {
-                outputStream.write(buffer, 0, length)
-            }
+    private fun autoSave(game: GameSession) {
+        // Keep the last good AutoSave rather than one of a game that can't carry on
+        if (viewModel.gameError.value != null) {
+            return
         }
 
-        return outputStream.toByteArray()
-    }
-
-    private fun autoSave(game: GameSession) {
         val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "SaveStates/${game.fileName}")
         try {
             folder.mkdirs()

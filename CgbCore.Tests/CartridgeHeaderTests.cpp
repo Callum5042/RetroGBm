@@ -30,6 +30,30 @@ namespace CgbCoreTests
 		}
 	}
 
+	namespace
+	{
+		void WriteLogo(std::vector<uint8_t>& data)
+		{
+			const uint8_t logo[] =
+			{
+				0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
+				0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
+				0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
+			};
+
+			std::copy(std::begin(logo), std::end(logo), data.begin() + 0x0104);
+		}
+
+		// A header the console would accept by its checksum
+		std::vector<uint8_t> MakePlayableRom(uint8_t cartridge_type = 0x00)
+		{
+			std::vector<uint8_t> data = MakeRom();
+			data[0x0147] = cartridge_type;
+			data[0x014D] = ReadCartridgeHeader(data)->computed_header_checksum;
+			return data;
+		}
+	}
+
 	TEST_CLASS(CartridgeHeaderTests)
 	{
 	public:
@@ -253,13 +277,7 @@ namespace CgbCoreTests
 		{
 			// Arrange
 			std::vector<uint8_t> data = MakeRom();
-			const uint8_t logo[] =
-			{
-				0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-				0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-				0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
-			};
-			std::copy(std::begin(logo), std::end(logo), data.begin() + 0x0104);
+			WriteLogo(data);
 
 			// Act
 			CartridgeHeader header = ReadCartridgeHeader(data).value();
@@ -415,6 +433,53 @@ namespace CgbCoreTests
 
 				Assert::AreEqual(loads, IsCartridgeTypeSupported(static_cast<uint8_t>(type)), std::to_wstring(type).c_str());
 			}
+		}
+
+		TEST_METHOD(CartridgeLoadError_PlayableGame_IsEmpty)
+		{
+			Assert::AreEqual(std::string(), CartridgeLoadError(MakePlayableRom()));
+		}
+
+		TEST_METHOD(CartridgeLoadError_OnlyHeaderChecksumWrong_StillLoads)
+		{
+			// Some ROM hacks don't fix the checksum
+			std::vector<uint8_t> data = MakePlayableRom();
+			WriteLogo(data);
+			data[0x014D] ^= 0xFF;
+
+			Assert::AreEqual(std::string(), CartridgeLoadError(data));
+		}
+
+		TEST_METHOD(CartridgeLoadError_NotAGame_SaysSo)
+		{
+			const std::string expected = "This file isn't a Game Boy game.";
+
+			Assert::AreEqual(expected, CartridgeLoadError({}));
+			Assert::AreEqual(expected, CartridgeLoadError(MakeRom(50)));
+			Assert::AreEqual(expected, CartridgeLoadError(MakeRom()));
+		}
+
+		TEST_METHOD(CartridgeLoadError_ZipFile_SaysToUnzip)
+		{
+			std::vector<uint8_t> data = MakeRom();
+			WriteText(data, 0, "PK\x03\x04");
+
+			Assert::IsTrue(CartridgeLoadError(data).starts_with("This is a zip file."));
+		}
+
+		TEST_METHOD(CartridgeLoadError_SmallerThanACartridge_IsIncomplete)
+		{
+			std::vector<uint8_t> data = MakePlayableRom();
+			data.resize(0x7FFF);
+
+			Assert::IsTrue(CartridgeLoadError(data).starts_with("This game is incomplete"));
+		}
+
+		TEST_METHOD(CartridgeLoadError_UnsupportedCartridge_NamesIt)
+		{
+			std::vector<uint8_t> data = MakePlayableRom(0x22);
+
+			Assert::IsTrue(CartridgeLoadError(data).find("MBC7") != std::string::npos);
 		}
 	};
 }

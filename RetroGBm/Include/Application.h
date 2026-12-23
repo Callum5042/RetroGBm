@@ -51,6 +51,7 @@ public:
 	inline CgbEmulator* GetEmulator() { return m_Emulator.get(); }
 	inline Render::RenderDevice* GetRenderDevice() { return m_RenderDevice.get(); }
 
+	// Throws, with a message for the player, when the file can't be played
 	void LoadRom(const std::string& file);
 	bool LoadGbaRom(const std::filesystem::path& file);
 	struct GbaFrame
@@ -71,6 +72,10 @@ public:
 	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
 	bool IsGbaPaused() const { return m_GbaPaused; }
 	void StopEmulator();
+
+	// Set when the running game stopped because of an error, with the reason
+	bool HasGameFailed() const { return m_GameFailed; }
+	const std::string& GetGameError() const { return m_GameError; }
 
 	// The running game's cheats, on the Game Boy or the GBA core. They lock,
 	// so the UI thread can change them while the game runs.
@@ -151,6 +156,7 @@ public:
 	std::unique_ptr<Render::RenderShader> m_RenderShader = nullptr;
 
 private:
+	void StartGame(const std::string& file, const std::vector<uint8_t>& data);
 	void Init();
 	void Run(const std::filesystem::path& rom);
 	std::atomic_bool m_Running = true;
@@ -210,6 +216,10 @@ private:
 	// Keep the GBA game's cheats in the profile, as the Game Boy's are kept when it stops.
 	void SaveGbaCheats();
 	std::thread m_EmulatorThread;
+
+	// Written by the emulator thread before it finishes
+	std::string m_GameError;
+	std::atomic_bool m_GameFailed = false;
 
 	// Input
 	std::array<bool, JoypadButtonCount> m_KeyboardButtons = {};

@@ -67,6 +67,12 @@ class EmulatorWrapper {
         return gbaLoadRom(gbaPtr, data, savePath)
     }
 
+    // Why a Game Boy ROM can't be played, or null when it can be
+    fun getGameBoyRomError(data: ByteArray): String? {
+        return gameBoyRomError(data).ifEmpty { null }
+    }
+
+    // Throws a RuntimeException if the game can't carry on
     fun tick() {
         if (isGba) gbaTick(gbaPtr) else tick(emulatorPtr)
     }
@@ -164,6 +170,7 @@ class EmulatorWrapper {
     private external fun createEmulator(displayOutputPtr: Long, soundOutputPtr: Long, networkOutputPtr: Long): Long
     private external fun loadRom(emulatorPtr: Long, path: String)
     private external fun loadRomFromByteArray(emulatorPtr: Long, data: ByteArray)
+    private external fun gameBoyRomError(data: ByteArray): String
     private external fun tick(emulatorPtr: Long)
     private external fun stop(emulatorPtr: Long)
     private external fun isRunning(emulatorPtr: Long): Boolean

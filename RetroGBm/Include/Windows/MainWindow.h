@@ -15,6 +15,9 @@
 
 class Application;
 
+// Posted by the emulator thread when a game stops because of an error
+constexpr UINT WM_APP_GAME_FAILED = WM_APP + 2;
+
 class MainWindow
 {
 	Application* m_Application = nullptr;
@@ -70,6 +73,12 @@ private:
 	static const UINT m_RenderTimer = 555;
 
 	void LoadRom(const std::string& path);
+
+	// Closes the game, if there is one, and shows the ROM list
+	void CloseGame();
+
+	// Closes a game that stopped because of an error, and says why
+	void OnGameFailed();
 
 	// ROM list window
 	void CreateRomListWindow();

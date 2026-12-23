@@ -427,6 +427,10 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 		case WM_APP_LINK_CHANGED:
 			this->OnLinkChanged();
 			return 0;
+
+		case WM_APP_GAME_FAILED:
+			OnGameFailed();
+			return 0;
 	}
 
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -448,23 +452,8 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			Refresh();
 			break;
 		case m_MenuFileCloseId:
-		{
-			m_Application->StopEmulator();
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
-			this->SetStatusBarTitle("");
-			this->SetStatusBarStats("");
-			this->SetStatusBarState("");
-
-			// The slots belong to the game that was closed
-			m_FilePath.clear();
-			UpdateSaveStateDetails();
-
-			ShowWindow(m_RenderHwnd, SW_HIDE);
-			ShowWindow(m_ListHwnd, SW_SHOW);
+			CloseGame();
 			break;
-		}
 		case m_MenuFileRestartId:
 			RestartEmulation();
 			break;
@@ -1028,13 +1017,30 @@ void MainWindow::LoadRom(const std::string& path)
 		return;
 	}
 
-	if (gba && !m_Application->LoadGbaRom(path))
+	try
 	{
-		std::error_code error;
-		const wchar_t* message = std::filesystem::is_regular_file(path, error)
-			? L"Could not read the GBA ROM. Select a file between 192 bytes and 32 MiB."
-			: L"Could not find the GBA ROM. Check that the file still exists.";
-		MessageBoxW(m_Hwnd, message, L"Open ROM", MB_OK | MB_ICONERROR);
+		if (!gba)
+		{
+			m_Application->LoadRom(path);
+		}
+		else if (!m_Application->LoadGbaRom(path))
+		{
+			std::error_code error;
+			throw std::runtime_error(std::filesystem::is_regular_file(path, error)
+				? "This file isn't a Game Boy Advance game. They are between 192 bytes and 32 MiB."
+				: "The file couldn't be found. Check that it still exists.");
+		}
+	}
+	catch (const std::exception& e)
+	{
+		// The game that was running carries on, unless it had already been closed
+		if (!m_Application->GetEmulator()->IsRunning() && !m_Application->HasGbaRom())
+		{
+			CloseGame();
+		}
+
+		const std::wstring message = std::filesystem::path(path).filename().wstring() + L"\n\n" + Utilities::ConvertToWString(e.what());
+		MessageBoxW(m_Hwnd, message.c_str(), L"Open ROM", MB_OK | MB_ICONERROR);
 		return;
 	}
 
@@ -1050,8 +1056,6 @@ void MainWindow::LoadRom(const std::string& path)
 	m_FilePath = path;
 	if (!gba)
 	{
-		m_Application->LoadRom(path);
-
 		// The new game starts at normal speed, so carry on at the ticked one
 		m_Application->GetEmulator()->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
@@ -1072,6 +1076,39 @@ void MainWindow::LoadRom(const std::string& path)
 	// Show render window
 	ShowWindow(m_ListHwnd, SW_HIDE);
 	ShowWindow(m_RenderHwnd, SW_SHOW);
+}
+
+void MainWindow::CloseGame()
+{
+	m_Application->StopEmulator();
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
+	this->SetStatusBarTitle("");
+	this->SetStatusBarStats("");
+	this->SetStatusBarState("");
+
+	// The slots belong to the game that was closed
+	m_FilePath.clear();
+	UpdateSaveStateDetails();
+
+	ShowWindow(m_RenderHwnd, SW_HIDE);
+	ShowWindow(m_ListHwnd, SW_SHOW);
+}
+
+void MainWindow::OnGameFailed()
+{
+	// Another game may have been opened since
+	if (!m_Application->HasGameFailed())
+	{
+		return;
+	}
+
+	CloseGame();
+
+	const std::wstring message = L"The game stopped because of a problem and can't carry on.\n\nDetails: "
+		+ Utilities::ConvertToWString(m_Application->GetGameError());
+	MessageBoxW(m_Hwnd, message.c_str(), L"Game stopped", MB_OK | MB_ICONERROR);
 }
 
 void MainWindow::UpdateSaveStateDetails()

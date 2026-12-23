@@ -1,12 +1,14 @@
 package com.retrogbm.models
 
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.retrogbm.EmulatorWrapper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -69,6 +71,9 @@ class EmulatorViewModel : ViewModel() {
     var game: GameSession? = null
         private set
 
+    // Why the game stopped by itself. Null while all is well
+    val gameError = MutableStateFlow<String?>(null)
+
     private var tickJob: Job? = null
 
     fun startGame(session: GameSession) {
@@ -76,8 +81,13 @@ class EmulatorViewModel : ViewModel() {
 
         // Background thread which the emulator runs on
         tickJob = viewModelScope.launch(Dispatchers.Default) {
-            while (isActive && Emulator.emulator.isRunning()) {
-                Emulator.emulator.tick()
+            try {
+                while (isActive && Emulator.emulator.isRunning()) {
+                    Emulator.emulator.tick()
+                }
+            } catch (e: RuntimeException) {
+                Log.e("EmulatorViewModel", "The game stopped", e)
+                gameError.value = e.message ?: "Unknown"
             }
         }
     }

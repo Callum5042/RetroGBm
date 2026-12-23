@@ -59,3 +59,6 @@ bool CartridgeTypeHasTimer(uint8_t cartridge_type);
 
 // True when LoadCartridgeFromMemory can build a cartridge for this type
 bool IsCartridgeTypeSupported(uint8_t cartridge_type);
+
+// Why a file can't be played, worded for the player. Empty when it can be
+std::string CartridgeLoadError(const std::vector<uint8_t>& filedata);

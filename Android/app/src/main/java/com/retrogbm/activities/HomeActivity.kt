@@ -582,15 +582,11 @@ fun RomInfoCard(
                 .padding(horizontal = 0.dp)
                 .combinedClickable(
                     onClick = {
-                        val intent = Intent(context, EmulatorActivity::class.java)
-
-                        if (fileUri != null) {
+                        if (fileUri != null && canPlayRom(context, fileUri)) {
+                            val intent = Intent(context, EmulatorActivity::class.java)
                             intent.putExtra("ROM_URI", fileUri.toString())
-                        } else {
-                            intent.putExtra("ROM_TITLE", title)
+                            context.startActivity(intent)
                         }
-
-                        context.startActivity(intent)
                     },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
