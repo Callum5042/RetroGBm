@@ -455,6 +455,10 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			this->SetStatusBarStats("");
 			this->SetStatusBarState("");
 
+			// The slots belong to the game that was closed
+			m_FilePath.clear();
+			UpdateSaveStateDetails();
+
 			ShowWindow(m_RenderHwnd, SW_HIDE);
 			ShowWindow(m_ListHwnd, SW_SHOW);
 			break;
@@ -729,10 +733,16 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 		std::filesystem::path savestate_path = "SaveStates";
 		savestate_path.append(filename);
 
+		savestate_path.append("Save-" + std::to_string(slot) + ".state");
+
 		if (std::filesystem::exists(savestate_path))
 		{
-			savestate_path.append("Save-" + std::to_string(slot) + ".state");
 			m_Application->LoadState(savestate_path.string());
+		}
+		else
+		{
+			// The file has gone since the menu was filled in
+			UpdateSaveStateDetails();
 		}
 	}
 }
@@ -1077,84 +1087,99 @@ void MainWindow::LoadRom(const std::string& path)
 
 void MainWindow::UpdateSaveStateDetails()
 {
+	const bool has_game = !m_FilePath.empty();
+	const std::string filename = std::filesystem::path(m_FilePath).filename().string();
+
 	for (int i = 1; i <= 9; ++i)
 	{
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
+		const std::filesystem::path savestate_path = std::filesystem::path("SaveStates") / filename / ("Save-" + std::to_string(i) + ".state");
 
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-		savestate_path.append("Save-" + std::to_string(i) + ".state");
+		std::error_code error;
+		const bool used = has_game && std::filesystem::exists(savestate_path, error);
+		const std::wstring details = used ? GetSaveStateDetails(savestate_path) : L"Empty";
+		const std::wstring title = L"Slot " + std::to_wstring(i) + L" - " + details;
 
-		// The date modified and time played, from a GBA or Game Boy header
-		std::time_t modified = 0;
-		double played = 0;
-		if (m_Application->HasGbaRom())
-		{
-			const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
-			if (!info)
-			{
-				continue;
-			}
-			modified = std::chrono::system_clock::to_time_t(info->modified);
-			played = info->timePlayed.count();
-		}
-		else
-		{
-			std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
-			if (!file.is_open())
-			{
-				continue;
-			}
-
-			SaveStateHeader header;
-			file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
-			if (header.version != 1 && header.version != 2)
-			{
-				continue;
-			}
-
-			char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
-			if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
-			{
-				continue;
-			}
-			modified = header.date_modified;
-			played = header.time_played;
-		}
-
-		// Date modified string
-		char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
-		std::tm* date_modified = std::localtime(&modified);
-		std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
-
-		// Time played
-		std::chrono::duration<double> time_played(played);
-		auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
-		auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
-
-		std::wstringstream ss;
-		ss << L"Slot " << std::to_wstring(i) << L" - ";
-
-		// Date modified
-		ss << date_modified_str << " - ";
-
-		// Hours
-		if (duration_in_hours.count() != 0)
-		{
-			ss << duration_in_hours.count() << " hours";
-			if (duration_in_minutes.count() != 0)
-			{
-				ss << " " << duration_in_minutes.count() << " minutes";
-			}
-		}
-		else
-		{
-			ss << duration_in_minutes.count() << " minutes";
-		}
-
-		ModifyMenu(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING, m_MenuSaveSlot1 + i, ss.str().c_str());
-		ModifyMenu(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING, m_MenuLoadSlot1 + i, ss.str().c_str());
+		// Saving needs a game, and loading needs a state in the slot
+		ModifyMenuW(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING | (has_game ? MF_ENABLED : MF_GRAYED), m_MenuSaveSlot1 + i, title.c_str());
+		ModifyMenuW(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING | (used ? MF_ENABLED : MF_GRAYED), m_MenuLoadSlot1 + i, title.c_str());
 	}
+}
+
+std::wstring MainWindow::GetSaveStateDetails(const std::filesystem::path& savestate_path) const
+{
+	// A state that can't be read still fills its slot, so it must not look empty
+	const std::wstring unreadable = L"Unreadable";
+
+	// The date modified and time played, from a GBA or Game Boy header
+	std::time_t modified = 0;
+	double played = 0;
+	if (m_Application->HasGbaRom())
+	{
+		const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
+		if (!info)
+		{
+			return unreadable;
+		}
+		modified = std::chrono::system_clock::to_time_t(info->modified);
+		played = info->timePlayed.count();
+	}
+	else
+	{
+		std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
+
+		SaveStateHeader header;
+		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)))
+		{
+			return unreadable;
+		}
+
+		if (header.version < 1 || header.version > SaveStateVersion)
+		{
+			return unreadable;
+		}
+
+		const char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
+		if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
+		{
+			return unreadable;
+		}
+		modified = header.date_modified;
+		played = header.time_played;
+	}
+
+	// Date modified string
+	const std::tm* date_modified = std::localtime(&modified);
+	if (date_modified == nullptr)
+	{
+		return unreadable;
+	}
+
+	char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
+	std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
+
+	// Time played
+	std::chrono::duration<double> time_played(played);
+	auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
+	auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
+
+	std::wstringstream ss;
+	ss << date_modified_str << " - ";
+
+	// Hours
+	if (duration_in_hours.count() != 0)
+	{
+		ss << duration_in_hours.count() << " hours";
+		if (duration_in_minutes.count() != 0)
+		{
+			ss << " " << duration_in_minutes.count() << " minutes";
+		}
+	}
+	else
+	{
+		ss << duration_in_minutes.count() << " minutes";
+	}
+
+	return ss.str();
 }
 
 bool MainWindow::OpenFileDialog(std::string* filepath)
@@ -1548,6 +1573,9 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsExportAssembly, L"Export Assembly");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_ToolsMenuItem), L"Tools");
+
+	// No game is loaded yet, so there is nothing to save or load
+	UpdateSaveStateDetails();
 
 	// Assign menubar to window
 	SetMenu(m_Hwnd, m_MenuBar);

@@ -174,6 +174,9 @@ private:
 
 	void UpdateSaveStateDetails();
 
+	// The date and play time of a slot's state, for its menu label
+	std::wstring GetSaveStateDetails(const std::filesystem::path& savestate_path) const;
+
 	// ROM Directories
 	std::filesystem::path GetRomDirectory() const;
 	void RefreshRomList();
