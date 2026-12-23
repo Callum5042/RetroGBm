@@ -272,7 +272,7 @@ fun NoSaveStatesFound(saveStateType: SaveStateType) {
         Text(
             text = text,
             modifier = Modifier.align(Alignment.Center),
-            color = Color.DarkGray,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
     }

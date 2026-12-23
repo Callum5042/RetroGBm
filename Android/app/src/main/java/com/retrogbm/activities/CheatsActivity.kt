@@ -239,7 +239,7 @@ class CheatsActivity : ComponentActivity() {
             Text(
                 text = "No cheats for this game yet\nTap + to add one",
                 modifier = Modifier.align(Alignment.Center),
-                color = Color.DarkGray,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
