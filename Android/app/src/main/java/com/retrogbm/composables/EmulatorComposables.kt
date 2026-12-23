@@ -765,8 +765,11 @@ fun EmulatorButton(
         activity.getSharedPreferences("retrogbm_settings_prefs", Context.MODE_PRIVATE)
     }
 
-    var enableHapticFeedback by remember {
-        mutableStateOf(sharedPreferences.getBoolean("haptic_feedback", true))
+    // Read on each press, as it can be changed in the settings during a game
+    fun vibrate() {
+        if (sharedPreferences.getBoolean("haptic_feedback", true)) {
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
     }
 
     Image(
@@ -780,14 +783,10 @@ fun EmulatorButton(
                         val event = awaitPointerEvent()
                         if (event.type == PointerEventType.Press) {
                             onPress()
-                            if (enableHapticFeedback) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
+                            vibrate()
                         } else if (event.type == PointerEventType.Release) {
                             onRelease()
-                            if (enableHapticFeedback) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                            }
+                            vibrate()
                         }
                     }
                 }

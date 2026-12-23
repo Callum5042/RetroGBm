@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import com.retrogbm.FeatureFlags
 import com.retrogbm.R
 import com.retrogbm.describe
 import com.retrogbm.composables.CustomPopup
@@ -139,64 +140,9 @@ fun ListContent() {
             .verticalScroll(rememberScrollState())
             .fillMaxWidth()
     ) {
-        // Emulation card
         OptionsCard(
-            title = "Emulation"
+            title = "General"
         ) {
-            OptionsSlider(
-                text = "Fast-Forward Speed: ${emulationSpeed}x",
-                value = emulationSpeed.toFloat(),
-                // The stops between the slowest and fastest
-                steps = FastForwardSpeeds.count() - 2,
-                valueRange = FastForwardSpeeds.first.toFloat()..FastForwardSpeeds.last.toFloat(),
-                onValueChanged = { value ->
-                    emulationSpeed = value.roundToInt()
-                    setFastForwardSpeed(context, emulationSpeed)
-                }
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "Enable Haptic Feedback",
-                value = enableHapticFeedback,
-                onChange = { it ->
-                    enableHapticFeedback = it
-                    sharedPreferences.edit {
-                        putBoolean("haptic_feedback", it)
-                    }
-                }
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "Skip Boot ROM",
-                value = skipBootRom,
-                onChange = { it ->
-                    skipBootRom = it
-                    sharedPreferences.edit {
-                        putBoolean("skip_boot_rom", it)
-                    }
-                }
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "CGB Colours for DMG Games",
-                value = dmgColourisation,
-                onChange = { enabled ->
-                    dmgColourisation = enabled
-                    sharedPreferences.edit { putBoolean("dmg_colourisation", enabled) }
-                    Emulator.emulator.setDmgColourisation(enabled)
-                }
-            )
-            OptionsDivider()
-            OptionsSwitch(
-                text = "Super Game Boy Borders",
-                value = sgbBorder,
-                onChange = { enabled ->
-                    sgbBorder = enabled
-                    sharedPreferences.edit { putBoolean("sgb_border", enabled) }
-                    Emulator.emulator.setSgbBorderEnabled(enabled)
-                }
-            )
-            OptionsDivider()
             OptionsSwitch(
                 text = "Enable Sound",
                 value = enableSound,
@@ -209,14 +155,74 @@ fun ListContent() {
                     Emulator.emulator.setAudioEnabled(it)
                 }
             )
+            OptionsDivider()
+            OptionsSwitch(
+                text = "Enable Haptic Feedback",
+                description = "Vibrates when you press the on-screen buttons",
+                value = enableHapticFeedback,
+                onChange = { it ->
+                    enableHapticFeedback = it
+                    sharedPreferences.edit {
+                        putBoolean("haptic_feedback", it)
+                    }
+                }
+            )
+            OptionsDivider()
+            OptionsSlider(
+                text = "Fast-Forward Speed: ${emulationSpeed}x",
+                value = emulationSpeed.toFloat(),
+                // The stops between the slowest and fastest
+                steps = FastForwardSpeeds.count() - 2,
+                valueRange = FastForwardSpeeds.first.toFloat()..FastForwardSpeeds.last.toFloat(),
+                onValueChanged = { value ->
+                    emulationSpeed = value.roundToInt()
+                    setFastForwardSpeed(context, emulationSpeed)
+                }
+            )
         }
 
-        // Link play is set up on its own screen; this row shows where it stands
-        val linkStatus by Emulator.emulator.linkSession.status.collectAsState()
-
+        // The GBA core has none of these. Windows keeps them in a Game Boy menu
         OptionsCard(
-            title = "Networking"
+            title = "Game Boy",
+            note = if (FeatureFlags.GameBoyAdvance) "For Game Boy and Game Boy Color games, not Game Boy Advance" else null
         ) {
+            OptionsSwitch(
+                text = "Skip Boot ROM",
+                description = "Skips the startup logo, from the next game you open",
+                value = skipBootRom,
+                onChange = { it ->
+                    skipBootRom = it
+                    sharedPreferences.edit {
+                        putBoolean("skip_boot_rom", it)
+                    }
+                }
+            )
+            OptionsDivider()
+            OptionsSwitch(
+                text = "CGB Colours for DMG Games",
+                description = "Adds colour to original Game Boy games",
+                value = dmgColourisation,
+                onChange = { enabled ->
+                    dmgColourisation = enabled
+                    sharedPreferences.edit { putBoolean("dmg_colourisation", enabled) }
+                    Emulator.emulator.setDmgColourisation(enabled)
+                }
+            )
+            OptionsDivider()
+            OptionsSwitch(
+                text = "Super Game Boy Borders",
+                description = "Shows the border some games have around the picture",
+                value = sgbBorder,
+                onChange = { enabled ->
+                    sgbBorder = enabled
+                    sharedPreferences.edit { putBoolean("sgb_border", enabled) }
+                    Emulator.emulator.setSgbBorderEnabled(enabled)
+                }
+            )
+            OptionsDivider()
+
+            // Link play is set up on its own screen; this row shows where it stands
+            val linkStatus by Emulator.emulator.linkSession.status.collectAsState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
