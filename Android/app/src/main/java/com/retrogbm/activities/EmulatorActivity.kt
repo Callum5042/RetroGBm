@@ -27,6 +27,8 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,18 +46,17 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.retrogbm.EmulatorWrapper
 import com.retrogbm.LoggerWrapper
 import com.retrogbm.models.EmulatorViewModel
+import com.retrogbm.models.GameSession
 import com.retrogbm.profile.ProfileGameData
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.SaveStateType
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.nio.IntBuffer
 import java.security.MessageDigest
-import java.util.Date
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import androidx.core.graphics.createBitmap
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -63,31 +64,44 @@ import com.retrogbm.CheatCode
 import com.retrogbm.JoyPadButton
 import com.retrogbm.profile.ProfileCheatCode
 import com.retrogbm.utilities.canPlayRom
+import com.retrogbm.utilities.getFastForwardSpeed
 import com.retrogbm.utilities.getFileName
 import com.retrogbm.utilities.isGbaFile
+import com.retrogbm.utilities.readRom
 import kotlin.math.abs
 
 class EmulatorActivity : ComponentActivity() {
 
     private val viewModel: EmulatorViewModel by viewModels()
 
-    private lateinit var lifecycleObserver: LifecycleObserver
+    private var lifecycleObserver: LifecycleObserver? = null
 
     private lateinit var fileName: String
-    private lateinit var timeStarted: Date
-    private lateinit var checksum: String
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Load the ROM from the Uri
-        val romUriString = intent?.getStringExtra("ROM_URI")
-        if (!romUriString.isNullOrEmpty()) {
-            val romUri = romUriString.toUri()
-            fileName = getFileName(this, romUri) ?: return
+        val romUri = intent?.getStringExtra("ROM_URI")?.toUri()
+        val romFileName = romUri?.let { getFileName(this, it) }
+        if (romFileName == null) {
+            Toast.makeText(this, "Could not find the ROM", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
 
-            if (!viewModel.isActive()) {
+        fileName = romFileName
+
+        // After a rotation the game is already running
+        if (viewModel.game == null) {
+            try {
                 loadRom(romUri, fileName)
+            } catch (e: Exception) {
+                // The file was checked before this screen opened, so this is rare
+                Log.e("EmulatorActivity", "Could not load $fileName", e)
+                Toast.makeText(this, "Could not open $fileName", Toast.LENGTH_LONG).show()
+                finish()
+                return
             }
         }
 
@@ -170,9 +184,8 @@ class EmulatorActivity : ComponentActivity() {
                                     val currentActivity = context as? Activity
                                     currentActivity?.let { activity ->
 
-                                        if (viewModel.emulator.isRunning()) {
-                                            viewModel.emulator.stop()
-                                        }
+                                        // This screen closes after the new one has loaded its game, so end this game first
+                                        endGame()
 
                                         activity.finish()
                                         val intent = Intent(activity, activity::class.java).apply {
@@ -203,9 +216,6 @@ class EmulatorActivity : ComponentActivity() {
                                     stateType,
                                     context
                                 )
-
-                                val toastText = if (stateType == SaveStateType.Save) "State Saved" else "State Loaded"
-                                Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
                             }
                         }
 
@@ -225,8 +235,6 @@ class EmulatorActivity : ComponentActivity() {
                                     SaveStateType.Save,
                                     context
                                 )
-
-                                Toast.makeText(context, "State Saved", Toast.LENGTH_SHORT).show()
                             },
                             onQuickLoad = {
                                 handleSaveState(
@@ -237,8 +245,6 @@ class EmulatorActivity : ComponentActivity() {
                                     SaveStateType.Load,
                                     context
                                 )
-
-                                Toast.makeText(context, "State Loaded", Toast.LENGTH_SHORT).show()
                             },
                             onEmulationSpeed = {
 
@@ -264,15 +270,13 @@ class EmulatorActivity : ComponentActivity() {
                                 }
                             },
                             onStop = {
-                                if (viewModel.emulator.isRunning()) {
-                                    viewModel.emulator.stop()
-                                }
+                                endGame()
 
                                 // Leaving the game ends any link session
                                 viewModel.emulator.linkSession.disconnect()
 
-                                val intent = Intent(context, HomeActivity::class.java)
-                                context.startActivity(intent)
+                                // Back to the ROM list this game was opened from
+                                finish()
                             },
                             onOptions = {
                                 viewModel.emulator.pause()
@@ -327,7 +331,25 @@ class EmulatorActivity : ComponentActivity() {
                     }
                 ) { innerPadding ->
                     EmulatorScreen(innerPadding)
-                    BackButtonHandler()
+                    BackButtonHandler(onQuit = {
+                        endGame()
+                        finish()
+                    })
+
+                    val gameError by viewModel.gameError.collectAsState()
+                    gameError?.let { error ->
+                        val close = {
+                            endGame()
+                            finish()
+                        }
+
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = close,
+                            title = { Text("Game stopped") },
+                            text = { Text("The game stopped because of a problem and can't carry on.\n\nDetails: $error") },
+                            confirmButton = { TextButton(onClick = close) { Text("OK") } }
+                        )
+                    }
                 }
             }
         }
@@ -336,37 +358,37 @@ class EmulatorActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
 
-        if (isChangingConfigurations) {
-            return
+        // It belongs to this screen, so remove it even when a rotation is about to make another
+        lifecycleObserver?.let { ProcessLifecycleOwner.get().lifecycle.removeObserver(it) }
+
+        if (!isChangingConfigurations) {
+            endGame()
         }
+    }
 
-        val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
-        handleSaveState(viewModel.emulator, absolutePath!!, fileName, "AutoSave", SaveStateType.Save, this)
-        Log.w("RetroGBm", "AutoSaved Successfully")
-
-        if (viewModel.emulator.isRunning()) {
-            viewModel.emulator.stop()
+    // Saves and stops the game. Does nothing if it has already ended
+    private fun endGame() {
+        viewModel.endGame { game ->
+            autoSave(game)
+            updateProfile(game)
         }
-
-        // Attempt to save the last played to the profile
-        try {
-            updateProfile()
-        } catch (e: Exception) {
-            Log.e("EmulatorActivity", "Unable to update profile", e)
-            Toast.makeText(this, "Unable to update the profile", Toast.LENGTH_LONG).show()
-        }
-
-        ProcessLifecycleOwner.get().lifecycle.removeObserver(this.lifecycleObserver)
     }
 
     override fun onResume() {
         super.onResume()
-        viewModel.emulator.resume()
+        if (viewModel.game != null) {
+            viewModel.emulator.resume()
+
+            // The speed may have been changed in the settings
+            viewModel.setFastForward(viewModel.fastForward.value, getFastForwardSpeed(this))
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        viewModel.emulator.pause()
+        if (viewModel.game != null) {
+            viewModel.emulator.pause()
+        }
     }
 
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
@@ -443,56 +465,32 @@ class EmulatorActivity : ComponentActivity() {
     }
 
     private fun configureLifecycle() {
-        val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
-        var wasStopped = false
-        this.lifecycleObserver = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_PAUSE -> {
-                    if (viewModel.emulator.isRunning()) {
-                        viewModel.emulator.pause()
-                    }
-                }
-                Lifecycle.Event.ON_RESUME -> {
-                    if (viewModel.emulator.isRunning()) {
-                        viewModel.emulator.resume()
-                    }
+        val observer = LifecycleEventObserver { _, event ->
+            val game = viewModel.game ?: return@LifecycleEventObserver
 
-                    if (wasStopped) {
-                        this.timeStarted = Date()
-                    }
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> viewModel.emulator.pause()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.emulator.resume()
+                    game.startClock()
                 }
                 Lifecycle.Event.ON_STOP -> {
-                    wasStopped = true
-                    try {
-                        handleSaveState(
-                            viewModel.emulator,
-                            absolutePath!!,
-                            fileName,
-                            "AutoSave",
-                            SaveStateType.Save,
-                            this
-                        )
-                        updateProfile()
+                    game.stopClock()
 
-                        Log.w("EmulatorActivity", "Activity Stopped")
-                    } catch (e: Exception) {
-                        Log.e("EmulatorActivity", "Unable to update profile", e)
-                        Toast.makeText(this, "Unable to update the profile", Toast.LENGTH_LONG)
-                            .show()
-                    }
-                }
-                Lifecycle.Event.ON_DESTROY -> {
-                    Log.w("EmulatorActivity", "Activity Destroyed")
+                    // Android can close the app from here without warning
+                    autoSave(game)
+                    updateProfile(game)
                 }
                 else -> {}
             }
         }
 
-        ProcessLifecycleOwner.get().lifecycle.addObserver(this.lifecycleObserver)
+        lifecycleObserver = observer
+        ProcessLifecycleOwner.get().lifecycle.addObserver(observer)
     }
 
     private fun loadRom(uri: Uri?, fileName: String) {
-        val bytes = getRomBytes(uri!!)
+        val bytes = readRom(this, uri!!) ?: throw IOException("The file is too big")
         val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
 
         LoggerWrapper().info("Loading ROM file: $absolutePath/$fileName")
@@ -516,7 +514,9 @@ class EmulatorActivity : ComponentActivity() {
 
         // Load ROM. GBA saves use the raw .sav layout other emulators share, so their saves can be copied in.
         if (isGbaFile(fileName)) {
-            viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")
+            if (!viewModel.emulator.loadGbaRom(bytes, "$batteryPath/$fileName.sav")) {
+                throw IOException("The file isn't a GBA ROM")
+            }
         } else {
             val batteryFilePath = batteryPath.let { "$it/$fileName.save" }
             viewModel.emulator.loadRom(bytes, batteryFilePath, skipBootRom,
@@ -524,10 +524,7 @@ class EmulatorActivity : ComponentActivity() {
                 sharedPreferences.getBoolean("sgb_border", false))
         }
 
-        // Store fileName
-        this.fileName = fileName
-        this.timeStarted = Date()
-        this.checksum = calculateFileChecksum(bytes)
+        val checksum = calculateFileChecksum(bytes)
 
         // Audio
         val enableSound = sharedPreferences.getBoolean("enable_sound", true)
@@ -539,7 +536,7 @@ class EmulatorActivity : ComponentActivity() {
         val profileRepository = ProfileRepository()
         val profileData = profileRepository.loadProfileData(profilePath)
 
-        val profileGameData = profileData.gameData.find { p -> p.checksum == this.checksum }
+        val profileGameData = profileData.gameData.find { p -> p.checksum == checksum }
 
         profileGameData?.cheats?.let { cheats ->
             val cheats = cheats.map { it ->
@@ -554,25 +551,34 @@ class EmulatorActivity : ComponentActivity() {
         }
 
         // Emulator background thread
-        viewModel.startEmulator()
+        viewModel.startGame(GameSession(fileName, checksum))
     }
 
-    private fun getRomBytes(uri: Uri): ByteArray {
-        val inputStream = contentResolver.openInputStream(uri)
-        val outputStream = ByteArrayOutputStream()
-        inputStream?.use { stream ->
-            val buffer = ByteArray(1024)
-            var length: Int
-
-            while (stream.read(buffer).also { length = it } != -1) {
-                outputStream.write(buffer, 0, length)
-            }
+    private fun autoSave(game: GameSession) {
+        // Keep the last good AutoSave rather than one of a game that can't carry on
+        if (viewModel.gameError.value != null) {
+            return
         }
 
-        return outputStream.toByteArray()
+        val folder = File(getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "SaveStates/${game.fileName}")
+        try {
+            folder.mkdirs()
+            viewModel.emulator.saveState(File(folder, "AutoSave.state").absolutePath)
+        } catch (e: Exception) {
+            Log.e("EmulatorActivity", "Unable to autosave", e)
+        }
     }
 
-    private fun updateProfile() {
+    private fun updateProfile(game: GameSession) {
+        try {
+            saveToProfile(game)
+        } catch (e: Exception) {
+            Log.e("EmulatorActivity", "Unable to update profile", e)
+            Toast.makeText(this, "Unable to update the profile", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun saveToProfile(game: GameSession) {
 
         val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
         val profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
@@ -581,26 +587,22 @@ class EmulatorActivity : ComponentActivity() {
         val profileRepository = ProfileRepository()
         val profileData = profileRepository.loadProfileData(profilePath)
 
-        var profileGameData = profileData.gameData.find { p -> p.fileName == this.fileName }
+        var profileGameData = profileData.gameData.find { p -> p.fileName == game.fileName }
         if (profileGameData == null) {
             profileGameData = ProfileGameData(
-                name = this.fileName,
-                checksum = this.checksum,
+                name = game.fileName,
+                checksum = game.checksum,
                 lastPlayed = null,
                 totalPlayTimeMinutes = 0,
-                fileName = fileName,
+                fileName = game.fileName,
                 cheats = mutableListOf()
             )
 
             profileData.gameData.add(profileGameData)
         }
 
-        // Calculate play time
-        val diffInMillis = Date().time - timeStarted.time
-        val timeDifference = TimeUnit.MILLISECONDS.toMinutes(diffInMillis)
-
-        profileGameData.lastPlayed = timeStarted
-        profileGameData.totalPlayTimeMinutes += timeDifference.toInt()
+        profileGameData.lastPlayed = game.started
+        profileGameData.totalPlayTimeMinutes += game.takeMinutes()
 
         // Save cheats
         profileGameData.cheats = viewModel.emulator.getCheatCodes().map { it ->
@@ -640,6 +642,12 @@ class EmulatorActivity : ComponentActivity() {
             Log.i("SaveState", "Created folder $saveStateFolder")
         }
 
+        // Only Quick Load gets here, as the Load State screen lists the ones there are
+        if (stateType == SaveStateType.Load && !File(saveStatePath).exists()) {
+            Toast.makeText(context, "No quick save for this game yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+
         // Save or load
         try {
             if (stateType == SaveStateType.Save) {
@@ -649,12 +657,15 @@ class EmulatorActivity : ComponentActivity() {
                 emulator.loadState(saveStatePath)
                 Log.i("SaveState", "State loaded from $saveStatePath")
             }
+
+            Toast.makeText(context, if (stateType == SaveStateType.Save) "State Saved" else "State Loaded", Toast.LENGTH_SHORT).show()
         }
         catch (ex: Exception) {
             val builder = AlertDialog.Builder(context)
             builder
                 .setMessage(ex.message)
-                .setTitle("Error")
+                .setTitle(if (stateType == SaveStateType.Save) "Couldn't save" else "Couldn't load")
+                .setPositiveButton("OK", null)
 
             val dialog = builder.create()
             dialog.show()

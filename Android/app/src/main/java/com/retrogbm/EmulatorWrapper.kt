@@ -45,6 +45,9 @@ class EmulatorWrapper {
     }
 
     fun loadRom(data: ByteArray, path: String, skipBootRom: Boolean, dmgColourisation: Boolean = true, sgbBorder: Boolean = false) {
+        // The sound output is shared, and the last game may have been fast-forwarding
+        soundOutput.setSpeed(1)
+
         gbaPtr = 0
         emulatorPtr = createEmulator(
             displayOutput.nativePtr,
@@ -67,6 +70,12 @@ class EmulatorWrapper {
         return gbaLoadRom(gbaPtr, data, savePath)
     }
 
+    // Why a Game Boy ROM can't be played, or null when it can be
+    fun getGameBoyRomError(data: ByteArray): String? {
+        return gameBoyRomError(data).ifEmpty { null }
+    }
+
+    // Throws a RuntimeException if the game can't carry on
     fun tick() {
         if (isGba) gbaTick(gbaPtr) else tick(emulatorPtr)
     }
@@ -97,8 +106,15 @@ class EmulatorWrapper {
         }
     }
 
-    fun setEmulationSpeed(speedMultiplier: Float) {
-        if (isGba) gbaSetFrameTimeMultiplier(gbaPtr, speedMultiplier) else setEmulationSpeedMultiplier(emulatorPtr, speedMultiplier)
+    // How many times faster than normal the game runs. The cores take the time a frame lasts
+    fun setSpeed(speed: Int) {
+        val frameTime = 1.0f / speed
+        if (isGba) {
+            gbaSetFrameTimeMultiplier(gbaPtr, frameTime)
+        } else {
+            soundOutput.setSpeed(speed)
+            setEmulationSpeedMultiplier(emulatorPtr, frameTime)
+        }
     }
 
     // While rewinding, emulation goes back through the last few seconds.
@@ -164,6 +180,7 @@ class EmulatorWrapper {
     private external fun createEmulator(displayOutputPtr: Long, soundOutputPtr: Long, networkOutputPtr: Long): Long
     private external fun loadRom(emulatorPtr: Long, path: String)
     private external fun loadRomFromByteArray(emulatorPtr: Long, data: ByteArray)
+    private external fun gameBoyRomError(data: ByteArray): String
     private external fun tick(emulatorPtr: Long)
     private external fun stop(emulatorPtr: Long)
     private external fun isRunning(emulatorPtr: Long): Boolean

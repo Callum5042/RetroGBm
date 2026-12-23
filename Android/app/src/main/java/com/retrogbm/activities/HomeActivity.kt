@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -71,6 +74,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -161,20 +165,44 @@ class HomeActivity : ComponentActivity() {
     companion object {
         private const val ROM_DIRECTORY_KEY = "rom_directory"
         private val RomExtensions = if (FeatureFlags.GameBoyAdvance) listOf(".gb", ".gbc", ".gba") else listOf(".gb", ".gbc")
+
+        // As in ".gb, .gbc or .gba"
+        private val RomExtensionList = RomExtensions.dropLast(1).joinToString(", ") + " or " + RomExtensions.last()
+
+        private val ChooseFolder = EmptyRomList(
+            title = "Choose your games folder",
+            text = "Pick the folder that holds your $RomExtensionList games.\n\n" +
+                "Android doesn't let apps open the Download folder itself. If your games are there, move them into a folder inside it.",
+            button = "Choose folder"
+        )
+
+        private val FolderNotFound = EmptyRomList(
+            title = "Can't open your games folder",
+            text = "It may have been moved, renamed or deleted.",
+            button = "Choose folder"
+        )
+
+        private fun noGamesIn(folder: String?) = EmptyRomList(
+            title = if (folder != null) "No games in \"$folder\"" else "No games in this folder",
+            text = "Add some $RomExtensionList files to it, or choose another folder. Games in folders inside it aren't listed.",
+            button = "Choose another folder"
+        )
     }
 
     // Dependency
     private val profileRepository = ProfileRepository()
+
+    private lateinit var profilePath: String
+    private var files: List<FileInfo> = emptyList()
+    private var romData by mutableStateOf(ProfileRomData(mutableListOf()))
+    private var emptyRomList by mutableStateOf(ChooseFolder)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Path variables
         val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
-        val profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
-        // val romPath = absolutePath?.let { "$it/ROMS" }
-
-        val profileData = profileRepository.loadProfileData(profilePath)
+        profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
 
         // The ROM folder is device specific, so it is kept in the settings rather than the shared profile
         val sharedPreferences = getSharedPreferences("retrogbm_settings_prefs", MODE_PRIVATE)
@@ -191,63 +219,59 @@ class HomeActivity : ComponentActivity() {
             sharedPreferences.edit().putString(ROM_DIRECTORY_KEY, romPathIntent).apply()
         }
 
-        var romPath = sharedPreferences.getString(ROM_DIRECTORY_KEY, "")
+        setContent {
+            RetroGBmTheme {
+                Content(romData, emptyRomList)
+            }
+        }
+    }
 
+    override fun onStart() {
+        super.onStart()
+
+        // Look again when there was nothing to list, as the player may have gone to add some games
+        if (files.isEmpty()) {
+            listFiles()
+        }
+
+        // The profile changes while a game is played, so read it each time the list is shown
+        romData = readRomData()
+    }
+
+    private fun listFiles() {
+        val romPath = getSharedPreferences("retrogbm_settings_prefs", MODE_PRIVATE).getString(ROM_DIRECTORY_KEY, "")
         if (romPath.isNullOrEmpty()) {
-            romPath = absolutePath?.let { "$it/ROMS" }
+            files = listFilesInDirectory("${getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath}/ROMS")
+            emptyRomList = ChooseFolder
+            return
+        }
 
-            val files = listFilesInDirectory(romPath!!)
-            files.forEach{ file ->
-                Log.i("ROMFiles", "File: $file")
-            }
-
-            val previewData = convertFilesToGameData(files)
-            val previewMap = previewData.associateBy { it.title }
-
-            profileData.gameData.forEach { gameData ->
-                previewMap[gameData.fileName]?.let { previewGameData ->
-                    previewGameData.favourite = gameData.favourite
-                    if (gameData.lastPlayed != null) {
-                        previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
-                        previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
-                    }
-                }
-            }
-
-            previewData.sortWith(RomListOrder)
-            val previewRomData = ProfileRomData(previewData)
-
-            setContent {
-                RetroGBmTheme {
-                    Content(previewRomData)
-                }
-            }
-
+        val folder = DocumentFile.fromTreeUri(this, Uri.parse(romPath))
+        if (folder != null && folder.isDirectory) {
+            files = listFilesInFolder(folder)
+            emptyRomList = noGamesIn(folder.name)
         } else {
+            files = emptyList()
+            emptyRomList = FolderNotFound
+        }
+    }
 
-            val files = listRomFilesFromUri(this, Uri.parse(romPath))
-            val previewData = convertFilesToGameData(files)
-            val previewMap = previewData.associateBy { it.title }
+    private fun readRomData(): ProfileRomData {
+        val games = convertFilesToGameData(files)
+        val gamesByTitle = games.associateBy { it.title }
 
-            profileData.gameData.forEach { gameData ->
-                previewMap[gameData.fileName]?.let { previewGameData ->
-                    previewGameData.favourite = gameData.favourite
-                    if (gameData.lastPlayed != null) {
-                        previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
-                        previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
-                    }
-                }
-            }
-
-            previewData.sortWith(RomListOrder)
-            val previewRomData = ProfileRomData(previewData)
-
-            setContent {
-                RetroGBmTheme {
-                    Content(previewRomData)
+        profileRepository.loadProfileData(profilePath).gameData.forEach { gameData ->
+            gamesByTitle[gameData.fileName]?.let { game ->
+                game.favourite = gameData.favourite
+                if (gameData.lastPlayed != null) {
+                    game.lastPlayed = formatDateModified(gameData.lastPlayed!!)
+                    game.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
                 }
             }
         }
+
+        games.sortWith(RomListOrder)
+        return ProfileRomData(games)
     }
 
     private fun convertFilesToGameData(files: List<FileInfo>) : MutableList<ProfileRomGameData> {
@@ -289,22 +313,10 @@ class HomeActivity : ComponentActivity() {
         return filteredFiles
     }
 
-    private fun listRomFilesFromUri(context: Context, treeUri: Uri): List<FileInfo> {
-        val filteredFiles = mutableListOf<FileInfo>()
-        val pickedDir = DocumentFile.fromTreeUri(context, treeUri)
-
-        if (pickedDir != null && pickedDir.isDirectory) {
-            val children = pickedDir.listFiles()
-            for (file in children) {
-                if (file.isFile && isRomFile(file.name)) {
-                    filteredFiles.add(FileInfo(file.name!!, file.uri))
-                }
-            }
-        } else {
-            Log.d("ROMFiles", "The specified URI is not a valid directory or is null.")
-        }
-
-        return filteredFiles
+    private fun listFilesInFolder(folder: DocumentFile): List<FileInfo> {
+        return folder.listFiles()
+            .filter { it.isFile && isRomFile(it.name) }
+            .map { FileInfo(it.name!!, it.uri) }
     }
 
     private fun formatDateModified(dateModified: Date): String {
@@ -327,13 +339,20 @@ data class ProfileRomGameData(
     var favourite: Boolean = false
 )
 
+// What to show, and what to do about it, when there are no games to list
+data class EmptyRomList(
+    val title: String,
+    val text: String,
+    val button: String
+)
+
 data class ProfileRomData(
     val gameData: MutableList<ProfileRomGameData>
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Content(previewRomData: ProfileRomData) {
+fun Content(previewRomData: ProfileRomData, emptyRomList: EmptyRomList) {
 
     val context = LocalContext.current
 
@@ -502,12 +521,24 @@ fun Content(previewRomData: ProfileRomData) {
             )
         },
     ) { innerPadding ->
-        BodyContent(previewRomData, innerPadding, searchQuery)
+        BodyContent(
+            previewRomData,
+            emptyRomList,
+            innerPadding,
+            onChooseFolder = { openRomDirectoryDocumentLauncher.launch(null) },
+            searchQuery = searchQuery
+        )
     }
 }
 
 @Composable
-fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues, searchQuery: String = "") {
+fun BodyContent(
+    previewRomData: ProfileRomData,
+    emptyRomList: EmptyRomList,
+    innerPadding: PaddingValues,
+    onChooseFolder: () -> Unit,
+    searchQuery: String = ""
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -543,9 +574,9 @@ fun BodyContent(previewRomData: ProfileRomData, innerPadding: PaddingValues, sea
             .padding(innerPadding)  // Adjust padding if needed
     ) {
         if (games.isEmpty()) {
-            NoRomFound()
+            NoGames(emptyRomList, onChooseFolder)
         } else if (visibleGames.isEmpty()) {
-            NoRomFound("No games match \"$query\"")
+            NoMatches("No games match \"$query\"")
         } else {
             List(games = visibleGames, onToggleFavourite = ::toggleFavourite)
         }
@@ -601,15 +632,11 @@ fun RomInfoCard(
                 .padding(horizontal = 0.dp)
                 .combinedClickable(
                     onClick = {
-                        val intent = Intent(context, EmulatorActivity::class.java)
-
-                        if (fileUri != null) {
+                        if (fileUri != null && canPlayRom(context, fileUri)) {
+                            val intent = Intent(context, EmulatorActivity::class.java)
                             intent.putExtra("ROM_URI", fileUri.toString())
-                        } else {
-                            intent.putExtra("ROM_TITLE", title)
+                            context.startActivity(intent)
                         }
-
-                        context.startActivity(intent)
                     },
                     onLongClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -686,7 +713,42 @@ fun RomInfoCard(
 }
 
 @Composable
-fun NoRomFound(message: String = "No ROMS found in directory") {
+fun NoGames(emptyRomList: EmptyRomList, onChooseFolder: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        // Scrolls so the button can be reached on a short screen, such as a phone on its side
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(32.dp)
+                .widthIn(max = 400.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = emptyRomList.title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = emptyRomList.text,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Button(onClick = onChooseFolder) {
+                Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(emptyRomList.button)
+            }
+        }
+    }
+}
+
+@Composable
+fun NoMatches(message: String) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -696,7 +758,7 @@ fun NoRomFound(message: String = "No ROMS found in directory") {
             text = message,
             modifier = Modifier
                 .align(Alignment.Center),
-            color = Color.DarkGray
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -733,6 +795,6 @@ fun BodyContentNoRomsPreview() {
             gameData = mutableListOf()
         )
 
-        Content(previewData)
+        Content(previewData, EmptyRomList("Choose your games folder", "Pick the folder that holds your games.", "Choose folder"))
     }
 }

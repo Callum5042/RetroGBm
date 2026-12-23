@@ -577,3 +577,29 @@ bool IsCartridgeTypeSupported(uint8_t cartridge_type)
 			return false;
 	}
 }
+
+std::string CartridgeLoadError(const std::vector<uint8_t>& filedata)
+{
+	// A real Game Boy checks both. Some ROM hacks get one of them wrong, so only turn a file away when neither is right
+	const std::optional<CartridgeHeader> header = ReadCartridgeHeader(filedata);
+	if (!header || !(header->logo_matches || header->IsHeaderChecksumValid()))
+	{
+		const bool zip = filedata.size() > 4 && filedata[0] == 'P' && filedata[1] == 'K' && filedata[2] == 3 && filedata[3] == 4;
+		return zip ? "This is a zip file. Unzip it first, then open the game inside." : "This file isn't a Game Boy game.";
+	}
+
+	// The smallest cartridge is 32 KiB, which the console can read all of
+	if (filedata.size() < 0x8000)
+	{
+		return "This game is incomplete, as part of the file is missing.";
+	}
+
+	if (!IsCartridgeTypeSupported(header->cartridge_type))
+	{
+		// Just the chip, as in "MBC7 + Sensor + Rumble"
+		const std::string name = CartridgeTypeName(header->cartridge_type);
+		return "RetroGBm doesn't support this game's cartridge type yet (" + name.substr(0, name.find(" + ")) + ").";
+	}
+
+	return "";
+}

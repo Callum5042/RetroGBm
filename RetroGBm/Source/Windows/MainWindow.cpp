@@ -104,6 +104,12 @@ namespace
 		return list;
 	}
 
+	// "1 minute", "5 minutes"
+	std::wstring CountOf(int64_t count, const std::wstring& unit)
+	{
+		return std::to_wstring(count) + L" " + unit + (count == 1 ? L"" : L"s");
+	}
+
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		MainWindow* window = nullptr;
@@ -250,9 +256,14 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 		case WM_CLOSE:
 		{
-			if (m_Application->GetEmulator()->IsRunning())
+			CgbEmulator* emulator = m_Application->GetEmulator();
+			const bool gba = m_Application->HasGbaRom();
+			if (gba || emulator->IsRunning())
 			{
-				m_Application->GetEmulator()->Pause(true);
+				// Hold the game while asking, and put it back as it was if the answer is no
+				auto pause = [&](bool paused) { gba ? m_Application->SetGbaPaused(paused) : emulator->Pause(paused); };
+				const bool was_paused = gba ? m_Application->IsGbaPaused() : emulator->IsPaused();
+				pause(true);
 
 				int result = MessageBox(m_Hwnd, L"Do you want to exit the emulator?", L"Exit Emulator", MB_OKCANCEL | MB_ICONQUESTION);
 				if (result == IDOK)
@@ -261,7 +272,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				}
 				else
 				{
-					m_Application->GetEmulator()->Pause(false);
+					pause(was_paused);
 				}
 			}
 			else
@@ -354,8 +365,8 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// Fill screen with colour to avoid horrible effect
 			FillRect(hdc, &ps.rcPaint, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
 
-			// Text to display
-			if (m_ListIsEmpty)
+			// Text to display in place of the list
+			if (hwnd == m_Hwnd && !m_ListMessage.empty())
 			{
 				// Create a modern font (Segoe UI, 20pt)
 				HFONT hFont = CreateFontW(
@@ -368,15 +379,17 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				// Select it into the DC
 				HFONT hOldFont = (HFONT)SelectObject(hdc, hFont);
 
-				const std::wstring text = L"ROM folder not found: " + GetRomDirectory().wstring()
-					+ L". Choose one with File > Open ROM Directory.";
-
 				// Get client rectangle of parent window
 				RECT rect;
 				GetClientRect(hwnd, &rect);
 
-				// Set text format options
-				DrawTextW(hdc, text.c_str(), -1, &rect, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+				// Several lines, wrapped to the window, so measure them to centre them. A folder name can hold an &
+				const UINT format = DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL | DT_NOPREFIX;
+				InflateRect(&rect, -20, 0);
+				RECT text_rect = rect;
+				DrawTextW(hdc, m_ListMessage.c_str(), -1, &text_rect, format | DT_CALCRECT);
+				rect.top = (std::max)(0L, (rect.bottom - (text_rect.bottom - text_rect.top)) / 2);
+				DrawTextW(hdc, m_ListMessage.c_str(), -1, &rect, format);
 
 				// Clean up: restore old font and delete new font
 				SelectObject(hdc, hOldFont);
@@ -425,6 +438,10 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 		case WM_APP_LINK_CHANGED:
 			this->OnLinkChanged();
 			return 0;
+
+		case WM_APP_GAME_FAILED:
+			OnGameFailed();
+			return 0;
 	}
 
 	return DefWindowProc(hwnd, msg, wParam, lParam);
@@ -446,24 +463,14 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			Refresh();
 			break;
 		case m_MenuFileCloseId:
-		{
-			m_Application->StopEmulator();
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
-			EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
-			this->SetStatusBarTitle("");
-			this->SetStatusBarStats("");
-			this->SetStatusBarState("");
-
-			ShowWindow(m_RenderHwnd, SW_HIDE);
-			ShowWindow(m_ListHwnd, SW_SHOW);
+			CloseGame();
 			break;
-		}
 		case m_MenuFileRestartId:
 			RestartEmulation();
 			break;
 		case m_MenuFileExitId:
-			PostQuitMessage(0);
+			// Asks first during a game, like the window's X
+			SendMessageW(m_Hwnd, WM_CLOSE, 0, 0);
 			break;
 
 			// Emulation Menu
@@ -502,32 +509,18 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 		// Options Menu
 		case m_MenuOptionsEnableAudio:
 		{
-			m_Application->SoundOutput->EnableAudio = !m_Application->SoundOutput->EnableAudio;
-
-			if (m_Application->SoundOutput->EnableAudio)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.enable_audio;
+			enabled = !enabled;
+			m_Application->SoundOutput->EnableAudio = enabled;
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsEnableAudio, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsStretchDisplay:
 		{
-			m_StretchDisplay = !m_StretchDisplay;
-
-			if (m_StretchDisplay)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | MF_UNCHECKED);
-			}
+			auto& enabled = m_Application->AppSettings.stretch_display;
+			enabled = !enabled;
 
 			RECT rect;
 			if (GetWindowRect(m_RenderHwnd, &rect))
@@ -535,41 +528,30 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 				int width = (rect.right - rect.left);
 				int height = (rect.bottom - rect.top);
 
-				m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+				m_Application->m_RenderShader->UpdateSize(width, height, enabled);
 			}
 
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsStretchDisplay, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsLinearFilter:
 		{
-			m_Application->m_RenderShader->UseLinearFiltering = !m_Application->m_RenderShader->UseLinearFiltering;
-
-			if (m_Application->m_RenderShader->UseLinearFiltering)
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.linear_filtering;
+			enabled = !enabled;
+			m_Application->m_RenderShader->UseLinearFiltering = enabled;
+			CheckMenuItem(m_OptionsMenuItem, m_MenuOptionsLinearFilter, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
 		case m_MenuOptionsSkipBootRom:
 		{
-			m_Application->SkipBootRom = !m_Application->SkipBootRom;
-
-			if (m_Application->SkipBootRom)
-			{
-				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_CHECKED);
-			}
-			else
-			{
-				CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | MF_UNCHECKED);
-			}
-
+			auto& enabled = m_Application->AppSettings.skip_boot_rom;
+			enabled = !enabled;
+			CheckMenuItem(m_GameBoyMenuItem, m_MenuOptionsSkipBootRom, MF_BYCOMMAND | (enabled ? MF_CHECKED : MF_UNCHECKED));
+			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
 
@@ -729,10 +711,16 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 		std::filesystem::path savestate_path = "SaveStates";
 		savestate_path.append(filename);
 
+		savestate_path.append("Save-" + std::to_string(slot) + ".state");
+
 		if (std::filesystem::exists(savestate_path))
 		{
-			savestate_path.append("Save-" + std::to_string(slot) + ".state");
 			m_Application->LoadState(savestate_path.string());
+		}
+		else
+		{
+			// The file has gone since the menu was filled in
+			UpdateSaveStateDetails();
 		}
 	}
 }
@@ -777,18 +765,17 @@ void MainWindow::ToggleEmulationDoubleSpeed()
 		return;
 	}
 
-	static bool checked = false;
-	checked = !checked;
-	CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED));
+	m_DoubleSpeed = !m_DoubleSpeed;
+	CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationDoubleSpeed, MF_BYCOMMAND | (m_DoubleSpeed ? MF_CHECKED : MF_UNCHECKED));
 
 	// The Game Boy takes a frame time multiplier, the GBA a speed
 	if (emulator->IsRunning())
 	{
-		emulator->SetEmulationSpeedMultipler(checked ? 0.5f : 1.0f);
+		emulator->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
 
 	// Always set, so a GBA game loaded later runs at the ticked speed
-	m_Application->SetGbaSpeed(checked ? 2.0 : 1.0);
+	m_Application->SetGbaSpeed(m_DoubleSpeed ? 2.0 : 1.0);
 }
 
 void MainWindow::ToggleTileWindowMenuItem(bool checked)
@@ -1020,6 +1007,19 @@ void MainWindow::RefreshRomList()
 	this->CreateRomListWindow();
 }
 
+void MainWindow::OpenRom(const std::filesystem::path& path)
+{
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(path, error))
+	{
+		const std::wstring message = L"Could not find the ROM. Check that the file still exists.\n\n" + path.wstring();
+		MessageBoxW(m_Hwnd, message.c_str(), L"Open ROM", MB_OK | MB_ICONERROR);
+		return;
+	}
+
+	LoadRom(Utilities::ConvertToString(path.wstring()));
+}
+
 void MainWindow::LoadRom(const std::string& path)
 {
 	const bool gba = _wcsicmp(std::filesystem::path(path).extension().c_str(), L".gba") == 0;
@@ -1029,18 +1029,32 @@ void MainWindow::LoadRom(const std::string& path)
 		return;
 	}
 
-	if (gba && !m_Application->LoadGbaRom(path))
+	try
 	{
-		std::error_code error;
-		const wchar_t* message = std::filesystem::is_regular_file(path, error)
-			? L"Could not read the GBA ROM. Select a file between 192 bytes and 32 MiB."
-			: L"Could not find the GBA ROM. Check that the file still exists.";
-		MessageBoxW(m_Hwnd, message, L"Open ROM", MB_OK | MB_ICONERROR);
+		if (!gba)
+		{
+			m_Application->LoadRom(path);
+		}
+		else if (!m_Application->LoadGbaRom(path))
+		{
+			std::error_code error;
+			throw std::runtime_error(std::filesystem::is_regular_file(path, error)
+				? "This file isn't a Game Boy Advance game. They are between 192 bytes and 32 MiB."
+				: "The file couldn't be found. Check that it still exists.");
+		}
+	}
+	catch (const std::exception& e)
+	{
+		// The game that was running carries on, unless it had already been closed
+		if (!m_Application->GetEmulator()->IsRunning() && !m_Application->HasGbaRom())
+		{
+			CloseGame();
+		}
+
+		const std::wstring message = std::filesystem::path(path).filename().wstring() + L"\n\n" + Utilities::ConvertToWString(e.what());
+		MessageBoxW(m_Hwnd, message.c_str(), L"Open ROM", MB_OK | MB_ICONERROR);
 		return;
 	}
-
-	m_Application->m_RenderShader->UseLinearFiltering = true;
-	m_Application->SoundOutput->EnableAudio = false;
 
 	RECT rect;
 	if (GetWindowRect(m_RenderHwnd, &rect))
@@ -1048,13 +1062,14 @@ void MainWindow::LoadRom(const std::string& path)
 		int width = (rect.right - rect.left);
 		int height = (rect.bottom - rect.top);
 
-		m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+		m_Application->m_RenderShader->UpdateSize(width, height, m_Application->AppSettings.stretch_display);
 	}
 
 	m_FilePath = path;
 	if (!gba)
 	{
-		m_Application->LoadRom(path);
+		// The new game starts at normal speed, so carry on at the ticked one
+		m_Application->GetEmulator()->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
@@ -1075,86 +1090,140 @@ void MainWindow::LoadRom(const std::string& path)
 	ShowWindow(m_RenderHwnd, SW_SHOW);
 }
 
+void MainWindow::CloseGame()
+{
+	m_Application->StopEmulator();
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
+	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
+	this->SetStatusBarTitle("");
+	this->SetStatusBarStats("");
+	this->SetStatusBarState("");
+
+	// The slots belong to the game that was closed
+	m_FilePath.clear();
+	UpdateSaveStateDetails();
+
+	ShowWindow(m_RenderHwnd, SW_HIDE);
+	ShowWindow(m_ListHwnd, SW_SHOW);
+}
+
+void MainWindow::OnGameFailed()
+{
+	// Another game may have been opened since
+	if (!m_Application->HasGameFailed())
+	{
+		return;
+	}
+
+	CloseGame();
+
+	const std::wstring message = L"The game stopped because of a problem and can't carry on.\n\nDetails: "
+		+ Utilities::ConvertToWString(m_Application->GetGameError());
+	MessageBoxW(m_Hwnd, message.c_str(), L"Game stopped", MB_OK | MB_ICONERROR);
+}
+
 void MainWindow::UpdateSaveStateDetails()
 {
+	const bool has_game = !m_FilePath.empty();
+	const std::string filename = std::filesystem::path(m_FilePath).filename().string();
+
 	for (int i = 1; i <= 9; ++i)
 	{
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
+		const std::filesystem::path savestate_path = std::filesystem::path("SaveStates") / filename / ("Save-" + std::to_string(i) + ".state");
 
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-		savestate_path.append("Save-" + std::to_string(i) + ".state");
+		std::error_code error;
+		const bool used = has_game && std::filesystem::exists(savestate_path, error);
+		const std::wstring details = used ? GetSaveStateDetails(savestate_path) : L"Empty";
+		const std::wstring title = L"Slot " + std::to_wstring(i) + L" - " + details;
 
-		// The date modified and time played, from a GBA or Game Boy header
-		std::time_t modified = 0;
-		double played = 0;
-		if (m_Application->HasGbaRom())
-		{
-			const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
-			if (!info)
-			{
-				continue;
-			}
-			modified = std::chrono::system_clock::to_time_t(info->modified);
-			played = info->timePlayed.count();
-		}
-		else
-		{
-			std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
-			if (!file.is_open())
-			{
-				continue;
-			}
-
-			SaveStateHeader header;
-			file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
-			if (header.version != 1 && header.version != 2)
-			{
-				continue;
-			}
-
-			char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
-			if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
-			{
-				continue;
-			}
-			modified = header.date_modified;
-			played = header.time_played;
-		}
-
-		// Date modified string
-		char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
-		std::tm* date_modified = std::localtime(&modified);
-		std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
-
-		// Time played
-		std::chrono::duration<double> time_played(played);
-		auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
-		auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
-
-		std::wstringstream ss;
-		ss << L"Slot " << std::to_wstring(i) << L" - ";
-
-		// Date modified
-		ss << date_modified_str << " - ";
-
-		// Hours
-		if (duration_in_hours.count() != 0)
-		{
-			ss << duration_in_hours.count() << " hours";
-			if (duration_in_minutes.count() != 0)
-			{
-				ss << " " << duration_in_minutes.count() << " minutes";
-			}
-		}
-		else
-		{
-			ss << duration_in_minutes.count() << " minutes";
-		}
-
-		ModifyMenu(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING, m_MenuSaveSlot1 + i, ss.str().c_str());
-		ModifyMenu(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING, m_MenuLoadSlot1 + i, ss.str().c_str());
+		// Saving needs a game, and loading needs a state in the slot
+		ModifyMenuW(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING | (has_game ? MF_ENABLED : MF_GRAYED), m_MenuSaveSlot1 + i, title.c_str());
+		ModifyMenuW(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING | (used ? MF_ENABLED : MF_GRAYED), m_MenuLoadSlot1 + i, title.c_str());
 	}
+}
+
+std::wstring MainWindow::GetSaveStateDetails(const std::filesystem::path& savestate_path) const
+{
+	// A state that can't be read still fills its slot, so it must not look empty
+	const std::wstring unreadable = L"Unreadable";
+
+	// The date modified and time played, from a GBA or Game Boy header
+	std::time_t modified = 0;
+	double played = 0;
+	if (m_Application->HasGbaRom())
+	{
+		const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
+		if (!info)
+		{
+			return unreadable;
+		}
+		modified = std::chrono::system_clock::to_time_t(info->modified);
+		played = info->timePlayed.count();
+	}
+	else
+	{
+		std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
+
+		SaveStateHeader header;
+		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)))
+		{
+			return unreadable;
+		}
+
+		if (header.version < 1 || header.version > SaveStateVersion)
+		{
+			return unreadable;
+		}
+
+		const char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
+		if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
+		{
+			return unreadable;
+		}
+		modified = header.date_modified;
+		played = header.time_played;
+	}
+
+	// Date modified string
+	const std::tm* date_modified = std::localtime(&modified);
+	if (date_modified == nullptr)
+	{
+		return unreadable;
+	}
+
+	char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
+	std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
+
+	// Time played
+	std::chrono::duration<double> time_played(played);
+	auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
+	auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
+
+	std::wstringstream ss;
+	ss << date_modified_str << " - ";
+
+	// Hours and minutes
+	const auto hours = duration_in_hours.count();
+	const auto minutes = duration_in_minutes.count();
+	if (hours == 0 && minutes == 0)
+	{
+		ss << L"Less than a minute";
+	}
+	else
+	{
+		if (hours != 0)
+		{
+			ss << CountOf(hours, L"hour") << (minutes != 0 ? L" " : L"");
+		}
+
+		if (minutes != 0)
+		{
+			ss << CountOf(minutes, L"minute");
+		}
+	}
+
+	return ss.str();
 }
 
 bool MainWindow::OpenFileDialog(std::string* filepath)
@@ -1180,7 +1249,7 @@ bool MainWindow::OpenFileDialog(std::string* filepath)
 	// Show the Open dialog box
 	const COMDLG_FILTERSPEC filters[] =
 	{
-		{ L"Gameboy ROM", FeatureFlags::GameBoyAdvance ? L"*.gb;*.gbc;*.gba" : L"*.gb;*.gbc" },
+		{ L"Game Boy ROM", FeatureFlags::GameBoyAdvance ? L"*.gb;*.gbc;*.gba" : L"*.gb;*.gbc" },
 		{ L"All Files",L"*.*" }
 	};
 
@@ -1244,7 +1313,7 @@ bool MainWindow::OpenFileDialogRomDirectory(std::string* filepath)
 	hr = file_open->GetOptions(&dwOptions);
 
 	// Show the Open dialog box
-	file_open->SetTitle(L"Open ROM Directory");
+	file_open->SetTitle(L"Choose ROM Folder");
 	file_open->SetOptions(dwOptions | FOS_PICKFOLDERS);
 
 	hr = file_open->Show(m_Hwnd);
@@ -1426,7 +1495,7 @@ void MainWindow::OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 	if (m_MainRenderTarget != nullptr)
 	{
 		m_MainRenderTarget->Resize(render_width, render_height);
-		m_Application->m_RenderShader->UpdateSize(render_width, render_height, m_StretchDisplay);
+		m_Application->m_RenderShader->UpdateSize(render_width, render_height, m_Application->AppSettings.stretch_display);
 	}
 }
 
@@ -1475,7 +1544,7 @@ void MainWindow::CreateMenuBar()
 	// File menu
 	m_FileMenuItem = CreateMenu();
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenId, L"Open ROM");
-	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenRomDirectoryId, L"Open ROM Directory");
+	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileOpenRomDirectoryId, L"Choose ROM Folder");
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileRefreshId, L"Refresh");
 	AppendMenuW(m_FileMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileCloseId, L"Close");
@@ -1514,7 +1583,7 @@ void MainWindow::CreateMenuBar()
 
 	// Game Boy settings, a submenu of Options
 	m_GameBoyMenuItem = CreateMenu();
-	AppendMenuW(m_GameBoyMenuItem, (m_Application->SkipBootRom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
+	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.skip_boot_rom ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSkipBootRom, L"Skip Boot ROM");
 	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.dmg_colourisation ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsDmgColours, L"CGB Colours for DMG Games");
 	AppendMenuW(m_GameBoyMenuItem, (m_Application->AppSettings.sgb_border ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsSgbBorder, L"Super Game Boy Borders");
 
@@ -1522,9 +1591,9 @@ void MainWindow::CreateMenuBar()
 	m_OptionsMenuItem = CreateMenu();
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsControls, L"Controls");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsEnableAudio, L"Enable Audio");
-	AppendMenuW(m_OptionsMenuItem, MF_UNCHECKED, m_MenuOptionsStretchDisplay, L"Stretch Display");
-	AppendMenuW(m_OptionsMenuItem, MF_CHECKED, m_MenuOptionsLinearFilter, L"Linear Filtering");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.enable_audio ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsEnableAudio, L"Enable Audio");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.stretch_display ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsStretchDisplay, L"Stretch Display");
+	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.linear_filtering ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsLinearFilter, L"Linear Filtering");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_GameBoyMenuItem), L"Game Boy");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1548,6 +1617,9 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsExportAssembly, L"Export Assembly");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_ToolsMenuItem), L"Tools");
+
+	// No game is loaded yet, so there is nothing to save or load
+	UpdateSaveStateDetails();
 
 	// Assign menubar to window
 	SetMenu(m_Hwnd, m_MenuBar);
@@ -1589,38 +1661,11 @@ void MainWindow::CreateRomListWindow()
 
 	// Populate ROM paths
 	m_ListHwnd = NULL;
-	m_ListIsEmpty = false;
+	m_ListMessage.clear();
 	const std::filesystem::path rom_directory = GetRomDirectory();
 	std::error_code error;
 	if (std::filesystem::is_directory(rom_directory, error))
 	{
-		int width, height;
-		ComputeRenderWindowSize(&width, &height);
-
-		// Create ListView
-		m_ListHwnd = CreateWindow(WC_LISTVIEW, L"",
-			WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
-			0, 0, width, height, m_Hwnd, reinterpret_cast<HMENU>((UINT_PTR)m_ListMenuId), hInstance, this);
-
-		// Add columns
-		LVCOLUMN lvCol = { 0 };
-		lvCol.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
-
-		const wchar_t* title = L"Title";
-		lvCol.pszText = const_cast<wchar_t*>(title);
-		lvCol.cx = 400;
-		ListView_InsertColumn(m_ListHwnd, 0, &lvCol);
-
-		const wchar_t* time_played = L"Time Played";
-		lvCol.pszText = const_cast<wchar_t*>(time_played);
-		lvCol.cx = 200;
-		ListView_InsertColumn(m_ListHwnd, 1, &lvCol);
-
-		const wchar_t* last_played = L"Last Played";
-		lvCol.pszText = const_cast<wchar_t*>(last_played);
-		lvCol.cx = 200;
-		ListView_InsertColumn(m_ListHwnd, 2, &lvCol);
-
 		// One row per ROM, sorted with favourites first and then by name
 		struct RomRow
 		{
@@ -1661,14 +1706,15 @@ void MainWindow::CreateRomListWindow()
 						int time_played = gameData.totalPlayTimeMinutes;
 						if (time_played >= 120)
 						{
-							uint64_t minutes = time_played % 60;
-							uint64_t hours = (time_played - minutes) / 60;
-
-							total_time_played = std::to_wstring(hours) + L" hours " + std::to_wstring(minutes) + L" minutes";
+							total_time_played = CountOf(time_played / 60, L"hour");
+							if (time_played % 60 != 0)
+							{
+								total_time_played += L" " + CountOf(time_played % 60, L"minute");
+							}
 						}
-						else if (time_played > 0 && time_played < 120)
+						else if (time_played > 0)
 						{
-							total_time_played = std::to_wstring(time_played) + L" minutes";
+							total_time_played = CountOf(time_played, L"minute");
 						}
 						else
 						{
@@ -1713,6 +1759,42 @@ void MainWindow::CreateRomListWindow()
 			return lstrcmpiW(a.title.c_str(), b.title.c_str()) < 0;
 		});
 
+		if (rows.empty())
+		{
+			// An empty list doesn't say what to do next
+			const std::wstring extensions = FeatureFlags::GameBoyAdvance ? L".gb, .gbc or .gba" : L".gb or .gbc";
+			ShowListMessage(L"No games found in:\n" + std::filesystem::absolute(rom_directory, error).wstring()
+				+ L"\n\nAdd " + extensions + L" files there and choose File > Refresh,\nor choose another folder with File > Choose ROM Folder.");
+			return;
+		}
+
+		int width, height;
+		ComputeRenderWindowSize(&width, &height);
+
+		// Create ListView
+		m_ListHwnd = CreateWindow(WC_LISTVIEW, L"",
+			WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_NOSORTHEADER,
+			0, 0, width, height, m_Hwnd, reinterpret_cast<HMENU>((UINT_PTR)m_ListMenuId), hInstance, this);
+
+		// Add columns
+		LVCOLUMN lvCol = { 0 };
+		lvCol.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
+
+		const wchar_t* title = L"Title";
+		lvCol.pszText = const_cast<wchar_t*>(title);
+		lvCol.cx = 400;
+		ListView_InsertColumn(m_ListHwnd, 0, &lvCol);
+
+		const wchar_t* time_played = L"Time Played";
+		lvCol.pszText = const_cast<wchar_t*>(time_played);
+		lvCol.cx = 200;
+		ListView_InsertColumn(m_ListHwnd, 1, &lvCol);
+
+		const wchar_t* last_played = L"Last Played";
+		lvCol.pszText = const_cast<wchar_t*>(last_played);
+		lvCol.cx = 200;
+		ListView_InsertColumn(m_ListHwnd, 2, &lvCol);
+
 		// Favourites show a star before the title. The list destroys the image list with itself
 		ListView_SetImageList(m_ListHwnd, CreateFavouriteImageList(), LVSIL_SMALL);
 
@@ -1737,10 +1819,16 @@ void MainWindow::CreateRomListWindow()
 	}
 	else
 	{
-		// The main window paints a message in place of the list
-		m_ListIsEmpty = true;
-		InvalidateRect(m_Hwnd, NULL, TRUE);
+		ShowListMessage(L"ROM folder not found:\n" + std::filesystem::absolute(rom_directory, error).wstring()
+			+ L"\n\nChoose the folder your games are in with File > Choose ROM Folder.");
 	}
+}
+
+void MainWindow::ShowListMessage(const std::wstring& message)
+{
+	// The main window paints it in place of the list
+	m_ListMessage = message;
+	InvalidateRect(m_Hwnd, NULL, TRUE);
 }
 
 void MainWindow::CreateRenderWindow()
@@ -1770,7 +1858,7 @@ void MainWindow::CreateRenderWindow()
 	m_MainRenderTexture->Create(160, 144);
 
 	// Shader
-	m_Application->m_RenderShader->UpdateSize(width, height, m_StretchDisplay);
+	m_Application->m_RenderShader->UpdateSize(width, height, m_Application->AppSettings.stretch_display);
 
 	m_Application->m_DisplayOutput = std::make_unique<DisplayOutput>(m_MainRenderTexture.get());
 }

@@ -27,15 +27,17 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import com.retrogbm.R
 import com.retrogbm.describe
 import com.retrogbm.composables.CustomPopup
 import com.retrogbm.composables.OptionsCard
@@ -45,6 +47,10 @@ import com.retrogbm.composables.OptionsSlider
 import com.retrogbm.composables.OptionsSwitch
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
+import com.retrogbm.utilities.FastForwardSpeeds
+import com.retrogbm.utilities.getFastForwardSpeed
+import com.retrogbm.utilities.setFastForwardSpeed
+import kotlin.math.roundToInt
 
 class OptionsActivity : ComponentActivity() {
 
@@ -73,7 +79,7 @@ fun Content() {
                     actionIconContentColor = Color.White,
                 ),
                 title = {
-                    Text("RetroGBm")
+                    Text(stringResource(id = R.string.settings))
                 },
                 navigationIcon = {
                     IconButton(onClick = {
@@ -81,7 +87,7 @@ fun Content() {
                     }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Localized description"
+                            contentDescription = stringResource(id = R.string.back)
                         )
                     }
                 }
@@ -106,7 +112,7 @@ fun ListContent() {
     }
 
     var emulationSpeed by remember {
-        mutableFloatStateOf(sharedPreferences.getFloat("emulation_speed", 2.0f))
+        mutableIntStateOf(getFastForwardSpeed(context))
     }
 
     var enableHapticFeedback by remember {
@@ -133,19 +139,19 @@ fun ListContent() {
             .verticalScroll(rememberScrollState())
             .fillMaxWidth()
     ) {
-        // Emulation card
         OptionsCard(
-            title = "Emulation"
+            title = "General"
         ) {
-            OptionsSlider(
-                text = "Set Speed Multiplier x$emulationSpeed",
-                value = emulationSpeed,
-                steps = 8,
-                valueRange = 1f..1.0f,
-                onValueChanged = { value ->
+            OptionsSwitch(
+                text = "Enable Sound",
+                value = enableSound,
+                onChange = { it ->
+                    enableSound = it
                     sharedPreferences.edit {
-                        putFloat("emulation_speed", value)
+                        putBoolean("enable_sound", it)
                     }
+
+                    Emulator.emulator.setAudioEnabled(it)
                 }
             )
             OptionsDivider()
@@ -160,6 +166,23 @@ fun ListContent() {
                 }
             )
             OptionsDivider()
+            OptionsSlider(
+                text = "Fast-Forward Speed: ${emulationSpeed}x",
+                value = emulationSpeed.toFloat(),
+                // The stops between the slowest and fastest
+                steps = FastForwardSpeeds.count() - 2,
+                valueRange = FastForwardSpeeds.first.toFloat()..FastForwardSpeeds.last.toFloat(),
+                onValueChanged = { value ->
+                    emulationSpeed = value.roundToInt()
+                    setFastForwardSpeed(context, emulationSpeed)
+                }
+            )
+        }
+
+        // The GBA core has none of these. Windows keeps them in a Game Boy menu
+        OptionsCard(
+            title = "Game Boy"
+        ) {
             OptionsSwitch(
                 text = "Skip Boot ROM",
                 value = skipBootRom,
@@ -191,26 +214,9 @@ fun ListContent() {
                 }
             )
             OptionsDivider()
-            OptionsSwitch(
-                text = "Enable Sound",
-                value = enableSound,
-                onChange = { it ->
-                    enableSound = it
-                    sharedPreferences.edit {
-                        putBoolean("enable_sound", it)
-                    }
 
-                    Emulator.emulator.setAudioEnabled(it)
-                }
-            )
-        }
-
-        // Link play is set up on its own screen; this row shows where it stands
-        val linkStatus by Emulator.emulator.linkSession.status.collectAsState()
-
-        OptionsCard(
-            title = "Networking"
-        ) {
+            // Link play is set up on its own screen; this row shows where it stands
+            val linkStatus by Emulator.emulator.linkSession.status.collectAsState()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

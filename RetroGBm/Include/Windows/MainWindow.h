@@ -15,6 +15,9 @@
 
 class Application;
 
+// Posted by the emulator thread when a game stops because of an error
+constexpr UINT WM_APP_GAME_FAILED = WM_APP + 2;
+
 class MainWindow
 {
 	Application* m_Application = nullptr;
@@ -25,6 +28,9 @@ public:
 
 	void Create(const std::string& title, int width, int height);
 	void Update();
+
+	// Opens a ROM passed to the app, or says so when it isn't there
+	void OpenRom(const std::filesystem::path& path);
 
 	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 	inline HWND GetHwnd() { return m_RenderHwnd; }
@@ -68,11 +74,20 @@ private:
 
 	void LoadRom(const std::string& path);
 
+	// Closes the game, if there is one, and shows the ROM list
+	void CloseGame();
+
+	// Closes a game that stopped because of an error, and says why
+	void OnGameFailed();
+
 	// ROM list window
 	void CreateRomListWindow();
 	HWND m_ListHwnd = NULL;
 	static const UINT m_ListMenuId = 4001;
-	bool m_ListIsEmpty = false;
+
+	// Shown in place of the list when there are no ROMs to list
+	void ShowListMessage(const std::wstring& message);
+	std::wstring m_ListMessage;
 
 	// ROM list right-click menu
 	static const UINT m_ListMenuPlay = 4101;
@@ -149,7 +164,7 @@ private:
 	HMENU m_StatusBar = NULL;
 
 	// Other unknown atm
-	bool m_StretchDisplay = false;
+	bool m_DoubleSpeed = false;
 
 	void OpenDialog();
 	void OpenDialogRomDirectory();
@@ -173,6 +188,9 @@ private:
 	void OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
 	void UpdateSaveStateDetails();
+
+	// The date and play time of a slot's state, for its menu label
+	std::wstring GetSaveStateDetails(const std::filesystem::path& savestate_path) const;
 
 	// ROM Directories
 	std::filesystem::path GetRomDirectory() const;

@@ -4,6 +4,7 @@
 
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Cartridge/BaseCartridge.h>
+#include <RetroGBm/Cartridge/CartridgeHeader.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/Joypad.h>
 #include <RetroGBm/Logger.h>
@@ -11,6 +12,15 @@
 #include "KotlinSoundOutputWrapper.h"
 #include "KotlinDisplayOutputWrapper.h"
 #include "KotlinNetworkOutputWrapper.h"
+
+namespace
+{
+    // A C++ exception that reaches Java closes the app, so hand it over as a Java one
+    void ThrowJava(JNIEnv* env, const std::exception& ex)
+    {
+        env->ThrowNew(env->FindClass("java/lang/RuntimeException"), ex.what());
+    }
+}
 
 extern "C"
 {
@@ -44,7 +54,15 @@ extern "C"
         CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
-            emulator->Tick();
+            try
+            {
+                emulator->Tick();
+            }
+            catch (const std::exception& ex)
+            {
+                emulator->Stop();
+                ThrowJava(env, ex);
+            }
         }
     }
 
@@ -129,8 +147,25 @@ extern "C"
             std::vector<uint8_t> result(byteArrayElements, byteArrayElements + length);
             env->ReleaseByteArrayElements(data, byteArrayElements, JNI_ABORT);
 
-            emulator->LoadRom(result);
+            try
+            {
+                emulator->LoadRom(result);
+            }
+            catch (const std::exception& ex)
+            {
+                ThrowJava(env, ex);
+            }
         }
+    }
+
+    // Why a file can't be played, or an empty string when it can be
+    JNIEXPORT jstring JNICALL
+    Java_com_retrogbm_EmulatorWrapper_gameBoyRomError(JNIEnv *env, jobject thiz, jbyteArray data)
+    {
+        std::vector<uint8_t> rom(static_cast<size_t>(env->GetArrayLength(data)));
+        env->GetByteArrayRegion(data, 0, static_cast<jsize>(rom.size()), reinterpret_cast<jbyte*>(rom.data()));
+
+        return env->NewStringUTF(CartridgeLoadError(rom).c_str());
     }
 
     JNIEXPORT void JNICALL
@@ -139,7 +174,14 @@ extern "C"
         CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
         if (emulator != nullptr)
         {
-            emulator->SaveState(env->GetStringUTFChars(path, nullptr));
+            try
+            {
+                emulator->SaveState(env->GetStringUTFChars(path, nullptr));
+            }
+            catch (const std::exception& ex)
+            {
+                ThrowJava(env, ex);
+            }
         }
     }
 
@@ -155,7 +197,7 @@ extern "C"
             }
             catch (const std::exception& ex)
             {
-                env->ThrowNew(env->FindClass("java/lang/RuntimeException"), ex.what());
+                ThrowJava(env, ex);
             }
         }
     }

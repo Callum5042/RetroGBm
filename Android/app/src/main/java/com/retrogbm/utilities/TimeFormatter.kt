@@ -17,10 +17,13 @@ class TimeFormatter {
 
         // Format
         return when {
-            hours >= 2L && minutes > 0L -> "$hours hours $minutes minutes"
+            hours >= 2L && minutes > 0L -> "$hours hours ${countOf(minutes, "minute")}"
             hours >= 2L -> "$hours hours"
             minutes == 0L -> "Less than a minute"
-            else -> "$minutes minutes"
+            else -> countOf(minutes, "minute")
         }
     }
+
+    // "1 minute", "5 minutes"
+    private fun countOf(count: Long, unit: String) = if (count == 1L) "1 $unit" else "$count ${unit}s"
 }

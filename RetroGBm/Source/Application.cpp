@@ -5,6 +5,7 @@
 #include <format>
 #include <string>
 #include <filesystem>
+#include <fstream>
 #include <chrono>
 #include <optional>
 #include <sstream>
@@ -14,6 +15,7 @@
 
 #include <Xinput.h>
 
+#include <RetroGBm/Cartridge/CartridgeHeader.h>
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
 #include <RetroGBm/Logger.h>
@@ -45,6 +47,18 @@ namespace
 	}
 
 	std::vector<std::string> SplitString(std::string code);
+
+	std::vector<uint8_t> ReadRomFile(const std::filesystem::path& path)
+	{
+		std::ifstream file(path, std::ios::binary);
+		std::vector<uint8_t> data((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		if (!file)
+		{
+			throw std::runtime_error("The file couldn't be read. Check that it still exists and isn't open in another app.");
+		}
+
+		return data;
+	}
 
 	// The cheats a game's profile entry holds, found by the ROM's checksum
 	std::vector<CheatCode> ProfileCheatCodes(const ProfileData& profile, const std::string& checksum)
@@ -205,7 +219,7 @@ Application::~Application()
 {
 }
 
-int Application::Start()
+int Application::Start(const std::filesystem::path& rom)
 {
 	try
 	{
@@ -213,7 +227,7 @@ int Application::Start()
 		Logger::Info("RetroGBm starting");
 
 		Init();
-		Run();
+		Run(rom);
 	}
 	catch (const std::exception& e)
 	{
@@ -233,8 +247,30 @@ int Application::Start()
 
 void Application::LoadRom(const std::string& file)
 {
+	// Checked first, so a file that can't be played leaves the running game alone
+	const std::vector<uint8_t> data = ReadRomFile(file);
+	const std::string error = CartridgeLoadError(data);
+	if (!error.empty())
+	{
+		throw std::runtime_error(error);
+	}
+
 	StopEmulator();
 
+	try
+	{
+		StartGame(file, data);
+	}
+	catch (...)
+	{
+		// Leave no half loaded game behind
+		m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
+		throw;
+	}
+}
+
+void Application::StartGame(const std::string& file, const std::vector<uint8_t>& data)
+{
 	m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
 
 	// The debugger lets go of the old emulator now, before it handles another message
@@ -247,7 +283,7 @@ void Application::LoadRom(const std::string& file)
 	// The new joypad starts with nothing pressed
 	m_JoypadButtons = {};
 
-	bool enable_bootrom = !SkipBootRom;
+	bool enable_bootrom = !AppSettings.skip_boot_rom;
 	m_Emulator->SetBootRom(enable_bootrom);
 	m_Emulator->SetDmgColourisation(AppSettings.dmg_colourisation);
 	m_Emulator->SetSgbBorderEnabled(AppSettings.sgb_border);
@@ -259,7 +295,7 @@ void Application::LoadRom(const std::string& file)
 
 	m_Emulator->SetBatteryPath(battery_path.string());
 	Logger::Info("Loading ROM file: " + file);
-	m_Emulator->LoadRom(file);
+	m_Emulator->LoadRom(data);
 
 	// Set start time
 	CurrentTimeStamp = std::chrono::high_resolution_clock::now();
@@ -287,9 +323,12 @@ void Application::LoadRom(const std::string& file)
 		catch (const std::exception& ex)
 		{
 			m_Emulator->Stop();
-
 			Logger::Critical(std::format("Fatal error (0x{:x}): {}", m_Emulator->GetOpCode(), ex.what()));
-			MessageBoxA(NULL, ex.what(), "Error", MB_OK | MB_ICONERROR);
+
+			// The window closes the game and says why, as this thread has to finish first
+			m_GameError = ex.what();
+			m_GameFailed = true;
+			PostMessageW(m_MainWindow->GetFrameHwnd(), WM_APP_GAME_FAILED, 0, 0);
 		}
 	});
 }
@@ -627,17 +666,15 @@ void Application::StopEmulator()
 		CheatsWindow->Destroy();
 	}
 
-	// Stop the emulator
-	if (!m_Emulator->IsRunning())
+	// Each game has a thread, which has to be joined even if the game stopped by itself
+	if (!m_EmulatorThread.joinable())
 	{
 		return;
 	}
 
 	m_Emulator->Stop();
-	if (m_EmulatorThread.joinable())
-	{
-		m_EmulatorThread.join();
-	}
+	m_EmulatorThread.join();
+	m_GameFailed = false;
 
 	Logger::Info("Emulator stopped");
 
@@ -687,9 +724,14 @@ void Application::StopEmulator()
 	SaveProfile("profile.json", ProfileDataList);
 }
 
-void Application::Run()
+void Application::Run(const std::filesystem::path& rom)
 {
 	m_Emulator = std::make_unique<CgbEmulator>(m_DisplayOutput.get(), SoundOutput.get(), m_NetworkOutput.get());
+
+	if (!rom.empty())
+	{
+		m_MainWindow->OpenRom(rom);
+	}
 
 	// UI runs on main thread
 	while (m_Running)
@@ -995,12 +1037,14 @@ void Application::Init()
 
 	m_RenderShader = std::make_unique<Render::RenderShader>(m_RenderDevice.get());
 	m_RenderShader->Create();
+	m_RenderShader->UseLinearFiltering = AppSettings.linear_filtering;
 
 	// Create windows
 	CreateMainWindow();
 
 	// Initialize audio
 	SoundOutput = std::make_unique<XAudio2Output>();
+	SoundOutput->EnableAudio = AppSettings.enable_audio;
 
 	// Initialize network
 	m_NetworkOutput = std::make_unique<WinNetworkOutput>();
