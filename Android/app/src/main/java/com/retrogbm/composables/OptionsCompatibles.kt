@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun OptionsCard(
     title: String,
-    note: String? = null,
     content: @Composable () -> Unit
 ) {
     val titleColor = MaterialTheme.colorScheme.onSurface
@@ -54,16 +53,6 @@ fun OptionsCard(
             fontWeight = FontWeight.Bold
         )
 
-        if (note != null) {
-            Text(
-                text = note,
-                modifier = Modifier
-                    .padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                color = subtitleColor,
-                fontSize = 12.sp
-            )
-        }
-
         // Card
         ElevatedCard(
             modifier = Modifier
@@ -78,13 +67,10 @@ fun OptionsCard(
 fun OptionsSwitch(
     text: String,
     value: Boolean,
-    description: String? = null,
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit = {}
 ) {
-    val alpha = if (enabled) 1f else 0.38f
-    val titleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)
-    val subtitleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f * alpha)
+    val titleColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
 
     // The whole row can be tapped, not just the switch
     Row(
@@ -96,21 +82,12 @@ fun OptionsSwitch(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = text,
-                fontSize = 18.sp,
-                color = titleColor
-            )
-
-            if (description != null) {
-                Text(
-                    text = description,
-                    fontSize = 12.sp,
-                    color = subtitleColor
-                )
-            }
-        }
+        Text(
+            text = text,
+            modifier = Modifier.weight(1f),
+            fontSize = 18.sp,
+            color = titleColor
+        )
 
         Switch(
             checked = value,

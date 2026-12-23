@@ -37,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
-import com.retrogbm.FeatureFlags
 import com.retrogbm.R
 import com.retrogbm.describe
 import com.retrogbm.composables.CustomPopup
@@ -158,7 +157,6 @@ fun ListContent() {
             OptionsDivider()
             OptionsSwitch(
                 text = "Enable Haptic Feedback",
-                description = "Vibrates when you press the on-screen buttons",
                 value = enableHapticFeedback,
                 onChange = { it ->
                     enableHapticFeedback = it
@@ -183,12 +181,10 @@ fun ListContent() {
 
         // The GBA core has none of these. Windows keeps them in a Game Boy menu
         OptionsCard(
-            title = "Game Boy",
-            note = if (FeatureFlags.GameBoyAdvance) "For Game Boy and Game Boy Color games, not Game Boy Advance" else null
+            title = "Game Boy"
         ) {
             OptionsSwitch(
                 text = "Skip Boot ROM",
-                description = "Skips the startup logo, from the next game you open",
                 value = skipBootRom,
                 onChange = { it ->
                     skipBootRom = it
@@ -200,7 +196,6 @@ fun ListContent() {
             OptionsDivider()
             OptionsSwitch(
                 text = "CGB Colours for DMG Games",
-                description = "Adds colour to original Game Boy games",
                 value = dmgColourisation,
                 onChange = { enabled ->
                     dmgColourisation = enabled
@@ -211,7 +206,6 @@ fun ListContent() {
             OptionsDivider()
             OptionsSwitch(
                 text = "Super Game Boy Borders",
-                description = "Shows the border some games have around the picture",
                 value = sgbBorder,
                 onChange = { enabled ->
                     sgbBorder = enabled
