@@ -166,15 +166,16 @@ class HomeActivity : ComponentActivity() {
     // Dependency
     private val profileRepository = ProfileRepository()
 
+    private lateinit var profilePath: String
+    private var files: List<FileInfo> = emptyList()
+    private var romData by mutableStateOf(ProfileRomData(mutableListOf()))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Path variables
         val absolutePath = getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.absolutePath
-        val profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
-        // val romPath = absolutePath?.let { "$it/ROMS" }
-
-        val profileData = profileRepository.loadProfileData(profilePath)
+        profilePath = absolutePath?.let { "$it/profile.json" } ?: "profile.json"
 
         // The ROM folder is device specific, so it is kept in the settings rather than the shared profile
         val sharedPreferences = getSharedPreferences("retrogbm_settings_prefs", MODE_PRIVATE)
@@ -191,63 +192,43 @@ class HomeActivity : ComponentActivity() {
             sharedPreferences.edit().putString(ROM_DIRECTORY_KEY, romPathIntent).apply()
         }
 
-        var romPath = sharedPreferences.getString(ROM_DIRECTORY_KEY, "")
-
-        if (romPath.isNullOrEmpty()) {
-            romPath = absolutePath?.let { "$it/ROMS" }
-
-            val files = listFilesInDirectory(romPath!!)
-            files.forEach{ file ->
-                Log.i("ROMFiles", "File: $file")
-            }
-
-            val previewData = convertFilesToGameData(files)
-            val previewMap = previewData.associateBy { it.title }
-
-            profileData.gameData.forEach { gameData ->
-                previewMap[gameData.fileName]?.let { previewGameData ->
-                    previewGameData.favourite = gameData.favourite
-                    if (gameData.lastPlayed != null) {
-                        previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
-                        previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
-                    }
-                }
-            }
-
-            previewData.sortWith(RomListOrder)
-            val previewRomData = ProfileRomData(previewData)
-
-            setContent {
-                RetroGBmTheme {
-                    Content(previewRomData)
-                }
-            }
-
+        val romPath = sharedPreferences.getString(ROM_DIRECTORY_KEY, "")
+        files = if (romPath.isNullOrEmpty()) {
+            listFilesInDirectory("$absolutePath/ROMS")
         } else {
+            listRomFilesFromUri(this, Uri.parse(romPath))
+        }
 
-            val files = listRomFilesFromUri(this, Uri.parse(romPath))
-            val previewData = convertFilesToGameData(files)
-            val previewMap = previewData.associateBy { it.title }
-
-            profileData.gameData.forEach { gameData ->
-                previewMap[gameData.fileName]?.let { previewGameData ->
-                    previewGameData.favourite = gameData.favourite
-                    if (gameData.lastPlayed != null) {
-                        previewGameData.lastPlayed = formatDateModified(gameData.lastPlayed!!)
-                        previewGameData.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
-                    }
-                }
+        setContent {
+            RetroGBmTheme {
+                Content(romData)
             }
+        }
+    }
 
-            previewData.sortWith(RomListOrder)
-            val previewRomData = ProfileRomData(previewData)
+    override fun onStart() {
+        super.onStart()
 
-            setContent {
-                RetroGBmTheme {
-                    Content(previewRomData)
+        // The profile changes while a game is played, so read it each time the list is shown
+        romData = readRomData()
+    }
+
+    private fun readRomData(): ProfileRomData {
+        val games = convertFilesToGameData(files)
+        val gamesByTitle = games.associateBy { it.title }
+
+        profileRepository.loadProfileData(profilePath).gameData.forEach { gameData ->
+            gamesByTitle[gameData.fileName]?.let { game ->
+                game.favourite = gameData.favourite
+                if (gameData.lastPlayed != null) {
+                    game.lastPlayed = formatDateModified(gameData.lastPlayed!!)
+                    game.totalPlayTimeMinutes = formatTimePlayed(gameData.totalPlayTimeMinutes.toDouble())
                 }
             }
         }
+
+        games.sortWith(RomListOrder)
+        return ProfileRomData(games)
     }
 
     private fun convertFilesToGameData(files: List<FileInfo>) : MutableList<ProfileRomGameData> {

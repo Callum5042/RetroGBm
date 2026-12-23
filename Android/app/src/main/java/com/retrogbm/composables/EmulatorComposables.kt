@@ -1,6 +1,5 @@
 package com.retrogbm.composables
 
-import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
 import android.view.MotionEvent
@@ -895,7 +894,7 @@ fun EmulatorControlsPortraitPreview() {
 }
 
 @Composable
-fun BackButtonHandler(viewModel: EmulatorViewModel = viewModel()) {
+fun BackButtonHandler(onQuit: () -> Unit) {
     val context = LocalContext.current
     var backButtonPressCount by remember { mutableIntStateOf(0) }
     var resetJob by remember { mutableStateOf<Job?>(null) }
@@ -905,8 +904,7 @@ fun BackButtonHandler(viewModel: EmulatorViewModel = viewModel()) {
         backButtonPressCount++
 
         if (backButtonPressCount >= 2) {
-            viewModel.stopEmulator()
-            (context as? Activity)?.finish()
+            onQuit()
         } else {
             Toast.makeText(context, "Press Again To Quit", Toast.LENGTH_SHORT).show()
 
