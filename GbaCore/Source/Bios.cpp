@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace Gba
@@ -515,6 +516,31 @@ namespace Gba::Op
 		bus.WriteHalfword(0x04000088, static_cast<uint16_t>((bias & ~0x3FEu) | (cpu.Registers[0] ? 0x200 : 0)));
 	}
 
+	// The rate to play a sound at for a MIDI key: the frequency in the header
+	// at R0 (offset 4) is for key 180, and each key below is a semitone lower.
+	// R1 is the key and R2 a fraction of a semitone in 256ths.
+	static void MidiKey2Freq(Cpu& cpu, Bus& bus)
+	{
+		// The semitones of an octave, as 1.31 fixed point.
+		static constexpr std::array<uint32_t, 12> Semitones = {
+			2147483648, 2275179671, 2410468894, 2553802834, 2705659852, 2866546760,
+			3037000500, 3217589947, 3408917802, 3611622603, 3826380858, 4053909305,
+		};
+		constexpr uint32_t HighestKey = 178;
+		uint32_t key = static_cast<uint8_t>(cpu.Registers[1]);
+		uint32_t fraction = static_cast<uint8_t>(cpu.Registers[2]);
+		if (key > HighestKey)
+		{
+			key = HighestKey;
+			fraction = 0xFF;
+		}
+		const auto scale = [](uint32_t semitone) { return Semitones[semitone % 12] >> (14 - semitone / 12); };
+		const uint32_t low = scale(key);
+		const uint32_t step = static_cast<uint32_t>((uint64_t(scale(key + 1) - low) * (fraction << 24)) >> 32);
+		const uint32_t frequency = bus.LoadWord(cpu.Registers[0] + 4).value_or(0);
+		cpu.Registers[0] = static_cast<uint32_t>((uint64_t(frequency) * (low + step)) >> 32);
+	}
+
 	bool SoftwareInterrupt(Cpu& cpu, Bus& bus, uint8_t function)
 	{
 		// The BIOS functions run here rather than as BIOS code, so the
@@ -535,6 +561,11 @@ namespace Gba::Op
 				if (!IntrWait(bus, cpu.Registers[0] != 0, static_cast<uint16_t>(cpu.Registers[1]))) return true;
 				break;
 			case 0x06:
+				if (!Divide(cpu)) return false;
+				break;
+			case 0x07:
+				// DivArm is Div with the numerator and denominator swapped.
+				std::swap(cpu.Registers[0], cpu.Registers[1]);
 				if (!Divide(cpu)) return false;
 				break;
 			case 0x08:
@@ -574,6 +605,9 @@ namespace Gba::Op
 				break;
 			case 0x19:
 				SoundBias(cpu, bus);
+				break;
+			case 0x1F:
+				MidiKey2Freq(cpu, bus);
 				break;
 			default:
 				return false;
