@@ -1630,6 +1630,46 @@ namespace GbaCoreTests
 			Assert::AreEqual(0x4200u, uint32_t(bus.ReadHalfword(0x04000088).value()));
 		}
 
+		TEST_METHOD(Execute_DivArmTakesTheDenominatorFirst)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			cpu.Registers[0] = 2;
+			cpu.Registers[1] = static_cast<uint32_t>(-7);
+			CallBios(cpu, bus, 0x07);
+			Assert::AreEqual(static_cast<uint32_t>(-3), cpu.Registers[0]);
+			Assert::AreEqual(static_cast<uint32_t>(-1), cpu.Registers[1]);
+			Assert::AreEqual(3u, cpu.Registers[3]);
+		}
+
+		TEST_METHOD(Execute_MidiKey2FreqScalesTheFrequencyByTheKey)
+		{
+			Bus bus;
+			Cpu cpu;
+			cpu.ProgramCounter = RomBase;
+			// A sound header, with the frequency for key 180 at offset 4.
+			constexpr uint32_t Header = 0x03000000;
+			Assert::IsTrue(bus.WriteWord(Header + 4, 13379 * 1024));
+			const auto frequency = [&](uint32_t key, uint32_t fraction)
+			{
+				cpu.Registers[0] = Header;
+				cpu.Registers[1] = key;
+				cpu.Registers[2] = fraction;
+				CallBios(cpu, bus, 0x1F);
+				return cpu.Registers[0];
+			};
+			// An octave down halves it, so key 60 is 2^10 lower.
+			Assert::AreEqual(13379u * 512, frequency(168, 0));
+			Assert::AreEqual(13379u, frequency(60, 0));
+			// Nine semitones up, then half a semitone more.
+			Assert::AreEqual(22500u, frequency(69, 0));
+			Assert::AreEqual(23169u, frequency(69, 128));
+			// Keys past 178 play the highest pitch.
+			Assert::AreEqual(12928333u, frequency(178, 255));
+			Assert::AreEqual(12928333u, frequency(255, 0));
+		}
+
 		TEST_METHOD(BiosGba_PassesIrqOpenBusCheck3)
 		{
 			VerifyBiosChecksBefore(0x21C, L"IRQ open bus");
