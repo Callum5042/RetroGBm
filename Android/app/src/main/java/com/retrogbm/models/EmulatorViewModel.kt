@@ -74,14 +74,20 @@ class EmulatorViewModel : ViewModel() {
     // Why the game stopped by itself. Null while all is well
     val gameError = MutableStateFlow<String?>(null)
 
-    // Kept here so it survives the screen rotating, like the game
+    // Kept here so they survive the screen rotating, like the game
     val fastForward = MutableStateFlow(false)
+    val rewinding = MutableStateFlow(false)
 
     private var tickJob: Job? = null
 
     fun setFastForward(enabled: Boolean, speed: Int) {
         fastForward.value = enabled
         emulator.setSpeed(if (enabled) speed else 1)
+    }
+
+    fun setRewinding(enabled: Boolean) {
+        rewinding.value = enabled
+        emulator.setRewinding(enabled)
     }
 
     fun startGame(session: GameSession) {

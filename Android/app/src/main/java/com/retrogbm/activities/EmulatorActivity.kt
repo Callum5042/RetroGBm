@@ -267,6 +267,9 @@ class EmulatorActivity : ComponentActivity() {
                             onRestart = {
                                 if (viewModel.emulator.isRunning()) {
                                     viewModel.emulator.restart()
+
+                                    // There is nothing left to rewind to
+                                    viewModel.setRewinding(false)
                                 }
                             },
                             onStop = {
@@ -440,7 +443,7 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, true)
             KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, true)
             KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, true)
-            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(true)
+            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.setRewinding(true)
 
             else -> return super.onKeyDown(keyCode, event)
         }
@@ -457,7 +460,7 @@ class EmulatorActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BUTTON_SELECT -> viewModel.emulator.pressButton(JoyPadButton.Select, false)
             KeyEvent.KEYCODE_BUTTON_L1 -> viewModel.emulator.pressButton(JoyPadButton.L, false)
             KeyEvent.KEYCODE_BUTTON_R1 -> viewModel.emulator.pressButton(JoyPadButton.R, false)
-            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.emulator.setRewinding(false)
+            KeyEvent.KEYCODE_BUTTON_L2 -> viewModel.setRewinding(false)
 
             else -> return super.onKeyUp(keyCode, event)
         }
@@ -655,6 +658,9 @@ class EmulatorActivity : ComponentActivity() {
                 Log.i("SaveState", "State saved to $saveStatePath")
             } else if (stateType == SaveStateType.Load) {
                 emulator.loadState(saveStatePath)
+
+                // There is nothing left to rewind to
+                viewModel.setRewinding(false)
                 Log.i("SaveState", "State loaded from $saveStatePath")
             }
 
