@@ -257,20 +257,21 @@ namespace Gba
 			// A semi-transparent sprite is only blended if it is the top layer.
 			semiTransparent = semiTransparent && top.target == 0x10;
 
-			// Colour special effects, where the pixel's window allows them. A
-			// semi-transparent sprite is alpha blended with a second target
-			// behind it whatever BLDCNT's effect is; otherwise the effect
-			// applies to a first target in front.
+			// Colour special effects. A semi-transparent sprite is alpha
+			// blended with a second target behind it whatever BLDCNT's effect
+			// is, even where the window turns effects off; otherwise the
+			// effect applies to a first target in front, where the pixel's
+			// window allows it.
 			uint16_t colour = top.colour;
-			if (windows[x] & 0x20)
+			const bool secondTarget = (below.target & secondTargets) != 0;
+			if (semiTransparent && secondTarget)
 			{
-				const bool secondTarget = (below.target & secondTargets) != 0;
+				colour = BlendAlphaColours(top.colour, below.colour);
+			}
+			else if (windows[x] & 0x20)
+			{
 				const bool firstTarget = (top.target & firstTargets) != 0;
-				if (semiTransparent && secondTarget)
-				{
-					colour = BlendAlphaColours(top.colour, below.colour);
-				}
-				else if (effect == 1 && firstTarget && secondTarget)
+				if (effect == 1 && firstTarget && secondTarget)
 				{
 					colour = BlendAlphaColours(top.colour, below.colour);
 				}

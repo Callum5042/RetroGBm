@@ -885,6 +885,39 @@ namespace GbaCoreTests
 			Assert::AreEqual(Green, pixels[0]);
 		}
 
+		TEST_METHOD(Ppu_SemiTransparentSpritesBlendWhereTheWindowTurnsEffectsOff)
+		{
+			// Pokemon Emerald draws its fog this way: semi-transparent sprites
+			// in windows without the effects bit.
+			Bus bus;
+			bus.WriteHalfword(0x05000002, 0x001F); // BG entry 1
+			bus.WriteHalfword(ObjPalette + 2, 0x7C00);
+			FillTile(bus, 1, 1);
+			bus.WriteHalfword(MapBase, 1); // BG0: tile 1 in column 0
+			bus.WriteHalfword(0x04000008, 0x104);
+			FillObjTile(bus, 1, 1);
+			HideSprites(bus);
+			bus.WriteHalfword(0x04000040, 0x00F0); // WIN0 covers the screen
+			bus.WriteHalfword(0x04000044, 0x00A0);
+			bus.WriteHalfword(0x04000048, 0x0011); // BG0 and OBJ, no effects
+			bus.WriteHalfword(0x04000052, 0x0808); // Half of each colour
+			bus.WriteHalfword(0x04000054, 16); // Full brightness
+			const auto draw = [&](uint16_t blendControl, uint16_t spriteMode)
+			{
+				bus.WriteHalfword(0x04000000, 0x3100); // BG0, OBJ and WIN0 on
+				bus.WriteHalfword(0x04000050, blendControl);
+				SetSprite(bus, 0, static_cast<uint16_t>(spriteMode << 10), 0, 1);
+				DrawFrameWithSprites(bus);
+				return PixelAt(bus, 0, 0);
+			};
+
+			Assert::AreEqual(Rgba(0x3C0F), draw(0x0100, 1));
+			// The window still turns off every other effect: alpha blending of
+			// a normal sprite, and brightness with no second target behind.
+			Assert::AreEqual(Blue, draw(0x0150, 0));
+			Assert::AreEqual(Blue, draw(0x0090, 1));
+		}
+
 		TEST_METHOD(Ppu_OverlappingSpritesPickPriorityThenOamNumber)
 		{
 			Bus bus;

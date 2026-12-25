@@ -282,11 +282,12 @@ def render(control, sprites, registers):
             first = effects & 0x3F
             second = (effects >> 8) & 0x3F
             eva, evb, evy = reg(BLDALPHA) & 31, (reg(BLDALPHA) >> 8) & 31, reg(BLDY) & 31
-            if allowed & L_EFFECTS:
-                second_target = bottom is not None and bottom[3] & second
-                if top[4] and second_target:
-                    colour = blend(top[2], bottom[2], eva, evb)
-                elif mode == 1 and top[3] & first and second_target:
+            second_target = bottom is not None and bottom[3] & second
+            # A semi-transparent sprite blends even with effects turned off.
+            if top[4] and second_target:
+                colour = blend(top[2], bottom[2], eva, evb)
+            elif allowed & L_EFFECTS:
+                if mode == 1 and top[3] & first and second_target:
                     colour = blend(top[2], bottom[2], eva, evb)
                 elif mode == 2 and top[3] & first:
                     colour = brighten(top[2], evy)
