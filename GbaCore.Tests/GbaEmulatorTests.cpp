@@ -918,6 +918,35 @@ namespace GbaCoreTests
 			Assert::AreEqual(Blue, draw(0x0090, 1));
 		}
 
+		TEST_METHOD(Ppu_WindowWithEqualEdgesPastTheScreenIsEmpty)
+		{
+			// Pokemon Emerald hides WIN1 this way in dark caves. WIN1V can leave
+			// the window on for every line, so its edges have to keep it empty.
+			Bus bus;
+			bus.WriteHalfword(0x05000002, 0x001F); // BG entry 1
+			FillTile(bus, 1, 1);
+			bus.WriteHalfword(MapBase, 1); // BG0: tile 1 in column 0
+			bus.WriteHalfword(0x04000008, 0x104);
+			HideSprites(bus);
+			bus.WriteHalfword(0x04000046, 0x00A0); // WIN1 on every visible line
+			bus.WriteHalfword(0x04000048, 0x0100); // BG0 inside WIN1 only
+			bus.WriteHalfword(0x0400004A, 0);
+			bus.WriteHalfword(0x04000000, 0x4100); // BG0 and WIN1 on
+			const auto draw = [&](uint16_t edges)
+			{
+				bus.WriteHalfword(0x04000042, edges);
+				DrawFrameWithSprites(bus);
+				return PixelAt(bus, 0, 0);
+			};
+
+			Assert::AreEqual(Rgba(0), draw(0xFFFF));
+			Assert::AreEqual(Rgba(0), draw(0xF5FA)); // 245 to 250
+			// An end past the screen still reaches its edge, and a start after
+			// the end still wraps round.
+			Assert::AreEqual(Rgba(0x001F), draw(0x00FF));
+			Assert::AreEqual(Rgba(0x001F), draw(0xFFFE));
+		}
+
 		TEST_METHOD(Ppu_OverlappingSpritesPickPriorityThenOamNumber)
 		{
 			Bus bus;

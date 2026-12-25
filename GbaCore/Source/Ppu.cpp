@@ -342,11 +342,11 @@ namespace Gba
 		}
 	}
 
-	bool Ppu::InsideWindow(unsigned start, unsigned end, unsigned value, unsigned limit)
+	bool Ppu::InsideWindow(unsigned start, unsigned end, unsigned value)
 	{
-		// An end past the screen stops at its edge. A start after the end
-		// wraps round: the window runs to the edge and on from the other.
-		end = std::min(end, limit);
+		// A start after the end wraps round: the window runs to the edge and
+		// on from the other. Edges past the screen are compared as written, so
+		// equal ones are an empty window: Pokemon Emerald parks WIN1 at 255-255.
 		if (start <= end) return value >= start && value < end;
 		return value >= start || value < end;
 	}
@@ -369,11 +369,11 @@ namespace Gba
 		const bool objWindow = (Control & 0x8000) && (Control & 0x1000);
 		for (unsigned x = 0; x < Display::Width; ++x)
 		{
-			if (win0 && InsideWindow(WindowBounds[0] >> 8, WindowBounds[0] & 0xFF, x, Display::Width))
+			if (win0 && InsideWindow(WindowBounds[0] >> 8, WindowBounds[0] & 0xFF, x))
 			{
 				controls[x] = WindowInside & 0x3F;
 			}
-			else if (win1 && InsideWindow(WindowBounds[1] >> 8, WindowBounds[1] & 0xFF, x, Display::Width))
+			else if (win1 && InsideWindow(WindowBounds[1] >> 8, WindowBounds[1] & 0xFF, x))
 			{
 				controls[x] = (WindowInside >> 8) & 0x3F;
 			}
