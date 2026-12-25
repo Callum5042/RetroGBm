@@ -6,7 +6,6 @@ import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -60,6 +59,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -106,6 +106,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.nio.IntBuffer
 
+// A button in the top bar, filled in while it is on
+@Composable
+private fun ToggleIconButton(on: Boolean, icon: ImageVector, description: String, onClick: () -> Unit) {
+    IconButton(
+        onClick = onClick,
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (on) Color.White else Color.Transparent,
+            contentColor = if (on) Color.Black else Color.White
+        ),
+        modifier = Modifier.semantics { stateDescription = if (on) "On" else "Off" }
+    ) {
+        Icon(imageVector = icon, contentDescription = description)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmulatorMenuBar(
@@ -129,6 +144,7 @@ fun EmulatorMenuBar(
     val linkStatus by viewModel.emulator.linkSession.status.collectAsState()
 
     val fastForward by viewModel.fastForward.collectAsState()
+    val rewinding by viewModel.rewinding.collectAsState()
 
     // The GBA core has no link cable yet, so GBA games don't offer it
     val isGba = viewModel.emulator.isGba
@@ -170,41 +186,18 @@ fun EmulatorMenuBar(
                     contentDescription = stringResource(id = R.string.quick_load)
                 )
             }
-            // Rewind, while held
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onPress = {
-                            viewModel.emulator.setRewinding(true)
-                            try {
-                                tryAwaitRelease()
-                            } finally {
-                                viewModel.emulator.setRewinding(false)
-                            }
-                        })
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.FastRewind,
-                    contentDescription = stringResource(id = R.string.rewind)
-                )
-            }
-            // Fast forward, filled in while it is on
-            IconButton(
-                onClick = { viewModel.setFastForward(!fastForward, getFastForwardSpeed(activity)) },
-                colors = IconButtonDefaults.iconButtonColors(
-                    containerColor = if (fastForward) Color.White else Color.Transparent,
-                    contentColor = if (fastForward) Color.Black else Color.White
-                ),
-                modifier = Modifier.semantics { stateDescription = if (fastForward) "On" else "Off" }
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.FastForward,
-                    contentDescription = stringResource(id = R.string.fast_forward)
-                )
-            }
+            ToggleIconButton(
+                on = rewinding,
+                icon = Icons.Filled.FastRewind,
+                description = stringResource(id = R.string.rewind),
+                onClick = { viewModel.setRewinding(!rewinding) }
+            )
+            ToggleIconButton(
+                on = fastForward,
+                icon = Icons.Filled.FastForward,
+                description = stringResource(id = R.string.fast_forward),
+                onClick = { viewModel.setFastForward(!fastForward, getFastForwardSpeed(activity)) }
+            )
 
             // Menu
             Box {
