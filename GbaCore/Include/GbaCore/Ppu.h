@@ -89,7 +89,7 @@ namespace Gba
 		// and effects (bit 5) its window shows, from WININ and WINOUT.
 		std::array<uint8_t, Display::Width> WindowControls() const;
 		// A window's left and right edges (WINxH) hold the pixel.
-		static bool InsideWindow(unsigned start, unsigned end, unsigned value, unsigned limit);
+		static bool InsideWindow(unsigned start, unsigned end, unsigned value);
 		// Colour special effects on 15-bit colours: alpha blending with
 		// BLDALPHA's EVA and EVB, and brightness up or down by BLDY's EVY.
 		uint16_t BlendAlphaColours(uint16_t top, uint16_t below) const;
