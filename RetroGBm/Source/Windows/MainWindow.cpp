@@ -311,6 +311,18 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			OnResized(hwnd, msg, wParam, lParam);
 			return 0;
 
+		case WM_SYSKEYDOWN:
+			// Alt+Enter. Other system keys, such as Alt+F4, keep their usual meaning
+			if (wParam == VK_RETURN && (HIWORD(lParam) & KF_ALTDOWN) != 0)
+			{
+				if ((HIWORD(lParam) & KF_REPEAT) == 0)
+				{
+					SetFullScreen(!m_FullScreen);
+				}
+				return 0;
+			}
+			break;
+
 		case WM_KEYDOWN:
 		case WM_KEYUP:
 			HandleKeyboardEvent(msg, wParam, lParam);
@@ -362,8 +374,9 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			PAINTSTRUCT ps;
 			HDC hdc = BeginPaint(hwnd, &ps);
 
-			// Fill screen with colour to avoid horrible effect
-			FillRect(hdc, &ps.rcPaint, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+			// Fill screen with colour to avoid horrible effect. The game is shown on black
+			const HBRUSH background = hwnd == m_Hwnd ? reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1) : static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+			FillRect(hdc, &ps.rcPaint, background);
 
 			// Text to display in place of the list
 			if (hwnd == m_Hwnd && !m_ListMessage.empty())
@@ -535,6 +548,10 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			SaveSettings("settings.json", m_Application->AppSettings);
 			break;
 		}
+
+		case m_MenuOptionsFullScreen:
+			SetFullScreen(!m_FullScreen);
+			break;
 
 		case m_MenuOptionsLinearFilter:
 		{
@@ -1074,6 +1091,7 @@ void MainWindow::LoadRom(const std::string& path)
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
+	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsFullScreen, MF_ENABLED);
 
 	std::string filename = std::filesystem::path(m_FilePath).filename().string();
 
@@ -1092,6 +1110,10 @@ void MainWindow::LoadRom(const std::string& path)
 
 void MainWindow::CloseGame()
 {
+	// The ROM list needs the menu bar
+	SetFullScreen(false);
+	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsFullScreen, MF_DISABLED);
+
 	m_Application->StopEmulator();
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
@@ -1368,6 +1390,13 @@ void MainWindow::OnKeyPressed(UINT virtual_key_code)
 		return;
 	}
 
+	// F11 switches full screen and Esc leaves it
+	if (virtual_key_code == VK_F11 || (virtual_key_code == VK_ESCAPE && m_FullScreen))
+	{
+		SetFullScreen(!m_FullScreen);
+		return;
+	}
+
 	for (size_t i = 0; i < HotkeyCount; ++i)
 	{
 		int binding = m_Application->AppSettings.keyboard_hotkeys[i];
@@ -1592,6 +1621,7 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_OptionsMenuItem, MF_STRING, m_MenuOptionsControls, L"Controls");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.enable_audio ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsEnableAudio, L"Enable Audio");
+	AppendMenuW(m_OptionsMenuItem, MF_STRING | MF_DISABLED, m_MenuOptionsFullScreen, L"Full Screen\tF11");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.stretch_display ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsStretchDisplay, L"Stretch Display");
 	AppendMenuW(m_OptionsMenuItem, (m_Application->AppSettings.linear_filtering ? MF_CHECKED : MF_UNCHECKED), m_MenuOptionsLinearFilter, L"Linear Filtering");
 	AppendMenuW(m_OptionsMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1873,9 +1903,47 @@ void MainWindow::ComputeRenderWindowSize(int* width, int* height)
 	RECT status_rect;
 	GetClientRect(m_HwndStatusbar, &status_rect);
 
-	// Compute size
+	// Compute size. The status bar is hidden in full screen
 	*width = (window_rect.right);
-	*height = (window_rect.bottom - status_rect.bottom);
+	*height = m_FullScreen ? window_rect.bottom : (window_rect.bottom - status_rect.bottom);
+}
+
+void MainWindow::SetFullScreen(bool full_screen)
+{
+	const bool has_game = !m_FilePath.empty();
+	if (full_screen == m_FullScreen || (full_screen && !has_game))
+	{
+		return;
+	}
+
+	const DWORD style = static_cast<DWORD>(GetWindowLongPtrW(m_Hwnd, GWL_STYLE));
+	if (full_screen)
+	{
+		MONITORINFO monitor = { sizeof(MONITORINFO) };
+		if (!GetWindowPlacement(m_Hwnd, &m_WindowPlacement) || !GetMonitorInfoW(MonitorFromWindow(m_Hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+		{
+			return;
+		}
+
+		// Set first, so the resizes below lay out without the status bar
+		m_FullScreen = true;
+		ShowWindow(m_HwndStatusbar, SW_HIDE);
+		SetMenu(m_Hwnd, NULL);
+		SetWindowLongPtrW(m_Hwnd, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+		SetWindowPos(m_Hwnd, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+			monitor.rcMonitor.right - monitor.rcMonitor.left, monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+			SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+	}
+	else
+	{
+		// Puts the window back where it was, maximised or not
+		m_FullScreen = false;
+		SetWindowLongPtrW(m_Hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+		ShowWindow(m_HwndStatusbar, SW_SHOW);
+		SetMenu(m_Hwnd, m_MenuBar);
+		SetWindowPlacement(m_Hwnd, &m_WindowPlacement);
+		SetWindowPos(m_Hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+	}
 }
 
 void MainWindow::SetStatusBarTitle(const std::string& text)

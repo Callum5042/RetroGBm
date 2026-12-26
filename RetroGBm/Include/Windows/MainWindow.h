@@ -148,6 +148,7 @@ private:
 	static const UINT m_MenuOptionsDmgColours = 408;
 	static const UINT m_MenuOptionsControls = 409;
 	static const UINT m_MenuOptionsSgbBorder = 410;
+	static const UINT m_MenuOptionsFullScreen = 411;
 
 	HMENU m_GameBoyMenuItem = NULL;
 
@@ -162,6 +163,11 @@ private:
 	void ComputeStatusBarSections();
 	HWND m_HwndStatusbar = NULL;
 	HMENU m_StatusBar = NULL;
+
+	// Full screen, a borderless window over the whole monitor without the menu or status bar
+	void SetFullScreen(bool full_screen);
+	bool m_FullScreen = false;
+	WINDOWPLACEMENT m_WindowPlacement = { sizeof(WINDOWPLACEMENT) };
 
 	// Other unknown atm
 	bool m_DoubleSpeed = false;
