@@ -235,7 +235,8 @@ void GbaSession::WriteSave()
     m_SaveChanged.reset();
     if (m_SavePath.empty() || !m_Emulator.SaveChanged()) return;
 
-    if (!m_Emulator.WriteSaveFile(m_SavePath))
+    m_BatteryWriteFailed = !m_Emulator.WriteSaveFile(m_SavePath);
+    if (m_BatteryWriteFailed)
     {
         Logger::Error("Failed to write GBA save: " + m_SavePath.string());
     }

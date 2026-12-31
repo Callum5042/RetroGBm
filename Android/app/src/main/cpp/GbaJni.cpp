@@ -125,16 +125,26 @@ extern "C"
         return session->LoadRom(std::move(rom), ToString(env, save_path));
     }
 
-    JNIEXPORT void JNICALL
+    JNIEXPORT jboolean JNICALL
     Java_com_retrogbm_EmulatorWrapper_gbaTick(JNIEnv*, jobject, jlong ptr)
     {
-        if (GbaSession* session = ToSession(ptr)) session->Tick();
+        if (GbaSession* session = ToSession(ptr))
+        {
+            session->Tick();
+            return session->BatteryWriteFailed();
+        }
+        return false;
     }
 
-    JNIEXPORT void JNICALL
+    JNIEXPORT jboolean JNICALL
     Java_com_retrogbm_EmulatorWrapper_gbaStop(JNIEnv*, jobject, jlong ptr)
     {
-        if (GbaSession* session = ToSession(ptr)) session->Stop();
+        if (GbaSession* session = ToSession(ptr))
+        {
+            session->Stop();
+            return session->BatteryWriteFailed();
+        }
+        return false;
     }
 
     JNIEXPORT jboolean JNICALL
@@ -144,10 +154,15 @@ extern "C"
         return session != nullptr && session->IsRunning();
     }
 
-    JNIEXPORT void JNICALL
+    JNIEXPORT jboolean JNICALL
     Java_com_retrogbm_EmulatorWrapper_gbaPause(JNIEnv*, jobject, jlong ptr, jboolean paused)
     {
-        if (GbaSession* session = ToSession(ptr)) session->Pause(paused);
+        if (GbaSession* session = ToSession(ptr))
+        {
+            session->Pause(paused);
+            return session->BatteryWriteFailed();
+        }
+        return false;
     }
 
     JNIEXPORT void JNICALL
@@ -166,7 +181,7 @@ extern "C"
     Java_com_retrogbm_EmulatorWrapper_gbaSaveState(JNIEnv* env, jobject, jlong ptr, jstring path)
     {
         GbaSession* session = ToSession(ptr);
-        if (session == nullptr) return;
+        if (!session) { ThrowRuntimeException(env, "No game loaded"); return; }
 
         if (!session->SaveState(ToString(env, path)))
         {
@@ -178,7 +193,7 @@ extern "C"
     Java_com_retrogbm_EmulatorWrapper_gbaLoadState(JNIEnv* env, jobject, jlong ptr, jstring path)
     {
         GbaSession* session = ToSession(ptr);
-        if (session == nullptr) return;
+        if (!session) { ThrowRuntimeException(env, "No game loaded"); return; }
 
         try
         {

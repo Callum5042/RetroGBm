@@ -1,0 +1,15 @@
+name: Save integrity
+on:
+  push:
+    paths: ['Shared/AtomicSave.h', 'CgbCore/**', 'GbaCore/**', 'Tests/SaveSafety/**', '.github/workflows/save-safety.yml']
+  pull_request:
+    paths: ['Shared/AtomicSave.h', 'CgbCore/**', 'GbaCore/**', 'Tests/SaveSafety/**', '.github/workflows/save-safety.yml']
+permissions:
+  contents: read
+jobs:
+  save-roundtrip:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Exercise both cores and force file write failures
+        run: python3 Tests/SaveSafety/run.py

@@ -17,6 +17,5 @@ public:
 	void SaveState(std::ostream& file) override;
 	void LoadState(std::istream& file, int version) override;
 
-private:
-	std::vector<uint8_t> m_ExternalRam;
+	// Use BaseCartridge's RAM: both guest bus access and battery I/O must see the same bytes.
 };

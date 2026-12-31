@@ -1274,7 +1274,12 @@ void Application::SaveState(const std::string& path)
 
 	if (m_Emulator->IsRunning())
 	{
-		m_Emulator->SaveState(path);
+		try { m_Emulator->SaveState(path); }
+		catch (const std::exception& ex)
+		{
+			Logger::Error("Failed to write GB save state: " + path + ": " + ex.what());
+			MessageBoxA(NULL, "Could not write this save state. The previous file was not replaced.", "Save failed", MB_OK | MB_ICONERROR);
+		}
 	}
 }
 
