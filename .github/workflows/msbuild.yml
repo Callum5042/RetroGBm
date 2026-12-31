@@ -67,6 +67,10 @@ jobs:
     - name: Make Gradle wrapper executable
       run: chmod +x Android/gradlew
 
-    - name: Build Android release APK and app bundle
+    - name: Build Android release AAB
       working-directory: Android
-      run: ./gradlew assembleRelease bundleRelease
+      run: ./gradlew bundleRelease
+
+    - name: Build Android release APK
+      working-directory: Android
+      run: ./gradlew assembleRelease
