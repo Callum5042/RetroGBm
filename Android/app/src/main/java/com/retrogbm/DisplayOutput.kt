@@ -1,21 +1,23 @@
 package com.retrogbm
 
+import androidx.annotation.Keep
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
+
+/** A process-lifetime sink shared by both cores, independent of any Activity/surface. */
 class DisplayOutput {
-    val nativePtr: Long
     private external fun nativeCreate(): Long
+    private external fun nativeCopy(ptr: Long, target: ByteBuffer, previous: Long): Long
+    private external fun nativeClear(ptr: Long)
+    val nativePtr = nativeCreate()
 
-    init {
-        nativePtr = nativeCreate()
-    }
+    private val listener = AtomicReference<Runnable?>()
+    internal fun attach(next: Runnable) { listener.set(next); next.run() }
+    internal fun detach(old: Runnable) { listener.compareAndSet(old, null) }
 
-    // Called by the emulator every frame. The screen is 160x144, or 256x224 with a Super Game Boy border
-    fun draw(pixels: IntArray, width: Int, height: Int) {
-        onDrawCallback?.invoke(pixels, width, height)
-    }
+    // Called from the emulation thread. Do not run UI or GL work here.
+    @Keep private fun onFrameAvailable() { listener.get()?.run() }
 
-    fun onDraw(callback: (pixels: IntArray, width: Int, height: Int) -> Unit) {
-        onDrawCallback = callback
-    }
-
-    private var onDrawCallback: ((pixels: IntArray, width: Int, height: Int) -> Unit)? = null
+    internal fun copyLatest(target: ByteBuffer, previous: Long) = nativeCopy(nativePtr, target, previous)
+    internal fun clear() { nativeClear(nativePtr); onFrameAvailable() }
 }
