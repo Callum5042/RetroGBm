@@ -1,6 +1,5 @@
 package com.retrogbm.video
 
-import android.app.ActivityManager
 import android.content.Context
 import android.opengl.GLSurfaceView
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -17,12 +16,9 @@ internal class GameScreenView(
     private val signal = Runnable { requestRender() }
 
     init {
-        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        // The fixed shaders also work on ES 2, so we don't exclude older devices.
-        val major = if (manager.deviceConfigurationInfo.reqGlEsVersion >= 0x30000) 3 else 2
-        setEGLContextClientVersion(major)
+        setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 0, 0, 0)
-        setRenderer(FrameRenderer(frames, context.assets) { w, h -> post { onFrameSize(w, h) } })
+        setRenderer(FrameRenderer(frames) { w, h -> post { onFrameSize(w, h) } })
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 

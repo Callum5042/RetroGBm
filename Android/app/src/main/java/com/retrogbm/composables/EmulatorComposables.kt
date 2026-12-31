@@ -876,11 +876,16 @@ fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
     var aspect by remember(display, isGba) { mutableFloatStateOf(if (isGba) 240f / 160 else 160f / 144) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val owner = LocalLifecycleOwner.current
-    key(display, owner) {
-        AndroidView(
-            modifier = if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(aspect),
-            factory = { context -> GameScreenView(context, display, owner) { w, h -> aspect = w.toFloat() / h } }
-        )
+    Box(
+        modifier = (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        key(display, owner, isGba) {
+            AndroidView(
+                modifier = Modifier.aspectRatio(aspect),
+                factory = { GameScreenView(it, display, owner) { w, h -> aspect = w.toFloat() / h } }
+            )
+        }
     }
 }
 

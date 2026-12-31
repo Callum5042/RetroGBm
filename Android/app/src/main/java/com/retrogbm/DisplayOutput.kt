@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** A process-lifetime sink shared by both cores, independent of any Activity/surface. */
 class DisplayOutput {
     private external fun nativeCreate(): Long
-    private external fun nativeCopy(ptr: Long, target: ByteBuffer, previous: Long): Long
+    private external fun nativeCopy(ptr: Long, target: ByteBuffer, dimensions: IntArray)
     private external fun nativeClear(ptr: Long)
     val nativePtr = nativeCreate()
 
@@ -18,6 +18,6 @@ class DisplayOutput {
     // Called from the emulation thread. Do not run UI or GL work here.
     @Keep private fun onFrameAvailable() { listener.get()?.run() }
 
-    internal fun copyLatest(target: ByteBuffer, previous: Long) = nativeCopy(nativePtr, target, previous)
+    internal fun copyLatest(target: ByteBuffer, dimensions: IntArray) = nativeCopy(nativePtr, target, dimensions)
     internal fun clear() { nativeClear(nativePtr); onFrameAvailable() }
 }
