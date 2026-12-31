@@ -83,9 +83,8 @@ data class SaveStateHeader(
 
 fun readSaveStateHeader(file: File): SaveStateHeader {
 
-    // Only the fixed-size header is needed for a slot listing.
-    val bytes = ByteArray(64)
-    java.io.DataInputStream(file.inputStream()).use { it.readFully(bytes) }
+    // Read the entire file into a byte array
+    val bytes = file.readBytes()
 
     // Create a ByteBuffer with the file's data
     val buffer = ByteBuffer.wrap(bytes)

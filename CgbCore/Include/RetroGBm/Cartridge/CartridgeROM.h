@@ -2,7 +2,6 @@
 
 #include "BaseCartridge.h"
 #include <cstdint>
-#include <vector>
 
 class CartridgeROM : public BaseCartridge
 {
@@ -16,6 +15,4 @@ public:
 
 	void SaveState(std::ostream& file) override;
 	void LoadState(std::istream& file, int version) override;
-
-	// Use BaseCartridge's RAM: both guest bus access and battery I/O must see the same bytes.
 };

@@ -1,7 +1,5 @@
 name: Save integrity
 on:
-  push:
-    paths: ['Shared/AtomicSave.h', 'CgbCore/**', 'GbaCore/**', 'Tests/SaveSafety/**', '.github/workflows/save-safety.yml']
   pull_request:
     paths: ['Shared/AtomicSave.h', 'CgbCore/**', 'GbaCore/**', 'Tests/SaveSafety/**', '.github/workflows/save-safety.yml']
 permissions:
@@ -11,5 +9,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Exercise both cores and force file write failures
-        run: python3 Tests/SaveSafety/run.py
+      - name: Verify save replacement and failed writes in both cores
+        run: |
+          c++ -std=c++20 -pthread -ICgbCore/Include -ICgbCore/External -IGbaCore/Include \
+            $(find CgbCore/Source GbaCore/Source -name '*.cpp' ! -name Pch.cpp) \
+            Tests/SaveSafety/save_safety.cpp -o "$RUNNER_TEMP/save-test"
+          "$RUNNER_TEMP/save-test" "$(mktemp -d)"

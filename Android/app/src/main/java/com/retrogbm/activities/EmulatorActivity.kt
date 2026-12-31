@@ -1,7 +1,6 @@
 package com.retrogbm.activities
 
 import android.app.Activity
-import android.app.AlertDialog
 import com.retrogbm.composables.BackButtonHandler
 import com.retrogbm.composables.EmulatorMenuBar
 import com.retrogbm.composables.EmulatorScreen
@@ -22,6 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import android.app.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -99,7 +99,7 @@ class EmulatorActivity : ComponentActivity() {
             } catch (e: Exception) {
                 // The file was checked before this screen opened, so this is rare
                 Log.e("EmulatorActivity", "Could not load $fileName", e)
-                Toast.makeText(this, "Could not open $fileName: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Could not open $fileName", Toast.LENGTH_LONG).show()
                 finish()
                 return
             }
@@ -116,8 +116,7 @@ class EmulatorActivity : ComponentActivity() {
             val saveStatePath = absolutePath.let { "$it/SaveStates/$fileName/Quick Save $i.state" }
             val file = File(saveStatePath)
             if (file.exists()) {
-                try { quickSaveMap[i] = readSaveStateHeader(file).dateModified }
-                catch (e: Exception) { Log.w("EmulatorActivity", "Ignoring unreadable quick slot", e) }
+                quickSaveMap[i] = readSaveStateHeader(file).dateModified
             }
         }
 
@@ -506,10 +505,10 @@ class EmulatorActivity : ComponentActivity() {
         )
 
         // Set battery path and possible create the folder
-        val batteryPath = absolutePath?.let { "$it/RomData" } ?: throw IOException("Save storage unavailable")
+        val batteryPath = absolutePath?.let { "$it/RomData" } ?: return
         val batteryPathFolder = File(batteryPath)
         if (!batteryPathFolder.exists()) {
-            if (!batteryPathFolder.mkdirs() && !batteryPathFolder.isDirectory) throw IOException("Cannot create the battery save folder")
+            batteryPathFolder.mkdirs()
             Log.i("LoadROM", "Created folder $batteryPath")
         }
 
@@ -570,7 +569,7 @@ class EmulatorActivity : ComponentActivity() {
             viewModel.emulator.saveState(File(folder, "AutoSave.state").absolutePath)
         } catch (e: Exception) {
             Log.e("EmulatorActivity", "Unable to autosave", e)
-            Toast.makeText(this, "AutoSave failed. Your last good save was kept.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Could not write the autosave.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -644,10 +643,7 @@ class EmulatorActivity : ComponentActivity() {
         val folder = File(saveStateFolder)
         if (!folder.exists()) {
             folder.mkdirs()
-            if (!folder.isDirectory) {
-                Toast.makeText(context, "Cannot create the save folder", Toast.LENGTH_LONG).show()
-                return
-            }
+            Log.i("SaveState", "Created folder $saveStateFolder")
         }
 
         // Only Quick Load gets here, as the Load State screen lists the ones there are

@@ -10,9 +10,6 @@ import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
-import androidx.activity.viewModels
-import com.retrogbm.backup.SaveTransferModel
-import com.retrogbm.backup.rememberTransferActions
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -164,7 +161,6 @@ private fun romChecksum(context: Context, uri: Uri): String {
 }
 
 class HomeActivity : ComponentActivity() {
-    private val transferModel: SaveTransferModel by viewModels()
 
     companion object {
         private const val ROM_DIRECTORY_KEY = "rom_directory"
@@ -225,7 +221,7 @@ class HomeActivity : ComponentActivity() {
 
         setContent {
             RetroGBmTheme {
-                Content(romData, emptyRomList, transferModel)
+                Content(romData, emptyRomList)
             }
         }
     }
@@ -356,8 +352,7 @@ data class ProfileRomData(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Content(previewRomData: ProfileRomData, emptyRomList: EmptyRomList, transferModel: SaveTransferModel? = null) {
-    val transfer = transferModel?.let { rememberTransferActions(it) }
+fun Content(previewRomData: ProfileRomData, emptyRomList: EmptyRomList) {
 
     val context = LocalContext.current
 
@@ -508,16 +503,6 @@ fun Content(previewRomData: ProfileRomData, emptyRomList: EmptyRomList, transfer
                                         openRomDirectoryDocumentLauncher.launch(null)
                                     }
                                 )
-                                if (transfer != null) {
-                                    DropdownMenuItem(text = { Text("Export saves…") }, onClick = {
-                                        showMenu = false
-                                        transfer.exportSaves()
-                                    })
-                                    DropdownMenuItem(text = { Text("Import saves…") }, onClick = {
-                                        showMenu = false
-                                        transfer.importSaves()
-                                    })
-                                }
                                 HorizontalDivider()
                                 DropdownMenuItem(
                                     text = { Text(stringResource(id = R.string.settings)) },

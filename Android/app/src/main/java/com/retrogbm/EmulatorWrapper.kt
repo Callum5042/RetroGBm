@@ -1,10 +1,5 @@
 package com.retrogbm
 
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
-import java.util.concurrent.atomic.AtomicBoolean
-
 enum class JoyPadButton(val buttonCode: Int) {
     A(0),
     B(1),
@@ -36,17 +31,6 @@ class EmulatorWrapper {
     // One of these is set, by the core the loaded game runs on
     private var emulatorPtr: Long = 0
     private var gbaPtr: Long = 0
-
-    // Native writes retry while dirty. Report one warning per outage, including a final
-    // flush while pausing or exiting. The emulation thread has no Android Looper.
-    private val batteryFailureReported = AtomicBoolean(false)
-
-    private fun reportBatteryFailure(failed: Boolean) {
-        if (batteryFailureReported.getAndSet(failed) == failed || !failed) return
-        Handler(Looper.getMainLooper()).post {
-            Toast.makeText(RetroGBmApp.getInstance(), "Could not write the game's battery save. Check free space; any previous save is unchanged.", Toast.LENGTH_LONG).show()
-        }
-    }
 
     val isGba: Boolean get() = gbaPtr != 0L
 
@@ -82,7 +66,6 @@ class EmulatorWrapper {
     // False when the file isn't a GBA ROM.
     fun loadGbaRom(data: ByteArray, savePath: String): Boolean {
         emulatorPtr = 0
-        batteryFailureReported.set(false)
         gbaPtr = gbaCreate(displayOutput.nativePtr)
         return gbaLoadRom(gbaPtr, data, savePath)
     }
@@ -94,7 +77,7 @@ class EmulatorWrapper {
 
     // Throws a RuntimeException if the game can't carry on
     fun tick() {
-        if (isGba) reportBatteryFailure(gbaTick(gbaPtr)) else tick(emulatorPtr)
+        if (isGba) gbaTick(gbaPtr) else tick(emulatorPtr)
     }
 
     fun setDmgColourisation(enabled: Boolean) {
@@ -144,7 +127,7 @@ class EmulatorWrapper {
     }
 
     fun stop() {
-        if (isGba) reportBatteryFailure(gbaStop(gbaPtr)) else stop(emulatorPtr)
+        if (isGba) gbaStop(gbaPtr) else stop(emulatorPtr)
     }
 
     fun isRunning(): Boolean {
@@ -162,11 +145,11 @@ class EmulatorWrapper {
     }
 
     fun pause() {
-        if (isGba) reportBatteryFailure(gbaPause(gbaPtr, true)) else pause(emulatorPtr)
+        if (isGba) gbaPause(gbaPtr, true) else pause(emulatorPtr)
     }
 
     fun resume() {
-        if (isGba) reportBatteryFailure(gbaPause(gbaPtr, false)) else resume(emulatorPtr)
+        if (isGba) gbaPause(gbaPtr, false) else resume(emulatorPtr)
     }
 
     fun restart() {
@@ -229,10 +212,10 @@ class EmulatorWrapper {
 
     private external fun gbaCreate(displayOutputPtr: Long): Long
     private external fun gbaLoadRom(gbaPtr: Long, data: ByteArray, savePath: String): Boolean
-    private external fun gbaTick(gbaPtr: Long): Boolean
-    private external fun gbaStop(gbaPtr: Long): Boolean
+    private external fun gbaTick(gbaPtr: Long)
+    private external fun gbaStop(gbaPtr: Long)
     private external fun gbaIsRunning(gbaPtr: Long): Boolean
-    private external fun gbaPause(gbaPtr: Long, paused: Boolean): Boolean
+    private external fun gbaPause(gbaPtr: Long, paused: Boolean)
     private external fun gbaRestart(gbaPtr: Long)
     private external fun gbaSetRewinding(gbaPtr: Long, rewinding: Boolean)
     private external fun gbaSaveState(gbaPtr: Long, path: String)

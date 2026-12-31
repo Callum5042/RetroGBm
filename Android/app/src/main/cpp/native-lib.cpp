@@ -15,15 +15,6 @@
 
 namespace
 {
-    struct JavaPath
-    {
-        JNIEnv* env;
-        jstring string;
-        const char* chars;
-        JavaPath(JNIEnv* e, jstring path) : env(e), string(path), chars(e->GetStringUTFChars(path, nullptr)) {}
-        ~JavaPath() { if (chars) env->ReleaseStringUTFChars(string, chars); }
-    };
-
     // A C++ exception that reaches Java closes the app, so hand it over as a Java one
     void ThrowJava(JNIEnv* env, const std::exception& ex)
     {
@@ -181,26 +172,34 @@ extern "C"
     Java_com_retrogbm_EmulatorWrapper_saveState(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
         CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
-        if (!emulator) { env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "No game loaded"); return; }
-        try
+        if (emulator != nullptr)
         {
-            JavaPath name(env, path);
-            if (name.chars) emulator->SaveState(name.chars);
+            try
+            {
+                emulator->SaveState(env->GetStringUTFChars(path, nullptr));
+            }
+            catch (const std::exception& ex)
+            {
+                ThrowJava(env, ex);
+            }
         }
-        catch (const std::exception& ex) { ThrowJava(env, ex); }
     }
 
     JNIEXPORT void JNICALL
     Java_com_retrogbm_EmulatorWrapper_loadState(JNIEnv *env, jobject thiz, jlong emulator_ptr, jstring path)
     {
         CgbEmulator* emulator = reinterpret_cast<CgbEmulator*>(emulator_ptr);
-        if (!emulator) { env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), "No game loaded"); return; }
-        try
+        if (emulator != nullptr)
         {
-            JavaPath name(env, path);
-            if (name.chars) emulator->LoadState(name.chars);
+            try
+            {
+                emulator->LoadState(env->GetStringUTFChars(path, nullptr));
+            }
+            catch (const std::exception& ex)
+            {
+                ThrowJava(env, ex);
+            }
         }
-        catch (const std::exception& ex) { ThrowJava(env, ex); }
     }
 
     JNIEXPORT void JNICALL

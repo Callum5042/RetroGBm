@@ -159,66 +159,36 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 	// Load RAM if cartridge has a battery
 	if (m_Cartridge->HasBattery())
 	{
+		auto batteryPath = [this] {
+			return m_BatteryPath.empty() ? m_Cartridge->GetCartridgeData().title + ".save" : m_BatteryPath;
+		};
+		auto* rtc = CartridgeHasRTC(m_Cartridge.get()) ? dynamic_cast<CartridgeMBC3*>(m_Cartridge.get()) : nullptr;
+		const auto path = batteryPath();
+		if (std::filesystem::exists(path))
 		{
-			std::string filename = m_Cartridge->GetCartridgeData().title + ".save";
-			if (!m_BatteryPath.empty())
-			{
-				filename = m_BatteryPath;
-			}
+			std::ifstream battery(path, std::ios::binary);
+			if (battery.get() == std::char_traits<char>::eof())
+				throw std::runtime_error("Cannot read the battery save");
 
-			// A missing file is a new game; an existing but unreadable file is not.
-			if (std::filesystem::exists(filename))
+			std::vector<uint8_t> ram(m_Cartridge->GetExternalRam().size());
+			if (!ram.empty() && !battery.read(reinterpret_cast<char*>(ram.data()), ram.size()))
 			{
-				std::ifstream battery(filename, std::ios::binary);
-				uint8_t discard = 0; // prefix used by every historical GB battery file
-				if (!battery.read(reinterpret_cast<char*>(&discard), 1))
-						throw std::runtime_error("The battery save could not be read. Keep a backup before replacing it.");
-				std::vector<uint8_t> ram(m_Cartridge->GetExternalRam().size());
-				if (!ram.empty() && !battery.read(reinterpret_cast<char*>(ram.data()), static_cast<std::streamsize>(ram.size())))
-				{
-					// Old no-mapper 0x09 builds sometimes wrote only the prefix. There is
-					// no RAM to recover in that specific case; a partial save with real bytes
-					// must never be silently treated as a blank game and overwritten.
-					if (battery.bad() || battery.gcount() != 0 || !battery.eof() ||
-						m_Cartridge->GetCartridgeData().cartridge_type != CartridgeTypeV2::ROM_RAM_BATTERY)
-						throw std::runtime_error("The battery save is incomplete. Restore a backup or move it aside to start fresh.");
-				}
-				m_Cartridge->SetExternalRam(std::move(ram));
-				if (auto* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get()); mbc3 && CartridgeHasRTC(mbc3))
-				{
-					mbc3->ReadBatteryRtc(battery);
-					mbc3->LatchRTC();
-				}
+				// Earlier 0x09 saves sometimes contained only the prefix; there is no RAM to recover.
+				const bool prefixOnly = !battery.bad() && battery.eof() && battery.gcount() == 0 &&
+					m_Cartridge->GetCartridgeData().cartridge_type == CartridgeTypeV2::ROM_RAM_BATTERY;
+				if (!prefixOnly) throw std::runtime_error("Incomplete battery save");
 			}
-			else if (auto* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get()); mbc3 && CartridgeHasRTC(mbc3))
-			{
-				mbc3->LatchRTC();
-			}
+			m_Cartridge->SetExternalRam(std::move(ram));
+			if (rtc) rtc->ReadBatteryRtc(battery);
 		}
+		if (rtc) rtc->LatchRTC();
 
-		// Set write
-		m_Cartridge->SetWriteRamCallback([&]
-		{
-			std::string filename = m_Cartridge->GetCartridgeData().title + ".save";
-			if (!m_BatteryPath.empty())
-			{
-				filename = m_BatteryPath;
-			}
-
-			RetroSave::WriteAtomically(filename, [&](std::ostream& battery)
-			{
-				uint8_t discard = 0;
-				battery.write(reinterpret_cast<char*>(&discard), 1);
-
-				std::vector<uint8_t> external_ram = m_Cartridge->GetExternalRam();
-				battery.write(reinterpret_cast<char*>(external_ram.data()), external_ram.size());
-
-				// Save RTC
-				CartridgeMBC3* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get());
-				if (mbc3 != nullptr && CartridgeHasRTC(mbc3))
-				{
-					mbc3->WriteBatteryRtc(battery);
-				}
+		m_Cartridge->SetWriteRamCallback([this, batteryPath, rtc] {
+			RetroSave::WriteAtomically(batteryPath(), [&](std::ostream& battery) {
+				battery.put(0); // Preserve the historical one-byte prefix.
+				const auto& ram = m_Cartridge->GetExternalRam();
+				if (!ram.empty()) battery.write(reinterpret_cast<const char*>(ram.data()), ram.size());
+				if (rtc) rtc->WriteBatteryRtc(battery);
 			});
 		});
 	}

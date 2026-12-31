@@ -33,7 +33,6 @@ public:
     void Tick();
     void Stop();
     bool IsRunning() const { return m_Running; }
-    bool BatteryWriteFailed() const { return m_BatteryWriteFailed; }
     void Pause(bool pause);
     void Restart();
 
@@ -84,7 +83,6 @@ private:
     std::optional<std::chrono::steady_clock::time_point> m_SaveChanged;
 
     std::atomic<bool> m_Running = false;
-    std::atomic<bool> m_BatteryWriteFailed = false;
     std::atomic<uint16_t> m_Keys = 0;
     std::atomic<float> m_FrameTimeMultiplier = 1.0f;
 
