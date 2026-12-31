@@ -1,0 +1,43 @@
+name: Verify Android release
+description: Build the release without production credentials and verify the bundle and its APK splits.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      with:
+        distribution: temurin
+        java-version: '17'
+        cache: gradle
+        cache-dependency-path: |
+          Android/**/*.gradle.kts
+          Android/gradle/wrapper/gradle-wrapper.properties
+    - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      with:
+        packages: platform-tools platforms;android-36 build-tools;35.0.0 cmake;3.22.1 ndk;27.0.12077973
+    - name: Test, check release lint and build the unsigned APK and AAB
+      shell: bash
+      working-directory: Android
+      run: ./gradlew --console=plain :app:testReleaseUnitTest :app:lintVitalRelease :app:assembleRelease :app:bundleRelease
+    - name: Check release manifest, ABIs, ELF alignment and bundle-generated APKs
+      shell: bash
+      run: |
+        set -euo pipefail
+        export BUNDLETOOL_JAR="$RUNNER_TEMP/bundletool-all-1.18.2.jar"
+        curl --fail --silent --show-error --location --retry 3 \
+          'https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar' -o "$BUNDLETOOL_JAR"
+        echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $BUNDLETOOL_JAR" | sha256sum --check
+        Android/release/verify_bundle.sh Android/app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/retrogbm-smoke.apks"
+    - name: Exercise signing and rejection paths with a disposable CI key
+      shell: bash
+      run: Android/release/test_signing.sh Android/app/build/outputs/bundle/release/app-release.aab
+    - name: Grant runner access to hardware virtualization
+      shell: bash
+      run: sudo chown "$(id -un)" /dev/kvm && test -w /dev/kvm
+    - name: Install the verified splits and cold-start on Android 16, 16 KiB
+      uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+      with:
+        api-level: 36
+        arch: x86_64
+        target: google_apis_ps16k
+        disable-linux-hw-accel: false
+        script: Android/release/smoke_api36.sh "$RUNNER_TEMP/retrogbm-smoke.apks" "$RUNNER_TEMP/bundletool-all-1.18.2.jar"
