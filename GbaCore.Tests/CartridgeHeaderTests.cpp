@@ -3,6 +3,8 @@
 #include <GbaCore/Cartridge/CartridgeHeader.h>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -196,6 +198,17 @@ namespace GbaCoreTests
 
 			// Assert
 			Assert::IsFalse(header.logo_matches);
+		}
+
+		TEST_METHOD(ReadCartridgeHeader_RecognisesLogoInDiagnosticRom)
+		{
+			const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
+			std::ifstream rom(root / "RetroGBm/Resources/testroms/GBA/mgba/suite.gba", std::ios::binary);
+			std::vector<uint8_t> header(CartridgeHeaderEnd);
+			Assert::IsTrue(static_cast<bool>(rom.read(reinterpret_cast<char*>(header.data()), header.size())));
+			Assert::IsTrue(Read(header).logo_matches);
+			header[0x9F] ^= 1;
+			Assert::IsFalse(Read(header).logo_matches);
 		}
 
 		TEST_METHOD(EntryPointAddress_BranchInstruction_ReturnsTarget)

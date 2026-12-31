@@ -1,7 +1,5 @@
 package com.retrogbm.activities
 
-import androidx.compose.ui.res.stringResource
-import com.retrogbm.R
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -40,6 +38,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -61,11 +60,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.retrogbm.LinkSession
 import com.retrogbm.LinkState
 import com.retrogbm.LinkStatus
+import com.retrogbm.R
 import com.retrogbm.RecentHost
 import com.retrogbm.RetroGBmApp
 import com.retrogbm.joinedLabel
@@ -350,7 +351,7 @@ private fun JoinContent(
         // Recent hosts share the space under the address with the join status. Tapping one fills the address.
         recentHosts.isNotEmpty() -> Column {
             Text("Recent", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
-            androidx.compose.material3.TextButton(onClick = onClearRecent) { Text(stringResource(R.string.clear_recent_hosts)) }
+            TextButton(onClick = onClearRecent) { Text(stringResource(R.string.clear_recent_hosts)) }
             recentHosts.forEach { host ->
                 Surface(
                     onClick = { onAddressChange(host.address) },
