@@ -26,6 +26,11 @@ void Apu::Tick()
 	for (int i = 0; i < 4; i++)
 	{
 		int channel_sample = m_SoundChannels[i]->TickChannel();
+		if (!m_SoundChannels[i]->IsEnabled()) channel_sample = 0;
+		// PCM12/34 tap the digital channels before routing and master gain.
+		auto& pcm = i < 2 ? Context.pcm12 : Context.pcm34;
+		const int shift = (i & 1) * 4;
+		pcm = uint8_t((pcm & ~(15 << shift)) | ((channel_sample & 15) << shift));
 
 		// Sound panning
 		int selection = Context.sound_panning;
@@ -116,6 +121,8 @@ void Apu::Write(uint16_t address, uint8_t value)
 
 int Apu::Read(uint16_t address)
 {
+	if (address == 0xFF76) return Context.pcm12;
+	if (address == 0xFF77) return Context.pcm34;
 	if (address == 0xFF26)
 	{
 		int result = 0;
@@ -200,6 +207,7 @@ void Apu::Start()
 
 void Apu::Stop()
 {
+	Context.pcm12 = Context.pcm34 = 0;
 	if (m_SoundOutput) m_SoundOutput->Stop();
 	for (auto& channel : m_SoundChannels)
 	{

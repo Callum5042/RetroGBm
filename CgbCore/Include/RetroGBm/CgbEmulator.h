@@ -61,6 +61,8 @@ public:
 	virtual void WriteBus(uint16_t address, uint8_t value) = 0;
 };
 
+enum class GbHardwareModel { Cgb, Dmg };
+
 class CgbEmulator : public IBus
 {
 	IDisplayOutput* m_DisplayOutput = nullptr;
@@ -68,7 +70,7 @@ class CgbEmulator : public IBus
 	INetworkOutput* m_NetworkOutput = nullptr;
 
 public:
-	CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output);
+	CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output, GbHardwareModel hardware = GbHardwareModel::Cgb);
 	CgbEmulator(std::unique_ptr<BaseCartridge> cartridge, ISoundOutput* soundOutput);
 	virtual ~CgbEmulator();
 
@@ -222,6 +224,7 @@ public:
 	void LinkCableData(uint8_t data);
 
 private:
+	GbHardwareModel m_Hardware = GbHardwareModel::Cgb;
 	bool m_FramePacingEnabled = true;
 	bool m_DmgColourisation = true;
 	mutable std::mutex m_EmulatorMutex;

@@ -24,6 +24,32 @@ public:
         Assert::AreEqual(1, int(f.cpu.GetInterruptFlags() & 1)); f.Dots(456 * 10);
         Assert::AreEqual(0, int(f.display.Read(0xFF44))); Assert::AreEqual(0, int(f.ppu.GetDot()));
     }
+    TEST_METHOD(Line144Mode2InterruptUsesPhysicalPpuTiming)
+    {
+        // The four-dot difference is measured by Mooneye's vblank_stat_intr-C/-GS,
+        // even though both independent probes use a monochrome cartridge header.
+        for (int profile = 0; profile < 3; ++profile)
+        {
+            const bool cgbHardware = profile != 0;
+            Fixture f(profile == 2); // DMG, CGB compatibility, CGB colour.
+            f.ppu.SetCgbHardware(cgbHardware);
+            f.display.Write(0xFF41, 0x20); // interrupt only on mode 2
+            f.Dots(143 * 456 + 451);
+            f.cpu.SetInterrupt(0);
+            Assert::AreEqual(int(LcdMode::HBlank), int(f.display.GetLcdMode()));
+            f.Dots(1); // physical LY transitions to 144 just before mode 1
+            Assert::AreEqual(cgbHardware ? 2 : 0, int(f.cpu.GetInterruptFlags() & 3));
+            f.cpu.SetInterrupt(0);
+            f.Dots(3);
+            Assert::AreEqual(0, int(f.cpu.GetInterruptFlags() & 3));
+            f.Dots(1); // VBlank now, and (only on DMG) the mode-2 pulse
+            Assert::AreEqual(cgbHardware ? 1 : 3, int(f.cpu.GetInterruptFlags() & 3));
+            Assert::AreEqual(int(LcdMode::VBlank), int(f.display.GetLcdMode()));
+            f.cpu.SetInterrupt(0);
+            f.Dots(4);
+            Assert::AreEqual(0, int(f.cpu.GetInterruptFlags() & 3));
+        }
+    }
     TEST_METHOD(StatSourcesShareOneInterruptLine)
     {
         Fixture f; f.display.Write(0xFF41, 0x60); f.cpu.SetInterrupt(0); f.Dots(80);
@@ -163,7 +189,8 @@ public:
     TEST_METHOD(SaveStateRestoresSpeedAndDmgColourPreference)
     {
         Output output; NullSoundOutput sound; NullNetworkOutput network; CgbEmulator emulator(&output, &sound, &network);
-        emulator.SetFramePacingEnabled(false); emulator.LoadRom((RomRoot() / "cgb-acid2.gbc").string());
+        emulator.SetFramePacingEnabled(false);
+        Assert::IsTrue(emulator.LoadRom((RomRoot() / "cgb-acid2.gbc").string()), L"Missing cgb-acid2.gbc test fixture");
         emulator.SetDmgColourisation(false); emulator.WriteIO(0xFF4D, 1); emulator.SetSpeedMode(); emulator.Cycle(49);
         auto path = std::filesystem::temp_directory_path() / "RetroGBm-video-full.state";
         emulator.SaveState(path.string()); emulator.Cycle(36000);
@@ -183,7 +210,11 @@ public:
         {
             if (entry.path().extension() != ".gb") continue;
             ++tested;
-            Output output; NullSoundOutput sound; NullNetworkOutput network; CgbEmulator emulator(&output, &sound, &network);
+            // Mooneye's -GS suffix explicitly targets DMG/MGB/SGB silicon.
+            // Running these probes on a CGB in monochrome mode is not equivalent.
+            const auto hardware = entry.path().stem().string().ends_with("-GS") ? GbHardwareModel::Dmg : GbHardwareModel::Cgb;
+            Output output; NullSoundOutput sound; NullNetworkOutput network;
+            CgbEmulator emulator(&output, &sound, &network, hardware);
             emulator.SetFramePacingEnabled(false); emulator.LoadRom(entry.path().string());
             bool passed = false;
             for (int i = 0; i < 3000000; ++i)

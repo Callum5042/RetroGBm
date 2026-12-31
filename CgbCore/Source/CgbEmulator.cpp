@@ -45,7 +45,8 @@ namespace
 
 CgbEmulator* CgbEmulator::Instance = nullptr;
 
-CgbEmulator::CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output)
+CgbEmulator::CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output, GbHardwareModel hardware)
+	: m_Hardware(hardware)
 {
 	m_DisplayOutput = display_output;
 	m_SoundOutput = sound_output;
@@ -332,20 +333,25 @@ void CgbEmulator::PauseForDebugger(PauseInfo info)
 void CgbEmulator::ResetStartup()
 {
 	m_MapBootRom = m_EnableBootRom;
-	m_Cpu->Init(m_MapBootRom);
-	m_Timer->Init(m_MapBootRom ? 0 : BootDiv(m_Cartridge.get()));
+	const bool cgb = m_Hardware == GbHardwareModel::Cgb;
+	m_Cpu->Init(m_MapBootRom, cgb);
+	m_Timer->Init(m_MapBootRom ? 0 : (cgb ? BootDiv(m_Cartridge.get()) : 0xABCC));
 	m_SerialData[0] = 0;
-	m_SerialData[1] = 0x7F; // CGB SC at handoff, no transfer active
+	m_SerialData[1] = !m_MapBootRom && cgb && !m_Cartridge->IsColourModeDMG() ? 3 : 0;
+	m_Joypad->Write(!m_MapBootRom && cgb && m_Cartridge->IsColourModeDMG() ? 0x30 : 0);
 	m_Ram->SetWorkRamBank(0);
-	m_Display->Init(m_MapBootRom);
+	m_Display->Init(m_MapBootRom, cgb);
 	m_Display->SetDmgColourisation(m_DmgColourisation);
+	m_Ppu->SetCgbHardware(cgb);
 	m_Ppu->Init();
 
 	if (!m_MapBootRom)
 	{
-		// Match the silent boot program without running it. No channel is triggered.
+		// CH1 is active at hand-off, but its digital sample is silent.
 		m_Apu->Write(0xFF26, 0x80);
 		m_Apu->Write(0xFF11, 0x80);
+		m_Apu->Write(0xFF12, 0x09);
+		m_Apu->Write(0xFF14, 0x80);
 		m_Apu->Write(0xFF12, 0xF3);
 		m_Apu->Write(0xFF24, 0x77);
 		m_Apu->Write(0xFF25, 0xF3);
@@ -704,7 +710,7 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 	}
 	else if (address == 0xFF02)
 	{
-		return m_SerialData[1];
+		return m_SerialData[1] | (m_Display->IsColour() ? 0x7C : 0x7E);
 	}
 	else if (((address >= 0xFF04) && (address <= 0xFF07)))
 	{
@@ -762,6 +768,7 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 	}
 	else if (address >= 0xFF72 && address <= 0xFF75)
 	{
+		if (m_Hardware == GbHardwareModel::Dmg) return 0xFF;
 		// $FF72/$FF73 are read/write on CGB hardware in either mode, $FF74 only in CGB mode,
 		// and $FF75 has only bits 4-6 writable
 		uint8_t value = m_UndocumentedRegisters[address - 0xFF72];
@@ -769,6 +776,9 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 		if (address == 0xFF75) return uint8_t(0x8F | value);
 		return value;
 	}
+
+	if (address == 0xFF76 || address == 0xFF77)
+		return m_Hardware == GbHardwareModel::Cgb ? m_Apu->Read(address) : 0xFF;
 
 	std::stringstream ss;
 	ss << "Unsupported ReadIO: 0x" << std::hex << address;
@@ -795,10 +805,10 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	}
 	else if (address == 0xFF02)
 	{
-		m_SerialData[1] = value;
+		m_SerialData[1] = value & (m_Display->IsColour() ? 0x83 : 0x81);
 
 		// Transfer started
-		if (value & 0x80)
+		if ((value & 0x80) && m_NetworkOutput)
 		{
 			m_NetworkOutput->SendData(m_SerialData[0]);
 		}
@@ -829,7 +839,7 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	else if (address == 0xFF4C)
 	{
 		// KEY0 can only select CGB or compatibility mode before the one-way lock.
-		if (m_MapBootRom)
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Cgb)
 		{
 			m_Display->SetColourMode((value & 4) == 0);
 			if (!m_Display->IsColour())
@@ -896,7 +906,7 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	}
 	else if (address >= 0xFF72 && address <= 0xFF75)
 	{
-		if (address == 0xFF74 && !m_Display->IsColour()) return;
+		if (m_Hardware == GbHardwareModel::Dmg || (address == 0xFF74 && !m_Display->IsColour())) return;
 		m_UndocumentedRegisters[address - 0xFF72] = address == 0xFF75 ? uint8_t(value & 0x70) : value;
 		return;
 	}
@@ -935,9 +945,10 @@ uint8_t CgbEmulator::ReadBusDirect(uint16_t address)
 {
 	if (address >= 0x0000 && address <= 0x7FFF)
 	{
-		// The core models a CGB, including for monochrome cartridges. Its header
-		// at $0100..$01FF remains visible throughout the reset program.
-		if (m_MapBootRom && (address < 0x0100 || (address >= 0x0200 && address < 0x0900)))
+		// Both chips expose the cartridge header; only CGB has the second boot window.
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Dmg && address < 0x0100)
+			return RetroGBmBoot::Dmg[address];
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Cgb && (address < 0x0100 || (address >= 0x0200 && address < 0x0900)))
 		{
 			return RetroGBmBoot::Cgb[address];
 		}

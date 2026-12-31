@@ -18,7 +18,7 @@ Cpu::Cpu(BaseCartridge* cartridge) : m_Cartridge(cartridge)
 {
 }
 
-void Cpu::Init(bool runBootRom)
+void Cpu::Init(bool runBootRom, bool cgbHardware)
 {
 	m_InterruptMasterFlag = false;
 	m_EnablingInterrupts = false;
@@ -33,7 +33,15 @@ void Cpu::Init(bool runBootRom)
 
 	if (runBootRom) return; // The instructions, not the host, establish handoff registers.
 
-	if (m_Cartridge->IsColourModeDMG())
+	if (!cgbHardware)
+	{
+		const auto& data = m_Cartridge->GetCartridgeData().data;
+		SetRegister(RegisterType16::REG_AF, data.size() > 0x14D && data[0x14D] ? 0x01B0 : 0x0180);
+		SetRegister(RegisterType16::REG_BC, 0x0013);
+		SetRegister(RegisterType16::REG_DE, 0x00D8);
+		SetRegister(RegisterType16::REG_HL, 0x014D);
+	}
+	else if (m_Cartridge->IsColourModeDMG())
 	{
 		// CGB hardware running a monochrome cartridge (not a physical DMG).
 		const auto& rom = m_Cartridge->GetCartridgeData().data;

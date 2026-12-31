@@ -14,13 +14,15 @@ Display::Display(BaseCartridge* cartridge, IDisplayOutput* output) : m_Cartridge
 	Init();
 }
 
-void Display::Init(bool bootRom)
+void Display::Init(bool bootRom, bool cgbHardware)
 {
 	// At reset a CGB exposes its colour registers even for a DMG cartridge.
-	m_Colour = bootRom || (m_Cartridge && !m_Cartridge->IsColourModeDMG());
+	m_CgbHardware = cgbHardware;
+	m_Colour = cgbHardware && (bootRom || (m_Cartridge && !m_Cartridge->IsColourModeDMG()));
 	m_Registers = {};
 	m_Registers[0] = bootRom ? 0 : 0x91;
 	m_Registers[1] = 0x80;
+	m_Registers[6] = cgbHardware ? 0 : 0xFF;
 	m_Registers[7] = 0xFC;
 	m_Registers[8] = m_Registers[9] = 0xFF;
 
@@ -32,8 +34,8 @@ void Display::Init(bool bootRom)
 		InitCompatibilityPalettes();
 	}
 
-	m_BgIndex = 0;
-	m_ObjIndex = 0;
+	m_BgIndex = !bootRom && cgbHardware && !m_Colour ? 0x88 : 0;
+	m_ObjIndex = !bootRom && cgbHardware && !m_Colour ? 0x90 : 0;
 	m_Priority = 0;
 
 	m_Front.fill(0xFFFFFFFF);
@@ -48,7 +50,7 @@ uint8_t Display::Read(uint16_t address) const
 		return m_Registers[address - 0xFF40];
 	}
 
-	if (!m_Colour)
+	if (!m_CgbHardware || (!m_Colour && address != 0xFF68 && address != 0xFF6A))
 	{
 		return 0xFF;
 	}
@@ -163,7 +165,7 @@ uint32_t Display::GetColourFromBackgroundPalette(uint8_t palette, uint8_t index)
 		return Colour(m_Background, palette, index);
 	}
 
-	if (m_DmgColourisation)
+	if (m_CgbHardware && m_DmgColourisation)
 	{
 		return Colour(m_Background, 0, (m_Registers[7] >> ((index & 3) * 2)) & 3);
 	}
@@ -179,7 +181,7 @@ uint32_t Display::GetColourFromObjectPalette(uint8_t palette, uint8_t index) con
 		return Colour(m_Objects, palette, index);
 	}
 
-	if (m_DmgColourisation)
+	if (m_CgbHardware && m_DmgColourisation)
 	{
 		return Colour(m_Objects, palette & 1, (m_Registers[8 + (palette & 1)] >> ((index & 3) * 2)) & 3);
 	}
@@ -318,7 +320,7 @@ void Display::FinishBoot()
 {
 	// A frontend display option, not firmware data: retain the emulator's
 	// pre-existing per-title colourisation for users who enable it.
-	if (!m_Colour) InitCompatibilityPalettes();
+	if (m_CgbHardware && !m_Colour) InitCompatibilityPalettes();
 }
 
 void Display::InitCompatibilityPalettes()
