@@ -5,9 +5,11 @@
 #include <vector>
 #include <thread>
 #include <mutex>
+#include <algorithm>
 #include <fstream>
 #include <chrono>
 #include <sstream>
+#include "../../Shared/AtomicSave.h"
 
 #include "RetroGBm/Cpu.h"
 #include "RetroGBm/Ram.h"
@@ -157,70 +159,42 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 	// Load RAM if cartridge has a battery
 	if (m_Cartridge->HasBattery())
 	{
+		auto batteryPath = [this] {
+			return m_BatteryPath.empty() ? m_Cartridge->GetCartridgeData().title + ".save" : m_BatteryPath;
+		};
+		auto* rtc = CartridgeHasRTC(m_Cartridge.get()) ? dynamic_cast<CartridgeMBC3*>(m_Cartridge.get()) : nullptr;
+		const auto path = batteryPath();
+		if (std::filesystem::exists(path))
 		{
-			std::string filename = m_Cartridge->GetCartridgeData().title + ".save";
-			if (!m_BatteryPath.empty())
+			std::ifstream battery(path, std::ios::binary);
+			if (battery.get() == std::char_traits<char>::eof())
+				throw std::runtime_error("Cannot read the battery save");
+
+			std::vector<uint8_t> ram(m_Cartridge->GetExternalRam().size());
+			if (!ram.empty() && !battery.read(reinterpret_cast<char*>(ram.data()), ram.size()))
 			{
-				filename = m_BatteryPath;
+				// Earlier 0x09 saves sometimes contained only the prefix; there is no RAM to recover.
+				const bool prefixOnly = !battery.bad() && battery.eof() && battery.gcount() == 0 &&
+					m_Cartridge->GetCartridgeData().cartridge_type == CartridgeTypeV2::ROM_RAM_BATTERY;
+				if (!prefixOnly) throw std::runtime_error("Incomplete battery save");
 			}
-
-			std::ifstream battery(filename, std::ios::in | std::ios::binary);
-
-			// Discard is currently required it will break current battery saves if removed
-			uint8_t discard = 0;
-			battery.read(reinterpret_cast<char*>(&discard), 1);
-
-			std::vector<uint8_t> external_ram;
-			external_ram.resize(m_Cartridge->GetExternalRam().size());
-
-			battery.read(reinterpret_cast<char*>(external_ram.data()), external_ram.size());
-			m_Cartridge->SetExternalRam(std::move(external_ram));
-
-			// Save RTC
-			CartridgeMBC3* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get());
-			if (mbc3 != nullptr && CartridgeHasRTC(mbc3))
-			{
-				mbc3->ReadBatteryRtc(battery);
-
-				Logger::Info("MBC3 - Last unix epoch: " + std::to_string(mbc3->m_RtcData.m_UnixEpoch));
-
-				// Catch the clock up on the real time passed since it was saved
-				mbc3->LatchRTC();
-			}
-
-			battery.close();
+			m_Cartridge->SetExternalRam(std::move(ram));
+			if (rtc) rtc->ReadBatteryRtc(battery);
 		}
+		if (rtc) rtc->LatchRTC();
 
-		// Set write
-		m_Cartridge->SetWriteRamCallback([&]
-		{
-			std::string filename = m_Cartridge->GetCartridgeData().title + ".save";
-			if (!m_BatteryPath.empty())
-			{
-				filename = m_BatteryPath;
-			}
-
-			std::ofstream battery(filename, std::ios::out | std::ios::binary);
-
-			uint8_t discard = 0;
-			battery.write(reinterpret_cast<char*>(&discard), 1);
-
-			std::vector<uint8_t> external_ram = m_Cartridge->GetExternalRam();
-			battery.write(reinterpret_cast<char*>(external_ram.data()), external_ram.size());
-
-			// Save RTC
-			CartridgeMBC3* mbc3 = dynamic_cast<CartridgeMBC3*>(m_Cartridge.get());
-			if (mbc3 != nullptr && CartridgeHasRTC(mbc3))
-			{
-				mbc3->WriteBatteryRtc(battery);
-			}
-
-			battery.close();
+		m_Cartridge->SetWriteRamCallback([this, batteryPath, rtc] {
+			RetroSave::WriteAtomically(batteryPath(), [&](std::ostream& battery) {
+				battery.put(0); // Preserve the historical one-byte prefix.
+				const auto& ram = m_Cartridge->GetExternalRam();
+				if (!ram.empty()) battery.write(reinterpret_cast<const char*>(ram.data()), ram.size());
+				if (rtc) rtc->WriteBatteryRtc(battery);
+			});
 		});
 	}
 
 	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	m_CurrentTimeStamp = std::chrono::steady_clock::now();
 
 	m_Running = true;
 
@@ -1089,7 +1063,8 @@ bool CgbEmulator::GetSaveStateDateCreated(const std::string& filepath, time_t* d
 	if (file.is_open())
 	{
 		SaveStateHeader header;
-		file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
+		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)) ||
+			!std::equal(std::begin(header.checksum), std::end(header.checksum), m_FileChecksum.begin())) return false;
 
 		*time_played = header.time_played;
 
@@ -1114,17 +1089,16 @@ void CgbEmulator::SaveState(const std::string& filepath)
 	// Read header when saving to get the current details
 	time_t date_created = 0;
 	double time_played = 0;
+	if (m_FileChecksum.size() != sizeof(SaveStateHeader{}.checksum))
+		throw std::runtime_error("Cannot save before loading a game");
 	bool has_date_created = GetSaveStateDateCreated(filepath, &date_created, &time_played);
-
-	// Write to file
-	std::fstream file(filepath, std::ios::binary | std::ios::out);
 
 	SaveStateHeader header;
 	header.date_created = (has_date_created ? date_created : std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
 	header.date_modified = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 
 	// Determine the timestamp
-	auto current_time = std::chrono::high_resolution_clock::now();
+	auto current_time = std::chrono::steady_clock::now();
 	auto timestamp = m_CurrentTimeStamp;
 
 	auto timestamp_iterator = m_StateTimestamps.find(filepath);
@@ -1140,11 +1114,14 @@ void CgbEmulator::SaveState(const std::string& filepath)
 	// Set file checksum used for validation
 	std::copy(m_FileChecksum.begin(), m_FileChecksum.begin() + sizeof(header.checksum), header.checksum);
 
-	file.write(reinterpret_cast<const char*>(&header), sizeof(SaveStateHeader));
-	WriteState(file);
+	RetroSave::WriteAtomically(filepath, [&](std::ostream& file)
+	{
+		file.write(reinterpret_cast<const char*>(&header), sizeof(SaveStateHeader));
+		WriteState(file);
+	});
 
 	// Store timestamp data
-	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
+	m_StateTimestamps[filepath] = std::chrono::steady_clock::now();
 }
 
 void CgbEmulator::WriteState(std::ostream& file)
@@ -1335,12 +1312,12 @@ void CgbEmulator::LoadState(const std::string& filepath)
 	ReadState(file, header.version);
 
 	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	m_CurrentTimeStamp = std::chrono::steady_clock::now();
 
 	auto timestamp_iterator = m_StateTimestamps.find(filepath);
 	if (timestamp_iterator != m_StateTimestamps.end())
 	{
-		timestamp_iterator->second = std::chrono::high_resolution_clock::now();
+		timestamp_iterator->second = std::chrono::steady_clock::now();
 	}
 }
 

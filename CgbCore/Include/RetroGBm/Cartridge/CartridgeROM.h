@@ -2,7 +2,6 @@
 
 #include "BaseCartridge.h"
 #include <cstdint>
-#include <vector>
 
 class CartridgeROM : public BaseCartridge
 {
@@ -16,7 +15,4 @@ public:
 
 	void SaveState(std::ostream& file) override;
 	void LoadState(std::istream& file, int version) override;
-
-private:
-	std::vector<uint8_t> m_ExternalRam;
 };

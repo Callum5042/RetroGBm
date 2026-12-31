@@ -21,7 +21,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.appcompat.app.AlertDialog
+import android.app.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -569,6 +569,7 @@ class EmulatorActivity : ComponentActivity() {
             viewModel.emulator.saveState(File(folder, "AutoSave.state").absolutePath)
         } catch (e: Exception) {
             Log.e("EmulatorActivity", "Unable to autosave", e)
+            Toast.makeText(this, "Could not write the autosave.", Toast.LENGTH_LONG).show()
         }
     }
 

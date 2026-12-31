@@ -1,6 +1,8 @@
 #include "GbaCore/GbaEmulator.h"
 #include "GbaCore/Cartridge/CartridgeHeader.h"
 
+#include "../../Shared/AtomicSave.h"
+
 #include <algorithm>
 #include <bit>
 #include <fstream>
@@ -124,21 +126,19 @@ namespace Gba
 		const auto data = SaveData();
 		if (data.empty()) return false;
 
-		auto temporary = path;
-		temporary += ".tmp";
-		std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-		file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
-		if (HasClock())
+		try
 		{
-			const auto clock = m_Bus.Clock.Save();
-			file.write(reinterpret_cast<const char*>(clock.data()), static_cast<std::streamsize>(clock.size()));
+			RetroSave::WriteAtomically(path, [&](std::ostream& file)
+			{
+				file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+				if (HasClock())
+				{
+					const auto clock = m_Bus.Clock.Save();
+					file.write(reinterpret_cast<const char*>(clock.data()), static_cast<std::streamsize>(clock.size()));
+				}
+			});
 		}
-		file.close();
-		if (!file) return false;
-
-		std::error_code error;
-		std::filesystem::rename(temporary, path, error);
-		if (error) return false;
+		catch (const std::exception&) { return false; }
 		m_Bus.Save.ClearChanged();
 		m_Bus.Clock.ClearChanged();
 		return true;
@@ -395,31 +395,16 @@ namespace Gba
 		header.timePlayed = std::bit_cast<uint64_t>(TimePlayed().count());
 		header.romChecksum = m_RomChecksum;
 
-		auto temporary = path;
-		temporary += ".tmp";
-		std::error_code error;
 		try
 		{
-			std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-			if (!file) return false;
-			State::Writer state(file);
-			SerializeHeader(header, state);
-			WriteState(state);
-			file.close();
-			if (!file) throw std::runtime_error("Unable to write the save state");
+			RetroSave::WriteAtomically(path, [&](std::ostream& file)
+			{
+				State::Writer state(file);
+				SerializeHeader(header, state);
+				WriteState(state);
+			});
 		}
-		catch (const std::exception&)
-		{
-			std::filesystem::remove(temporary, error);
-			return false;
-		}
-
-		std::filesystem::rename(temporary, path, error);
-		if (error)
-		{
-			std::filesystem::remove(temporary, error);
-			return false;
-		}
+		catch (const std::exception&) { return false; }
 		return true;
 	}
 
