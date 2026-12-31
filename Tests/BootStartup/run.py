@@ -18,7 +18,7 @@ def main():
     parser.add_argument('--build-dir', type=Path, help='keep the test executable here for additional diagnostics')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--check-generator', action='store_true', help='also reassemble the checked-in header (requires RGBDS 1.0.0 on PATH)')
-    parser.add_argument('--mooneye', action='store_true', help='run the existing MIT-licensed register and timer probes too')
+    parser.add_argument('--mooneye', action='store_true', help='run the 21 boot, bus, timer and PPU probes against the relevant hardware models')
     args = parser.parse_args()
     if not 1 <= args.jobs <= 64:
         parser.error('--jobs must be 1 to 64')
@@ -45,9 +45,16 @@ def main():
         subprocess.run([binary, scratch], check=True)
         if args.mooneye:
             root = ROOT / 'RetroGBm/Resources/testroms/Gekkio'
-            for mode, name in [('boot', 'misc/boot_regs-cgb.gb'), ('skip', 'misc/boot_regs-cgb.gb'),
-                               ('dmg', 'acceptance/boot_regs-dmgABC.gb'), ('boot', 'acceptance/timer/tima_reload.gb')]:
-                subprocess.run([binary, '--mooneye', mode, root / name], check=True)
+            # Same immutable, MIT-licensed cartridge, both startup paths. A DMG cartridge
+            # running on a CGB is not the same machine as a physical DMG.
+            names = ['misc/boot_regs-cgb', 'misc/boot_div-cgbABCDE', 'misc/boot_hwio-C', 'misc/ppu/vblank_stat_intr-C',
+                     'acceptance/ppu/intr_2_mode3_timing', 'acceptance/ppu/stat_irq_blocking',
+                     'acceptance/ppu/intr_2_oam_ok_timing', 'acceptance/timer/tima_reload', 'acceptance/add_sp_e_timing']
+            probes = [(mode, name) for name in names for mode in ('boot', 'skip')]
+            probes += [('dmg', 'acceptance/' + name) for name in ('boot_regs-dmgABC', 'boot_hwio-dmgABCmgb', 'boot_div-dmgABCmgb')]
+            for mode, name in probes:
+                subprocess.run([binary, '--mooneye', mode, root / (name + '.gb')], check=True)
+            print(f'Passed all {len(probes)} diagnostic runs.')
         if args.build_dir:
             print('Built:', binary)
 

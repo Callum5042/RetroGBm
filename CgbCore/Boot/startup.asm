@@ -2,6 +2,10 @@
 ; Only hardware interfaces and cartridge header fields are used. No splash,
 ; logo validation, jingle, cartridge RAM writes, or external firmware data.
 
+DEF rJOYP EQU $FF00
+DEF rSC   EQU $FF02
+DEF rDIV  EQU $FF04
+DEF rNR14 EQU $FF14
 DEF rTIMA EQU $FF05
 DEF rTMA  EQU $FF06
 DEF rTAC  EQU $FF07
@@ -31,6 +35,27 @@ DEF rOBPI EQU $FF6A
 DEF rOBPD EQU $FF6B
 DEF rOPRI EQU $FF6C
 DEF rIE   EQU $FFFF
+
+; Reset DIV and count whole machine cycles to the first cartridge fetch.
+; From the reset write to hand-off: 7*N + padding + 13 M-cycles, including
+; both pops, JP and the final unmap write. LCD and APU run independently.
+MACRO HandoffAtDiv
+    push af
+    push bc
+    ld bc, ((\1 / 4) - 13) / 7
+    ldh [rDIV], a
+.count\@
+    dec bc
+    ld a, b
+    or c
+    jr nz, .count\@
+    REPT ((\1 / 4) - 13) % 7
+        nop
+    ENDR
+    pop bc
+    pop af
+    jp Unmap
+ENDM
 
 SECTION "Startup", ROM0[$0000]
 Reset:
@@ -70,17 +95,28 @@ IF DEF(CGB)
     jp ColourStartup
 ELSE
     call EnableScreenAndAudio
+    ; On DMG the LCD and divider keep independent phases at cartridge entry.
+    ld bc, 929
+.lcdLead
+    dec bc
+    ld a, b
+    or c
+    jr nz, .lcdLead
     ld bc, $0013
     ld de, $00D8
     ld hl, $014D
     ld a, [hl]                ; This byte only selects the DMG hand-off flags.
     or a
-    jr z, .flagsReady         ; F=$80 for zero, $B0 otherwise.
+    jr nz, .nonzeroChecksum   ; F=$80 for zero, $B0 otherwise.
+    nop                       ; Both paths take seven machine cycles.
+    nop
+    jr .flagsReady
+.nonzeroChecksum
     ld a, $FF
     add a, 1
 .flagsReady
     ld a, $01
-    jp Unmap
+    HandoffAtDiv $ABCC
 ENDC
 
 ; Zero 32 pages of VRAM. Independent of register contents on reset; returns A=0.
@@ -107,11 +143,15 @@ EnableScreenAndAudio:
     ld a, $80
     ldh [rNR52], a
     ldh [rNR11], a
-    ld a, $F3
+    ld a, $09                 ; Digital volume zero, DAC on, output still unrouted.
     ldh [rNR12], a
+    ld a, $80
+    ldh [rNR14], a
+    ld a, $F3
+    ldh [rNR12], a            ; Restore envelope latch without retriggering it.
     ldh [rNR51], a
     ld a, $77
-    ldh [rNR50], a            ; No channel trigger: startup stays silent.
+    ldh [rNR50], a            ; CH1 is active with a silent sample.
     ld a, $91
     ldh [rLCDC], a
     ld a, 1
@@ -157,10 +197,12 @@ ColourStartup:
     ldh [rOPRI], a            ; Native CGB object priority.
     ldh [rBGPI], a
     ldh [rOBPI], a
+    ld a, 3
+    ldh [rSC], a
     ld bc, $0000
     ld de, $FF56
     ld hl, $000D
-    jr .ready
+    jr .nativeReady
 
 .monochrome
     ; Auto-increment wrapped both palette indices back to zero in .white.
@@ -180,10 +222,7 @@ ColourStartup:
     ldh [rOBPD], a
     dec b
     jr nz, .secondObjectRamp
-    xor a
-    ldh [rBGPI], a
-    ldh [rOBPI], a
-    inc a
+    ld a, 1
     ldh [rOPRI], a            ; X-coordinate priority, as on a DMG.
     ld a, $04
     ldh [rKEY0], a
@@ -201,10 +240,18 @@ ColourStartup:
 .specialTitle
     ld hl, $991A
 .ready
+    ld a, $30
+    ldh [rJOYP], a
+    call .common
+    HandoffAtDiv $2678
+.nativeReady
+    call .common
+    HandoffAtDiv $1E2C
+.common
     call EnableScreenAndAudio
     xor a                     ; Z=1, N/H/C=0.
     ld a, $11                 ; Physical CGB identifier in both display modes.
-    jp Unmap
+    ret
 
 ; Return BC=(sum of 16 title bytes, 0) for the documented licensee, else BC=0.
 TitleSum:

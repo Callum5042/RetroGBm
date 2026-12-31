@@ -9,7 +9,7 @@ The rest of RetroGBm keeps its existing GPL licence.
 | Image | Size | Purpose |
 | --- | ---: | --- |
 | `retrogbm-cgb.bin` | 2304 bytes | Used by the Windows and Android CGB core for both colour and monochrome cartridges. The hole at `$0100–$01FF` is padding, not mapped memory. |
-| `retrogbm-dmg.bin` | 256 bytes | Original program for a physical-DMG register profile. Tested on the SM83 core with a DMG-sized overlay; the apps do **not** offer a separate physical-DMG hardware model. |
+| `retrogbm-dmg.bin` | 256 bytes | Original program for a physical-DMG register profile. The core has a physical-DMG profile (256-byte overlay and DMG-only I/O) used by tests. The stock apps still select physical CGB hardware for all GB/GBC games; this adds no menu option. |
 
 With **Skip Boot ROM** disabled, the CPU runs from reset at `$0000`, clears VRAM/OAM
 with the LCD off, initialises a silent audio mixer, sets the interrupt and LCD
@@ -23,10 +23,11 @@ The two CGB windows (and only those windows) are mapped until the lock.
 With **Skip Boot ROM** enabled (still the default), the core starts at the same
 cartridge entry point without running the program. CPU identity, interrupts,
 banks, mixer and display registers follow the same profile. The established
-fast-start divider seeds are preserved; executed startup advances the timers
-naturally. DIV/LY/STAT, exact cycle phase, uninitialised memories and transient
-audio/video state are **not** promised to match stock firmware. Channel 1 is
-not triggered, so NR52 reads F0 rather than the stock jingle’s F1. The project
+fast-start divider seeds are preserved. Both programs reset DIV and then count
+time using SM83 instructions; the DMG also aligns LCD startup and the divider.
+Channel 1 is active but silent (NR52=$F1, digital samples zero), with no
+jingle or waveform played. This is a short functional handoff, not a cycle-by-cycle
+reproduction of a historical boot sequence or expired power-up memory. The project
 does not emulate undocumented PGB/test modes here. The separate, pre-existing
 **CGB Colours for DMG Games** display feature still applies its host-side
 per-title palette selection on handoff (or renders grayscale when disabled).
@@ -50,7 +51,7 @@ from source, use Python 3.9+ and the official [RGBDS 1.0.0 release](https://gith
 ```sh
 python3 CgbCore/Boot/build.py                 # regenerate Bootrom.h
 python3 CgbCore/Boot/build.py --check --bin-dir boot-output
-python3 Tests/BootStartup/run.py --mooneye    # C++20 compiler, synthetic cartridges + existing MIT probes
+python3 Tests/BootStartup/run.py --mooneye    # C++20 compiler, synthetic cartridges + 21 existing MIT hardware diagnostic runs
 ```
 
 The shipped binaries do not need the assembler or a user-supplied firmware
@@ -79,6 +80,7 @@ separate GBA header inspector. Verify other bundled assets independently.
 Hardware references: [Pan Docs: cartridge handoff and initial state](https://gbdev.io/pandocs/Power_Up_Sequence.html#console-state-after-boot-rom-hand-off),
 [CGB controls](https://gbdev.io/pandocs/CGB_Registers.html),
 [palette ports](https://gbdev.io/pandocs/Palettes.html),
+[Mooneye hardware observations](https://github.com/Gekkio/mooneye-test-suite),
 and [Game Boy: Complete Technical Reference, §7](https://gekkio.fi/files/gb-docs/gbctr.pdf).
 The [historical firmware MD5s](https://docs.libretro.com/library/gambatte/#bios) are
 identification data for the release check; those images are not inputs to the build.

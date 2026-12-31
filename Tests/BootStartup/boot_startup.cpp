@@ -112,15 +112,19 @@ void CheckEntry(CgbEmulator& e, const Profile& p, bool dmg = false) {
     Eq(s.hl, dmg ? 0x014D : p.hl, "HL"); Eq(s.colour, native_colour, "LCD colour mode");
     Eq(s.ime, false, "IME"); Eq(s.halted, false, "HALT"); Eq(s.double_speed, false, "speed");
     Eq(e.ReadBus(0xFFFF), 0, "IE"); Eq(e.ReadBus(0xFF0F), 0xE1, "IF");
+    Eq(e.ReadBus(0xFF04), dmg ? 0xAB : native_colour ? 0x1E : 0x26, "DIV at first cartridge fetch");
+    if (dmg) { Eq(s.ly, 0, "DMG handoff LY"); Eq(s.stat, 0x85, "DMG handoff STAT"); Eq(s.dot, 408, "DMG handoff dot"); }
     Eq(e.ReadBus(0xFF05), 0, "TIMA"); Eq(e.ReadBus(0xFF06), 0, "TMA"); Eq(e.ReadBus(0xFF07), 0xF8, "TAC");
     Eq(e.ReadBus(0xFF40), 0x91, "LCDC"); Eq(e.ReadBus(0xFF47), 0xFC, "BGP");
     for (const auto addr : {0xFF42, 0xFF43, 0xFF45, 0xFF4A, 0xFF4B}) Eq(e.ReadBus(uint16_t(addr)), 0, "LCD scroll/window/compare");
-    Eq(e.ReadBus(0xFF24), 0x77, "NR50"); Eq(e.ReadBus(0xFF25), 0xF3, "NR51"); Eq(e.ReadBus(0xFF26), 0xF0, "silent NR52");
+    Eq(e.ReadBus(0xFF24), 0x77, "NR50"); Eq(e.ReadBus(0xFF25), 0xF3, "NR51"); Eq(e.ReadBus(0xFF26), 0xF1, "silent active CH1");
+    Eq(e.ReadBus(0xFF00), !dmg && !native_colour ? 0xFF : 0xCF, "JOYP select lines");
+    Eq(e.ReadBus(0xFF76), dmg ? 0xFF : 0x00, "PCM12"); Eq(e.ReadBus(0xFF77), dmg ? 0xFF : 0x00, "PCM34");
     Need(std::ranges::all_of(e.GetPpu()->GetVideoRam(), [](auto b) { return b == 0; }), "VRAM not blank");
     Need(std::ranges::all_of(e.GetPpu()->GetOam(), [](auto b) { return b == 0; }), "OAM not blank");
-    Eq(e.ReadBus(0xFF4F), native_colour ? 0xFE : 0xFF, "VBK");
+    Eq(e.ReadBus(0xFF4F), dmg ? 0xFF : 0xFE, "VBK");
     if (!dmg) {
-        Eq(e.ReadBus(0xFF01), 0, "SB"); Eq(e.ReadBus(0xFF02), 0x7F, "SC");
+        Eq(e.ReadBus(0xFF01), 0, "SB"); Eq(e.ReadBus(0xFF02), native_colour ? 0x7F : 0x7E, "SC");
         Eq(e.ReadBus(0xFF4D), native_colour ? 0x7E : 0xFF, "KEY1");
         Eq(e.ReadBus(0xFF70), native_colour ? 0xF8 : 0xFF, "SVBK reset selector"); Eq(s.work_ram_bank, 1, "effective WRAM bank");
         e.WriteBus(0xFF4C, native_colour ? 4 : 0); // opposite mode, after the one-way lock
@@ -131,7 +135,9 @@ void CheckEntry(CgbEmulator& e, const Profile& p, bool dmg = false) {
         for (uint8_t i = 0; i < 8; ++i) for (uint8_t j = 0; j < 4; ++j)
             Eq(e.GetDisplay()->GetColourFromBackgroundPalette(i, j), 0xFFFFFFFFu, "white CGB background palette");
     } else if (!dmg) {
-        Eq(e.ReadBus(0xFF68), 0xFF, "CGB palette ports locked in DMG compatibility mode");
+        Eq(e.ReadBus(0xFF68), 0xC8, "CGB BG palette index retained in compatibility mode");
+        Eq(e.ReadBus(0xFF6A), 0xD0, "CGB OBJ palette index retained");
+        Eq(e.ReadBus(0xFF69), 0xFF, "CGB palette data remains locked");
         const auto bgp = e.ReadBus(0xFF47); e.WriteBus(0xFF47, 0xE4);
         std::set<uint32_t> shades;
         for (uint8_t i = 0; i < 4; ++i) shades.insert(e.GetDisplay()->GetColourFromBackgroundPalette(0, i));
@@ -177,19 +183,11 @@ void CgbCase(const fs::path& dir, const Profile& p, bool boot) {
         }
     }
 }
-// The app models a CGB, including DMG compatibility. For the optional *physical DMG image*,
-// substitute just the 256-byte bus overlay. CPU execution, instruction timing, MMIO, cart and memory are real core code.
-class DmgBus : public CgbEmulator {
+// Exercise a physical DMG, not a CGB with a substitute ROM overlay.
+class DirtyDmg : public CgbEmulator {
 public:
-    using CgbEmulator::CgbEmulator;
-    bool mapped = true;
-    uint8_t ReadBus(uint16_t ad) override { return mapped && ad < 0x100 ? RetroGBmBoot::Dmg[ad] : CgbEmulator::ReadBus(ad); }
-    void WriteBus(uint16_t ad, uint8_t val) override {
-        if (ad == 0xFF50 && (val & 1)) mapped = false;
-        CgbEmulator::WriteBus(ad, val);
-    }
-    void StartFirmware() {
-        mapped = true; GetCpu()->ProgramCounter = 0;
+    DirtyDmg(Outputs& out) : CgbEmulator(&out, &out, &out, GbHardwareModel::Dmg) {}
+    void DirtyRegistersAndMemory() {
         // Do not give the authored code pre-filled correct register values or a pre-cleared video bank.
         for (auto reg : {RegisterType16::REG_AF, RegisterType16::REG_BC, RegisterType16::REG_DE, RegisterType16::REG_HL, RegisterType16::REG_SP})
             GetCpu()->SetRegister(reg, 0x6464);
@@ -199,10 +197,26 @@ public:
     }
 };
 void DmgCase(const Profile& p) {
-    Outputs out; DmgBus e(&out, &out, &out); e.SetFramePacingEnabled(false); e.SetRewindEnabled(false);
-    const auto rom = Cart(p); Need(e.LoadRom(rom), "DMG image test cart"); e.StartFirmware();
+    Outputs out; DirtyDmg e(out); e.SetBootRom(true); e.SetFramePacingEnabled(false); e.SetRewindEnabled(false);
+    const auto rom = Cart(p); Need(e.LoadRom(rom), "DMG image test cart"); e.DirtyRegistersAndMemory();
     Eq(e.ReadBus(0x200), rom[0x200], "DMG has no extended boot window");
-    AtEntry(e); Need(!e.mapped, "DMG boot overlay was not disabled"); CheckEntry(e, p, true); Silence(out, dmg_samples); Guest(e, 1);
+    AtEntry(e); Eq(e.ReadBus(0), rom[0], "physical DMG boot overlay disabled"); CheckEntry(e, p, true); Silence(out, dmg_samples); Guest(e, 1);
+    e.SetBootRom(false); e.Restart(); CheckEntry(e, p, true); Guest(e, 1);
+}
+void CheckDigitalAudioPorts() {
+    // The CGB PCM taps must follow an active channel before master volume and panning, not read constant zero.
+    Outputs out; CgbEmulator e(&out, &out, &out); e.SetBootRom(false); e.SetFramePacingEnabled(false); e.SetRewindEnabled(false);
+    Need(e.LoadRom(Cart(Cases[1])), "audio probe load");
+    e.WriteBus(0xFF25, 0); e.WriteBus(0xFF24, 0); // mute both outputs
+    e.WriteBus(0xFF16, 0x80); e.WriteBus(0xFF17, 0xB0); e.WriteBus(0xFF18, 0xFF); e.WriteBus(0xFF19, 0x87);
+    bool high = false, low = false;
+    for (int i = 0; i < 32; ++i) {
+        e.Cycle(1); const auto sample = e.ReadBus(0xFF76);
+        high |= sample == 0xB0; low |= sample == 0;
+    }
+    Need(high && low, "PCM12 did not expose the square-wave phase in its high nibble");
+    Eq(out.peak, 0, "unrouted digital samples must not reach speakers");
+    e.WriteBus(0xFF26, 0); Eq(e.ReadBus(0xFF76), 0, "powered-down PCM12");
 }
 void SaveRoundTrip(const fs::path& dir) {
     const auto cart = Cart(Cases[0]); const auto file = (dir / "probe.state").string();
@@ -242,16 +256,20 @@ void BatteryAndRewind(const fs::path& dir, uint8_t type) {
     Eq(e.ReadBus(0xA123), 0x52, "persisted guest write");
 }
 int Mooneye(const char* rom, bool skip, bool dmg) {
-    Outputs out; std::unique_ptr<CgbEmulator> core = dmg ? std::make_unique<DmgBus>(&out, &out, &out) : std::make_unique<CgbEmulator>(&out, &out, &out);
-    auto& e = *core; e.SetFramePacingEnabled(false); e.SetRewindEnabled(false); e.SetBootRom(!skip && !dmg);
-    Need(e.LoadRom(rom), "cannot load diagnostic"); if (dmg) static_cast<DmgBus&>(e).StartFirmware();
+    Outputs out; CgbEmulator e(&out, &out, &out, dmg ? GbHardwareModel::Dmg : GbHardwareModel::Cgb);
+    e.SetFramePacingEnabled(false); e.SetRewindEnabled(false); e.SetBootRom(!skip);
+    Need(e.LoadRom(rom), "cannot load diagnostic");
     // https://github.com/Gekkio/mooneye-test-suite#passfail-reporting (use its register protocol, not screen contents).
     for (unsigned i = 0; i < 4000000; ++i) {
         const auto* cpu = e.GetCpu();
         if (cpu->ProgramCounter >= 0x100 && e.ReadBus(cpu->ProgramCounter) == 0x40) {
             const auto bc = cpu->GetRegister(RegisterType16::REG_BC), de = cpu->GetRegister(RegisterType16::REG_DE), hl = cpu->GetRegister(RegisterType16::REG_HL);
             if (bc == 0x0305 && de == 0x080D && hl == 0x1522) { std::cout << "PASS Mooneye " << rom << '\n'; return 0; }
-            if (bc == 0x4242 && de == bc && hl == bc) { std::cerr << "FAIL Mooneye " << rom << '\n'; return 1; }
+            if (bc == 0x4242 && de == bc && hl == bc) { std::cerr << "FAIL Mooneye " << rom;
+                if (std::string_view(rom).find("boot_hwio") != std::string_view::npos)
+                    std::cerr << std::hex << " address=$" << unsigned(e.ReadBus(0xFF80) | (e.ReadBus(0xFF81) << 8))
+                              << " expected=$" << unsigned(e.ReadBus(0xFF82)) << " actual=$" << unsigned(e.ReadBus(0xFF83));
+                std::cerr << '\n'; return 1; }
         }
         e.Tick();
     }
@@ -270,10 +288,10 @@ int main(int argc, char** argv) try {
         try { CgbCase(dir, p, boot); } catch (const std::exception& ex) { throw std::runtime_error(std::string(p.name) + (boot ? " boot/restart-to-skip: " : " skip/restart-to-boot: ") + ex.what()); }
     }
     for (const auto i : {0, 6}) DmgCase(Cases[i]);
-    SaveRoundTrip(dir);
+    CheckDigitalAudioPorts(); SaveRoundTrip(dir);
     BatteryAndRewind(dir, 0x03); // MBC1
     std::cout << "Silent startup PCM: CGB=" << cgb_samples << " samples, standalone DMG=" << dmg_samples << " samples, peak=0.\n";
     std::cout << "PASS: 32 real-core CGB cartridge handoffs (8 headers, cold/soft reset, startup on/off); "
-                 "2 physical-DMG image handoffs with a test-only overlay; mapped/KEY0/gameplay save states, boot rewind and battery preservation.\n";
+                 "4 physical-DMG hardware handoffs (two executed, two skipped); mapped/KEY0/gameplay save states, boot rewind and battery preservation.\n";
     return 0;
 } catch (const std::exception& ex) { std::cerr << "FAIL: " << ex.what() << '\n'; return 1; }
