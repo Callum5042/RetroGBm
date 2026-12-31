@@ -20,7 +20,9 @@ public:
 	void WriteHighRam(uint16_t address, uint8_t value);
 
 	void SetWorkRamBank(uint8_t value);
-	inline uint8_t GetWorkRamBank() const { return m_Bank; }
+	// Selector 0 and 1 both map bank 1; FF70 still reports the written bits.
+	inline uint8_t GetWorkRamBank() const { return m_Bank ? m_Bank : 1; }
+	inline uint8_t GetWorkRamSelector() const { return m_Bank; }
 
 	// Save state
 	void SaveState(std::ostream& file);
@@ -43,5 +45,5 @@ private:
 	const uint16_t m_BaseWorkRamBankAddress = 0xD000;
 	const uint16_t m_BaseHighRamAddress = 0xFF80;
 
-	uint8_t m_Bank = 1;
+	uint8_t m_Bank = 0;
 };

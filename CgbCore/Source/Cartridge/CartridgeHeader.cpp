@@ -1,7 +1,8 @@
 #include "RetroGBm/Pch.h"
 #include "RetroGBm/Cartridge/CartridgeHeader.h"
 
-#include <algorithm>
+#include "RetroGBm/md5.h"
+
 #include <array>
 #include <cctype>
 #include <format>
@@ -9,12 +10,12 @@
 
 namespace
 {
-	// The logo bitmap the boot ROM compares against $0104-$0133
-	constexpr std::array<uint8_t, 48> HeaderLogo =
+	// File-format identification only. The inspector recognises the 48-byte field
+	// from its fingerprint; it does not need to ship or draw the bitmap.
+	constexpr std::array<uint8_t, 16> HeaderLogoDigest =
 	{
-		0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-		0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-		0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
+		0x86, 0x61, 0xCE, 0x8A, 0x0E, 0xBE, 0xDE, 0x95,
+		0xE8, 0xA1, 0x31, 0xA0, 0xAA, 0x17, 0x17, 0xF6
 	};
 
 	std::string Unknown(uint8_t code)
@@ -137,7 +138,8 @@ std::optional<CartridgeHeader> ReadCartridgeHeader(const std::vector<uint8_t>& f
 	}
 	header.computed_global_checksum = global;
 
-	header.logo_matches = std::equal(HeaderLogo.begin(), HeaderLogo.end(), filedata.begin() + 0x0104);
+	Chocobo1::MD5 logoHash;
+	header.logo_matches = logoHash.addData(filedata.data() + 0x0104, 0x0134 - 0x0104).finalize().toArray() == HeaderLogoDigest;
 	return header;
 }
 

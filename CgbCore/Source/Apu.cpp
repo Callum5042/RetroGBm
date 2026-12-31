@@ -45,7 +45,7 @@ void Apu::Tick()
 	left *= (volumes >> 4) & 0b111;
 	right *= volumes & 0b111;
 
-	m_SoundOutput->Play(left / 4, right / 4);
+	if (m_SoundOutput) m_SoundOutput->Play(left / 4, right / 4);
 }
 
 void Apu::Write(uint16_t address, uint8_t value)
@@ -195,12 +195,12 @@ void Apu::Start()
 		channel->Start();
 	}
 
-	m_SoundOutput->Start();
+	if (m_SoundOutput) m_SoundOutput->Start();
 }
 
 void Apu::Stop()
 {
-	m_SoundOutput->Stop();
+	if (m_SoundOutput) m_SoundOutput->Stop();
 	for (auto& channel : m_SoundChannels)
 	{
 		channel->Stop();

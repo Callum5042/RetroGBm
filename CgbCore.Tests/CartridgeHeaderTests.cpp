@@ -4,6 +4,9 @@
 #include <RetroGBm/Cartridge/CartridgeHeader.h>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -32,16 +35,23 @@ namespace CgbCoreTests
 
 	namespace
 	{
-		void WriteLogo(std::vector<uint8_t>& data)
+		// Use an existing diagnostics cartridge as input rather than embedding the logo
+		// in the tests. This fixture is distributed with its licence in Gekkio/LICENSE.
+		std::vector<uint8_t> ReadHeaderFixture()
 		{
-			const uint8_t logo[] =
+			const std::filesystem::path fixture = "RetroGBm/Resources/testroms/Gekkio/acceptance/timer/div_write.gb";
+			for (auto root : { std::filesystem::current_path(), std::filesystem::absolute(__FILE__).parent_path() })
 			{
-				0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00, 0x0C, 0x00, 0x0D,
-				0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC, 0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99,
-				0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC, 0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
-			};
-
-			std::copy(std::begin(logo), std::end(logo), data.begin() + 0x0104);
+				for (;;)
+				{
+					std::ifstream file(root / fixture, std::ios::binary);
+					if (file) return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+					auto parent = root.parent_path();
+					if (parent == root) break;
+					root = parent;
+				}
+			}
+			throw std::runtime_error("Missing header test fixture: " + fixture.string());
 		}
 
 		// A header the console would accept by its checksum
@@ -276,8 +286,7 @@ namespace CgbCoreTests
 		TEST_METHOD(ReadCartridgeHeader_LogoPresent_LogoMatches)
 		{
 			// Arrange
-			std::vector<uint8_t> data = MakeRom();
-			WriteLogo(data);
+			std::vector<uint8_t> data = ReadHeaderFixture();
 
 			// Act
 			CartridgeHeader header = ReadCartridgeHeader(data).value();
@@ -443,8 +452,7 @@ namespace CgbCoreTests
 		TEST_METHOD(CartridgeLoadError_OnlyHeaderChecksumWrong_StillLoads)
 		{
 			// Some ROM hacks don't fix the checksum
-			std::vector<uint8_t> data = MakePlayableRom();
-			WriteLogo(data);
+			std::vector<uint8_t> data = ReadHeaderFixture();
 			data[0x014D] ^= 0xFF;
 
 			Assert::AreEqual(std::string(), CartridgeLoadError(data));

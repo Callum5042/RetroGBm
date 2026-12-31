@@ -344,7 +344,8 @@ private:
 
 	// Boot ROM
 	bool m_EnableBootRom = false;
-	bool m_MapBootRom = true;
+	bool m_MapBootRom = false;
+	void ResetStartup();
 
 	bool m_SgbBorderEnabled = false;
 

@@ -23,7 +23,7 @@ uint8_t Ram::ReadWorkRam(uint16_t address)
 	else if (address >= 0xD000 && address <= 0xDFFF)
 	{
 		// Use banking
-		return m_WorkRam[(address - 0xD000) + (m_Bank * 4096)];
+		return m_WorkRam[(address - 0xD000) + (GetWorkRamBank() * 4096)];
 	}
 	else
 	{
@@ -44,7 +44,7 @@ void Ram::WriteWorkRam(uint16_t address, uint8_t value)
 	else if (address >= 0xD000 && address <= 0xDFFF)
 	{
 		// Use banking
-		m_WorkRam[(address - 0xD000) + (m_Bank * 4096)] = value;
+		m_WorkRam[(address - 0xD000) + (GetWorkRamBank() * 4096)] = value;
 	}
 	else
 	{
@@ -79,10 +79,6 @@ void Ram::WriteHighRam(uint16_t address, uint8_t value)
 void Ram::SetWorkRamBank(uint8_t value)
 {
 	m_Bank = value & 0b111;
-	if (m_Bank == 0)
-	{
-		m_Bank = 1;
-	}
 }
 
 void Ram::SaveState(std::ostream& file)

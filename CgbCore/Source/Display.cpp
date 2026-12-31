@@ -16,6 +16,8 @@ Display::Display(BaseCartridge* cartridge, IDisplayOutput* output) : m_Cartridge
 
 void Display::Init(bool bootRom)
 {
+	// At reset a CGB exposes its colour registers even for a DMG cartridge.
+	m_Colour = bootRom || (m_Cartridge && !m_Cartridge->IsColourModeDMG());
 	m_Registers = {};
 	m_Registers[0] = bootRom ? 0 : 0x91;
 	m_Registers[1] = 0x80;
@@ -310,6 +312,13 @@ void Display::LoadState(std::istream& file)
 	for (auto& value : m_Front) VideoState::Read(file, value);
 	for (auto& value : m_Back) VideoState::Read(file, value);
 	Output();
+}
+
+void Display::FinishBoot()
+{
+	// A frontend display option, not firmware data: retain the emulator's
+	// pre-existing per-title colourisation for users who enable it.
+	if (!m_Colour) InitCompatibilityPalettes();
 }
 
 void Display::InitCompatibilityPalettes()

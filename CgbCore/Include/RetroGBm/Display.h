@@ -30,6 +30,8 @@ public:
     bool ShowsSgbBorder() const { return m_Sgb && !m_Colour && m_SgbBorderEnabled; }
     void Init(bool bootRom = false);
     bool IsColour() const { return m_Colour; }
+    void SetColourMode(bool colour) { m_Colour = colour; }
+    void FinishBoot();
     void SetDmgColourisation(bool enabled) { m_DmgColourisation = enabled; }
     bool GetDmgColourisation() const { return m_DmgColourisation; }
     uint8_t Read(uint16_t address) const;

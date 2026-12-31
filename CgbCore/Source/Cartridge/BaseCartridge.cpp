@@ -177,17 +177,10 @@ const CartridgeDataV2 BuildCartridgeData(const std::vector<uint8_t>& filedata)
 	data.sgb_flag = filedata[0x0146];
 
 	// Check for gameboy colour support
-	int title_trim = 0;
-	uint8_t cgb_flag = filedata[0x0143];
-	if (cgb_flag == 0x80)
+	const uint8_t cgb_flag = filedata[0x0143];
+	if (cgb_flag & 0x80)
 	{
-		data.colour_mode = ColourModeV2::CGB_SUPPORT;
-		title_trim = 1;
-	}
-	else if (cgb_flag == 0xC0)
-	{
-		data.colour_mode = ColourModeV2::CGB;
-		title_trim = 1;
+		data.colour_mode = (cgb_flag & 0x40) ? ColourModeV2::CGB : ColourModeV2::CGB_SUPPORT;
 	}
 
 	// Trim title according to which cartridge
