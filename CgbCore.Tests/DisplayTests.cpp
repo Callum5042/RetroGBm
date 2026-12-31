@@ -70,7 +70,7 @@ public:
         f.ppu.SetVideoRamBank(1); Assert::AreEqual(0xFE, int(f.ppu.GetVideoRamBank()));
 
         // On a physical DMG none of those CGB registers exist.
-        f.display.Init(false, false); f.ppu.SetCgbHardware(false);
+        f.display.Init(false, false);
         f.display.Write(0xFF68, 0); Assert::AreEqual(255, int(f.display.Read(0xFF68)));
         f.ppu.SetVideoRamBank(1); Assert::AreEqual(255, int(f.ppu.GetVideoRamBank()));
     }

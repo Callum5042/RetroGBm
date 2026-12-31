@@ -4,6 +4,7 @@
 #include "NullSoundOutput.h"
 
 #include <RetroGBm/CgbEmulator.h>
+#include <RetroGBm/Cpu.h>
 #include <RetroGBm/Ppu.h>
 #include <RetroGBm/Ram.h>
 
@@ -49,6 +50,57 @@ namespace CgbCoreTests
 	TEST_CLASS(BusTests)
 	{
 	public:
+		TEST_METHOD(BootFirmwareHandsOffToCartridgeAndLocksTheOverlay)
+		{
+			for (auto model : {GbHardwareModel::Cgb, GbHardwareModel::Dmg})
+			{
+				for (bool colourCart : {false, true})
+				{
+					if (model == GbHardwareModel::Dmg && colourCart) continue;
+					NullDisplayOutput display;
+					NullSoundOutput sound;
+					NullNetworkOutput network;
+					CgbEmulator emulator(&display, &sound, &network, model);
+					emulator.SetFramePacingEnabled(false);
+					emulator.SetBootRom(true);
+					auto rom = MakeRom(colourCart);
+					rom[0] = 0x42;
+					Assert::IsTrue(emulator.LoadRom(rom));
+					Assert::AreNotEqual(0x42, int(emulator.ReadBus(0)));
+					for (int i = 0; i < 1000000 && emulator.GetCpu()->ProgramCounter != 0x100; ++i)
+						emulator.Tick();
+
+					auto state = emulator.GetDebugState();
+					Assert::AreEqual(0x100, int(state.pc));
+					Assert::AreEqual(0xFFFE, int(state.sp));
+					Assert::AreEqual(model == GbHardwareModel::Dmg ? 1 : 0x11, state.af >> 8);
+					Assert::AreEqual(colourCart, state.colour);
+					emulator.WriteBus(0xFF50, 0);
+					Assert::AreEqual(0x42, int(emulator.ReadBus(0)));
+				}
+			}
+		}
+
+		TEST_METHOD(LoadState_RestoresBootOverlayRegardlessOfNextResetPreference)
+		{
+			TestEmulator test(false);
+			auto& emulator = test.emulator;
+			emulator.SetBootRom(true);
+			emulator.Restart();
+			emulator.Tick();
+			const auto pc = emulator.GetCpu()->ProgramCounter;
+			const auto opcode = emulator.ReadBus(0);
+			const auto path = std::filesystem::temp_directory_path() / "RetroGBm-boot-overlay.state";
+			emulator.SaveState(path.string());
+			emulator.SetBootRom(false);
+			emulator.Restart();
+			Assert::AreEqual(0, int(emulator.ReadBus(0)));
+			emulator.LoadState(path.string());
+			std::filesystem::remove(path);
+			Assert::AreEqual(int(pc), int(emulator.GetCpu()->ProgramCounter));
+			Assert::AreEqual(int(opcode), int(emulator.ReadBus(0)));
+		}
+
 		TEST_METHOD(UndocumentedRegisters_CgbGame_InitialValuesAndWritableBits)
 		{
 			// Arrange

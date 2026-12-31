@@ -29,6 +29,7 @@ public:
     bool GetSgbBorderEnabled() const { return m_SgbBorderEnabled; }
     bool ShowsSgbBorder() const { return m_Sgb && !m_Colour && m_SgbBorderEnabled; }
     void Init(bool bootRom = false, bool cgbHardware = true);
+    bool IsCgbHardware() const { return m_CgbHardware; }
     bool IsColour() const { return m_Colour; }
     void SetColourMode(bool colour) { m_Colour = m_CgbHardware && colour; }
     void FinishBoot();

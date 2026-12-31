@@ -56,7 +56,7 @@ void Ppu::Init()
 
 	if (m_Display)
 	{
-		if (!m_CgbHardware && m_Display->IsLcdEnabled())
+		if (!m_Display->IsCgbHardware() && m_Display->IsLcdEnabled())
 		{
 			// Skipping the physical DMG reset program: the last VBlank line
 			// already reports LY=0. This matches our executed DMG handoff.
@@ -134,7 +134,7 @@ void Ppu::UpdateStat()
 	// pulses across the transition. On a CGB this starts one normal-speed
 	// M-cycle before VBlank; on DMG the two IRQs start together. This is a
 	// physical model difference, not affected by CGB compatibility palette mode.
-	const bool vblankOamPulse = m_CgbHardware
+	const bool vblankOamPulse = m_Display->IsCgbHardware()
 		? (m_Line == 143 && m_Dot >= 452)
 		: (m_Line == 144 && m_Dot < 4);
 	bool signal = m_Display->IsLcdEnabled() &&
@@ -235,7 +235,7 @@ void Ppu::WriteOamDma(uint16_t address, uint8_t value)
 
 uint8_t Ppu::GetVideoRamBank() const
 {
-	if (!m_CgbHardware || !m_Display) return 0xFF;
+	if (!m_Display || !m_Display->IsCgbHardware()) return 0xFF;
 	// On a CGB the selector still reads as bank zero inside compatibility mode.
 	return uint8_t(0xFE | (m_Display->IsColour() ? m_Bank : 0));
 }

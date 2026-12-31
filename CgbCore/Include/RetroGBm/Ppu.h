@@ -39,9 +39,6 @@ public:
 
     void LcdEnableChanged();
 
-    // Physical revision; monochrome cartridges on a CGB still have CGB interrupt timing.
-    void SetCgbHardware(bool cgb) { m_CgbHardware = cgb; }
-
     void LcdcWritten(uint8_t previous, uint8_t value);
 
     void UpdateStat();
@@ -103,7 +100,6 @@ private:
     int16_t m_LastObjectTile = -1;
     uint8_t m_Discard = 0, m_Startup = 0, m_ObjectStall = 0, m_CurrentObject = 0;
     bool m_HBlank = false, m_Frame = false;
-    bool m_CgbHardware = true;
     double m_Speed = 1;
     int m_Fps = 0, m_FrameCount = 0;
     std::chrono::steady_clock::time_point m_Deadline{}, m_FpsStart{};

@@ -32,7 +32,7 @@ public:
         {
             const bool cgbHardware = profile != 0;
             Fixture f(profile == 2); // DMG, CGB compatibility, CGB colour.
-            f.ppu.SetCgbHardware(cgbHardware);
+            f.display.Init(false, cgbHardware);
             f.display.Write(0xFF41, 0x20); // interrupt only on mode 2
             f.Dots(143 * 456 + 451);
             f.cpu.SetInterrupt(0);

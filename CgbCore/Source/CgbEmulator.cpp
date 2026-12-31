@@ -335,14 +335,15 @@ void CgbEmulator::ResetStartup()
 	m_MapBootRom = m_EnableBootRom;
 	const bool cgb = m_Hardware == GbHardwareModel::Cgb;
 	m_Cpu->Init(m_MapBootRom, cgb);
-	m_Timer->Init(m_MapBootRom ? 0 : (cgb ? BootDiv(m_Cartridge.get()) : 0xABCC));
+	const bool nativeColour = cgb && !m_Cartridge->IsColourModeDMG();
+	const auto handoffDiv = cgb ? BootDiv(m_Cartridge.get()) : 0xABCC;
+	m_Timer->Init(m_MapBootRom ? 0 : handoffDiv);
 	m_SerialData[0] = 0;
-	m_SerialData[1] = !m_MapBootRom && cgb && !m_Cartridge->IsColourModeDMG() ? 3 : 0;
-	m_Joypad->Write(!m_MapBootRom && cgb && m_Cartridge->IsColourModeDMG() ? 0x30 : 0);
+	m_SerialData[1] = !m_MapBootRom && nativeColour ? 3 : 0;
+	m_Joypad->Write(!m_MapBootRom && cgb && !nativeColour ? 0x30 : 0);
 	m_Ram->SetWorkRamBank(0);
 	m_Display->Init(m_MapBootRom, cgb);
 	m_Display->SetDmgColourisation(m_DmgColourisation);
-	m_Ppu->SetCgbHardware(cgb);
 	m_Ppu->Init();
 
 	if (!m_MapBootRom)

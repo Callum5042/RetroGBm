@@ -1,10 +1,10 @@
 #include "CppUnitTest.h"
+#include "VideoTestFixture.h"
 
 #include <RetroGBm/Cartridge/BaseCartridge.h>
 #include <RetroGBm/Cartridge/CartridgeHeader.h>
 
 #include <cstdint>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
@@ -39,19 +39,10 @@ namespace CgbCoreTests
 		// in the tests. This fixture is distributed with its licence in Gekkio/LICENSE.
 		std::vector<uint8_t> ReadHeaderFixture()
 		{
-			const std::filesystem::path fixture = "RetroGBm/Resources/testroms/Gekkio/acceptance/timer/div_write.gb";
-			for (auto root : { std::filesystem::current_path(), std::filesystem::absolute(__FILE__).parent_path() })
-			{
-				for (;;)
-				{
-					std::ifstream file(root / fixture, std::ios::binary);
-					if (file) return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
-					auto parent = root.parent_path();
-					if (parent == root) break;
-					root = parent;
-				}
-			}
-			throw std::runtime_error("Missing header test fixture: " + fixture.string());
+			const auto path = VideoTests::RomRoot() / "Gekkio/acceptance/timer/div_write.gb";
+			std::ifstream file(path, std::ios::binary);
+			if (!file) throw std::runtime_error("Missing header test fixture: " + path.string());
+			return { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
 		}
 
 		// A header the console would accept by its checksum
