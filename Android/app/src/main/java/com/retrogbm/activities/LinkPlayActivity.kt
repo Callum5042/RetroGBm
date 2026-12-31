@@ -1,5 +1,7 @@
 package com.retrogbm.activities
 
+import androidx.compose.ui.res.stringResource
+import com.retrogbm.R
 import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
@@ -165,10 +167,15 @@ fun LinkPlayScreen(onBack: () -> Unit) {
                 }
             }
 
+            Text(stringResource(R.string.link_privacy_hint), style = MaterialTheme.typography.bodySmall)
+
             when {
                 status.state == LinkState.Linked -> LinkedContent(status, linkSession)
                 tab == LinkTab.Host -> HostContent(status, ownState, linkSession)
-                else -> JoinContent(status, ownState, address, recentHosts, onAddressChange = { address = it }, onJoin = {
+                else -> JoinContent(status, ownState, address, recentHosts, onAddressChange = { address = it }, onClearRecent = {
+                    RetroGBmApp.getInstance().recentHosts.clear()
+                    address = ""
+                }, onJoin = {
                     if (address.isNotBlank()) linkSession.join(address.trim())
                 })
             }
@@ -295,6 +302,7 @@ private fun JoinContent(
     address: String,
     recentHosts: List<RecentHost>,
     onAddressChange: (String) -> Unit,
+    onClearRecent: () -> Unit,
     onJoin: () -> Unit,
 ) {
     val failed = ownState && status.state == LinkState.Failed
@@ -342,6 +350,7 @@ private fun JoinContent(
         // Recent hosts share the space under the address with the join status. Tapping one fills the address.
         recentHosts.isNotEmpty() -> Column {
             Text("Recent", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            androidx.compose.material3.TextButton(onClick = onClearRecent) { Text(stringResource(R.string.clear_recent_hosts)) }
             recentHosts.forEach { host ->
                 Surface(
                     onClick = { onAddressChange(host.address) },

@@ -1,0 +1,23 @@
+RetroGBm privacy policy
+
+This policy covers the RetroGBm Android app (com.retrogbm). It does not cover other websites or apps. No account is required. RetroGBm has no advertising, analytics or developer-operated cloud sync.
+
+Playing on your device
+
+Android's file picker lets you choose a game or grant access to a folder. RetroGBm reads supported games there and remembers the chosen folder. It uses game names and file fingerprints to organise your library, favourites, play time, last-played dates, cheat settings, battery saves, save states and screenshot files. This happens on your device. RetroGBm does not upload your library, ROMs or saves to a RetroGBm server. A cloud file provider you choose in the Android picker may handle a selected file under its own policy.
+
+Optional Link Play
+
+Hosting listens for another device to connect; joining connects to the address you enter. Once connected, the two devices exchange the game's link-cable bytes directly. The peer sees a network address, and the data can include information chosen inside the game, such as a player name or trade. There is no RetroGBm relay. This connection is not encrypted or authenticated by RetroGBm. Use it only with someone you trust on a private network; do not expose the host port to the internet. Select Disconnect to end a link.
+
+RetroGBm keeps up to five recent host addresses and the dates you joined them in local app settings. Clear recent hosts on the Join screen removes this history without deleting games or saves. The other player controls any information their device has received.
+
+Storage, backup and removal
+
+RetroGBm keeps app data in Android's app-specific storage and can write diagnostic messages to Android's device log. It does not send crash reports to a RetroGBm service. Save data and profiles can be included in Android system backup or device transfer, depending on device and backup settings. RetroGBm asks Android to exclude its device-specific settings (including recent hosts and the folder selection) and its fallback ROM folder. Copies from earlier versions may already exist in a backup.
+
+You can clear RetroGBm's storage or uninstall it to remove app-managed data on that device. This also deletes local saves: make a separate backup of progress you want to keep first. Files you keep in a separately selected folder, copies you export, and existing external backups are not deleted by clearing the app. Manage those with the relevant file or backup provider.
+
+Questions
+
+Use the developer contact under App support on RetroGBm's Google Play listing for a private inquiry. General questions can also be submitted through the project's public issue tracker at https://github.com/Callum5042/RetroGBm/issues. Do not post ROMs, saves, IP addresses, or personal details in a public issue.

@@ -229,5 +229,15 @@ fun ListContent() {
                 )
             }
         }
+
+        OptionsCard(title = stringResource(R.string.about_retrogbm)) {
+            androidx.compose.material3.TextButton(
+                onClick = { context.startActivity(Intent(context, LegalActivity::class.java)) }
+            ) { Text(stringResource(R.string.privacy_policy)) }
+            OptionsDivider()
+            androidx.compose.material3.TextButton(onClick = {
+                context.startActivity(Intent(context, LegalActivity::class.java).putExtra(LegalActivity.EXTRA_LICENCES, true))
+            }) { Text(stringResource(R.string.open_source_notices)) }
+        }
     }
 }
