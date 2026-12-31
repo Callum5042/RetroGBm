@@ -12,6 +12,7 @@
 #include "Render/RenderTexture.h"
 
 #include "SettingsParser.h"
+#include "SaveStateWindow.h"
 
 class Application;
 
@@ -152,12 +153,6 @@ private:
 
 	HMENU m_GameBoyMenuItem = NULL;
 
-	HMENU m_SaveSlotMenuItem = NULL;
-	static const UINT m_MenuSaveSlot1 = 2100;
-
-	HMENU m_LoadSlotMenuItem = NULL;
-	static const UINT m_MenuLoadSlot1 = 3100;
-
 	// Status bar
 	void CreateStatusBar();
 	void ComputeStatusBarSections();
@@ -193,10 +188,8 @@ private:
 	void HandleKey(bool state, WORD scancode);
 	void OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-	void UpdateSaveStateDetails();
-
-	// The date and play time of a slot's state, for its menu label
-	std::wstring GetSaveStateDetails(const std::filesystem::path& savestate_path) const;
+	// Opens the running game's save states
+	void ShowSaveStates(SaveStateMode mode);
 
 	// ROM Directories
 	std::filesystem::path GetRomDirectory() const;

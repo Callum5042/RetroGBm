@@ -21,3 +21,8 @@ std::wstring Utilities::ConvertToWString(const std::string& str)
 
 	return std::wstring(buffer.data(), chars_converted);
 }
+
+std::wstring Utilities::CountOf(int64_t count, const std::wstring& unit)
+{
+	return std::to_wstring(count) + L" " + unit + (count == 1 ? L"" : L"s");
+}

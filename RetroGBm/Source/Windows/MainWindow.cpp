@@ -10,7 +10,6 @@
 
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
-#include <RetroGBm/SaveStateHeader.h>
 #include <RetroGBm/Cpu.h>
 #include <RetroGBm/Cartridge/BaseCartridge.h>
 #include <RetroGBm/Disassembler.h>
@@ -102,12 +101,6 @@ namespace
 		ImageList_Add(list, bitmap, NULL);
 		DeleteObject(bitmap);
 		return list;
-	}
-
-	// "1 minute", "5 minutes"
-	std::wstring CountOf(int64_t count, const std::wstring& unit)
-	{
-		return std::to_wstring(count) + L" " + unit + (count == 1 ? L"" : L"s");
 	}
 
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -505,10 +498,10 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			}
 			break;
 		case m_MenuEmulationSaveState:
-			// m_Application->SaveState();
+			ShowSaveStates(SaveStateMode::Save);
 			break;
 		case m_MenuEmulationLoadState:
-			// m_Application->LoadState();
+			ShowSaveStates(SaveStateMode::Load);
 			break;
 
 		case m_MenuEmulationDoubleSpeed:
@@ -700,46 +693,6 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			break;
 		}
 	}
-
-	// Handle save state
-	if (menu_id > m_MenuSaveSlot1 && menu_id <= m_MenuSaveSlot1 + 9)
-	{
-		int slot = menu_id - m_MenuSaveSlot1;
-
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-
-		std::filesystem::create_directories(savestate_path);
-		savestate_path.append("Save-" + std::to_string(slot) + ".state");
-		m_Application->SaveState(savestate_path.string());
-
-		UpdateSaveStateDetails();
-	}
-
-	// Handle load state
-	if (menu_id > m_MenuLoadSlot1 && menu_id <= m_MenuLoadSlot1 + 9)
-	{
-		int slot = menu_id - m_MenuLoadSlot1;
-
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-
-		savestate_path.append("Save-" + std::to_string(slot) + ".state");
-
-		if (std::filesystem::exists(savestate_path))
-		{
-			m_Application->LoadState(savestate_path.string());
-		}
-		else
-		{
-			// The file has gone since the menu was filled in
-			UpdateSaveStateDetails();
-		}
-	}
 }
 
 void MainWindow::ToggleEmulationPaused()
@@ -832,6 +785,14 @@ void MainWindow::ShowGameProperties()
 	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
 	{
 		m_Application->ShowPropertiesWindow(m_FilePath);
+	}
+}
+
+void MainWindow::ShowSaveStates(SaveStateMode mode)
+{
+	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
+	{
+		m_Application->ShowSaveStateWindow(mode, m_FilePath);
 	}
 }
 
@@ -1088,6 +1049,8 @@ void MainWindow::LoadRom(const std::string& path)
 		// The new game starts at normal speed, so carry on at the ticked one
 		m_Application->GetEmulator()->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_ENABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
@@ -1099,9 +1062,6 @@ void MainWindow::LoadRom(const std::string& path)
 	this->SetStatusBarStats("");
 	this->SetStatusBarState(gba ? "Running" : "Playing");
 	m_StatusPaused = false;
-
-	// Show savestate details
-	UpdateSaveStateDetails();
 
 	// Show render window
 	ShowWindow(m_ListHwnd, SW_HIDE);
@@ -1115,6 +1075,8 @@ void MainWindow::CloseGame()
 	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsFullScreen, MF_DISABLED);
 
 	m_Application->StopEmulator();
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_DISABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
@@ -1122,9 +1084,7 @@ void MainWindow::CloseGame()
 	this->SetStatusBarStats("");
 	this->SetStatusBarState("");
 
-	// The slots belong to the game that was closed
 	m_FilePath.clear();
-	UpdateSaveStateDetails();
 
 	ShowWindow(m_RenderHwnd, SW_HIDE);
 	ShowWindow(m_ListHwnd, SW_SHOW);
@@ -1143,109 +1103,6 @@ void MainWindow::OnGameFailed()
 	const std::wstring message = L"The game stopped because of a problem and can't carry on.\n\nDetails: "
 		+ Utilities::ConvertToWString(m_Application->GetGameError());
 	MessageBoxW(m_Hwnd, message.c_str(), L"Game stopped", MB_OK | MB_ICONERROR);
-}
-
-void MainWindow::UpdateSaveStateDetails()
-{
-	const bool has_game = !m_FilePath.empty();
-	const std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-	for (int i = 1; i <= 9; ++i)
-	{
-		const std::filesystem::path savestate_path = std::filesystem::path("SaveStates") / filename / ("Save-" + std::to_string(i) + ".state");
-
-		std::error_code error;
-		const bool used = has_game && std::filesystem::exists(savestate_path, error);
-		const std::wstring details = used ? GetSaveStateDetails(savestate_path) : L"Empty";
-		const std::wstring title = L"Slot " + std::to_wstring(i) + L" - " + details;
-
-		// Saving needs a game, and loading needs a state in the slot
-		ModifyMenuW(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING | (has_game ? MF_ENABLED : MF_GRAYED), m_MenuSaveSlot1 + i, title.c_str());
-		ModifyMenuW(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING | (used ? MF_ENABLED : MF_GRAYED), m_MenuLoadSlot1 + i, title.c_str());
-	}
-}
-
-std::wstring MainWindow::GetSaveStateDetails(const std::filesystem::path& savestate_path) const
-{
-	// A state that can't be read still fills its slot, so it must not look empty
-	const std::wstring unreadable = L"Unreadable";
-
-	// The date modified and time played, from a GBA or Game Boy header
-	std::time_t modified = 0;
-	double played = 0;
-	if (m_Application->HasGbaRom())
-	{
-		const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
-		if (!info)
-		{
-			return unreadable;
-		}
-		modified = std::chrono::system_clock::to_time_t(info->modified);
-		played = info->timePlayed.count();
-	}
-	else
-	{
-		std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
-
-		SaveStateHeader header;
-		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)))
-		{
-			return unreadable;
-		}
-
-		if (header.version < 1 || header.version > SaveStateVersion)
-		{
-			return unreadable;
-		}
-
-		const char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
-		if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
-		{
-			return unreadable;
-		}
-		modified = header.date_modified;
-		played = header.time_played;
-	}
-
-	// Date modified string
-	const std::tm* date_modified = std::localtime(&modified);
-	if (date_modified == nullptr)
-	{
-		return unreadable;
-	}
-
-	char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
-	std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
-
-	// Time played
-	std::chrono::duration<double> time_played(played);
-	auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
-	auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
-
-	std::wstringstream ss;
-	ss << date_modified_str << " - ";
-
-	// Hours and minutes
-	const auto hours = duration_in_hours.count();
-	const auto minutes = duration_in_minutes.count();
-	if (hours == 0 && minutes == 0)
-	{
-		ss << L"Less than a minute";
-	}
-	else
-	{
-		if (hours != 0)
-		{
-			ss << CountOf(hours, L"hour") << (minutes != 0 ? L" " : L"");
-		}
-
-		if (minutes != 0)
-		{
-			ss << CountOf(minutes, L"minute");
-		}
-	}
-
-	return ss.str();
 }
 
 bool MainWindow::OpenFileDialog(std::string* filepath)
@@ -1409,6 +1266,12 @@ void MainWindow::OnKeyPressed(UINT virtual_key_code)
 
 void MainWindow::RunHotkey(Hotkey hotkey)
 {
+	// The controller still gets here, and the save state window holds the game while it is open
+	if (m_Application->IsSaveStateWindowOpen())
+	{
+		return;
+	}
+
 	CgbEmulator* emulator = m_Application->GetEmulator();
 
 	switch (hotkey)
@@ -1582,28 +1445,12 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileExitId, L"Exit");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_FileMenuItem), L"&File");
 
-	// Saveslot menu
-	m_SaveSlotMenuItem = CreateMenu();
-	for (int i = 1; i <= 9; ++i)
-	{
-		std::wstring title = L"Slot " + std::to_wstring(i) + L" - Empty";
-		AppendMenuW(m_SaveSlotMenuItem, MF_STRING, m_MenuSaveSlot1 + i, title.c_str());
-	}
-
-	// m_LoadSlotMenuItem menu
-	m_LoadSlotMenuItem = CreateMenu();
-	for (int i = 1; i <= 9; ++i)
-	{
-		std::wstring title = L"Slot " + std::to_wstring(i) + L" - Empty";
-		AppendMenuW(m_LoadSlotMenuItem, MF_STRING, m_MenuLoadSlot1 + i, title.c_str());
-	}
-
 	// Emulation menu
 	m_EmulationMenuItem = CreateMenu();
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationPausePlay, L"Pause");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_EmulationMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_SaveSlotMenuItem), L"Save State");
-	AppendMenuW(m_EmulationMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_LoadSlotMenuItem), L"Load State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationSaveState, L"Save State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationLoadState, L"Load State");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationDoubleSpeed, L"Double Speed");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1647,9 +1494,6 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsExportAssembly, L"Export Assembly");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_ToolsMenuItem), L"Tools");
-
-	// No game is loaded yet, so there is nothing to save or load
-	UpdateSaveStateDetails();
 
 	// Assign menubar to window
 	SetMenu(m_Hwnd, m_MenuBar);
@@ -1736,15 +1580,15 @@ void MainWindow::CreateRomListWindow()
 						int time_played = gameData.totalPlayTimeMinutes;
 						if (time_played >= 120)
 						{
-							total_time_played = CountOf(time_played / 60, L"hour");
+							total_time_played = Utilities::CountOf(time_played / 60, L"hour");
 							if (time_played % 60 != 0)
 							{
-								total_time_played += L" " + CountOf(time_played % 60, L"minute");
+								total_time_played += L" " + Utilities::CountOf(time_played % 60, L"minute");
 							}
 						}
 						else if (time_played > 0)
 						{
-							total_time_played = CountOf(time_played, L"minute");
+							total_time_played = Utilities::CountOf(time_played, L"minute");
 						}
 						else
 						{

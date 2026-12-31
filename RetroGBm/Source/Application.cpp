@@ -652,6 +652,12 @@ void Application::RestartGba()
 
 void Application::StopEmulator()
 {
+	// It holds the running game, so let go before the game stops
+	if (m_SaveStateWindow != nullptr)
+	{
+		m_SaveStateWindow->Close();
+	}
+
 	m_GbaThread = {};
 	WriteGbaSave();
 	SaveGbaCheats();
@@ -746,6 +752,12 @@ void Application::Run(const std::filesystem::path& rom)
 
 			// Let the controls window capture keys and handle Tab, Enter and Esc
 			if (m_ControlsWindow != nullptr && m_ControlsWindow->HandleDialogMessage(&msg))
+			{
+				continue;
+			}
+
+			// Let the save state window handle Tab, Enter and Esc
+			if (m_SaveStateWindow != nullptr && m_SaveStateWindow->HandleDialogMessage(&msg))
 			{
 				continue;
 			}
@@ -919,6 +931,16 @@ void Application::ShowControlsWindow()
 	}
 
 	m_ControlsWindow->Show(m_MainWindow->GetHwnd());
+}
+
+void Application::ShowSaveStateWindow(SaveStateMode mode, const std::filesystem::path& rom_path)
+{
+	if (m_SaveStateWindow == nullptr)
+	{
+		m_SaveStateWindow = std::make_unique<SaveStateWindow>(this);
+	}
+
+	m_SaveStateWindow->Show(mode, rom_path);
 }
 
 void Application::PollController()
@@ -1257,29 +1279,41 @@ void Application::ShowLinkPlayWindow()
 	m_LinkPlayWindow->Show();
 }
 
-void Application::SaveState(const std::string& path)
+bool Application::SaveState(const std::string& path)
 {
+	bool saved = false;
 	if (HasGbaRom())
 	{
 		// The core belongs to the GBA thread while it runs.
 		m_GbaThread = {};
-		if (!m_GbaEmulator->SaveStateFile(path))
-		{
-			Logger::Error("Failed to write GBA save state: " + path);
-			MessageBoxA(NULL, "Unable to write the save state", "Error", MB_OK | MB_ICONERROR);
-		}
+		saved = m_GbaEmulator->SaveStateFile(path);
 		StartGbaThread();
-		return;
+	}
+	else if (m_Emulator->IsRunning())
+	{
+		try
+		{
+			m_Emulator->SaveState(path);
+			saved = true;
+		}
+		catch (const std::exception& ex)
+		{
+			Logger::Error(ex.what());
+		}
 	}
 
-	if (m_Emulator->IsRunning())
+	if (!saved)
 	{
-		m_Emulator->SaveState(path);
+		Logger::Error("Failed to write save state: " + path);
+		MessageBoxA(GetActiveWindow(), "Unable to write the save state", "Error", MB_OK | MB_ICONERROR);
 	}
+
+	return saved;
 }
 
-void Application::LoadState(const std::string& path)
+bool Application::LoadState(const std::string& path)
 {
+	std::string error;
 	if (HasGbaRom())
 	{
 		m_GbaThread = {};
@@ -1290,14 +1324,12 @@ void Application::LoadState(const std::string& path)
 		}
 		catch (const std::exception& ex)
 		{
-			MessageBoxA(NULL, ex.what(), "Error", MB_OK | MB_ICONERROR);
+			error = ex.what();
 		}
 		// A stopped game runs again from the state.
 		StartGbaThread();
-		return;
 	}
-
-	if (m_Emulator->IsRunning())
+	else if (m_Emulator->IsRunning())
 	{
 		try
 		{
@@ -1305,9 +1337,16 @@ void Application::LoadState(const std::string& path)
 		}
 		catch (const std::exception& ex)
 		{
-			MessageBoxA(NULL, ex.what(), "Error", MB_OK | MB_ICONERROR);
+			error = ex.what();
 		}
 	}
+
+	if (!error.empty())
+	{
+		MessageBoxA(GetActiveWindow(), error.c_str(), "Error", MB_OK | MB_ICONERROR);
+	}
+
+	return error.empty();
 }
 
 void Application::SetDefaultCheatCodes()
