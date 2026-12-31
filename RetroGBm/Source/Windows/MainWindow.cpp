@@ -378,6 +378,9 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				CgbEmulator* emulator = m_Application->GetEmulator();
 				const bool paused = m_Application->HasGbaRom() ? m_Application->IsGbaPaused() : emulator->IsRunning() && emulator->IsPaused();
 				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
+
+				SetMenuHotkeyText(m_EmulationMenuItem, m_MenuEmulationQuickSave, L"Quick Save", Hotkey::QuickSave);
+				SetMenuHotkeyText(m_EmulationMenuItem, m_MenuEmulationQuickLoad, L"Quick Load", Hotkey::QuickLoad);
 			}
 			break;
 		}
@@ -1495,6 +1498,20 @@ void MainWindow::CreateMainWindow(const std::string& title, int width, int heigh
 
 	// Show window
 	ShowWindow(m_Hwnd, SW_SHOWNORMAL);
+}
+
+void MainWindow::SetMenuHotkeyText(HMENU menu, UINT id, std::wstring text, Hotkey hotkey)
+{
+	const int key = m_Application->AppSettings.keyboard_hotkeys[static_cast<size_t>(hotkey)];
+	if (key != 0)
+	{
+		text += L"\t" + Utilities::GetKeyName(key);
+	}
+
+	MENUITEMINFOW info = { sizeof(info) };
+	info.fMask = MIIM_STRING;
+	info.dwTypeData = text.data();
+	SetMenuItemInfoW(menu, id, FALSE, &info);
 }
 
 void MainWindow::CreateMenuBar()

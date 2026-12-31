@@ -113,6 +113,10 @@ private:
 	// Menu bar
 	void CreateMenuBar();
 	void HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam);
+
+	// Shows a menu item with the key set for it in Controls
+	void SetMenuHotkeyText(HMENU menu, UINT id, std::wstring text, Hotkey hotkey);
+
 	HMENU m_MenuBar = NULL;
 
 	HMENU m_FileMenuItem = NULL;
