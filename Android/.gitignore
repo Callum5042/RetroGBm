@@ -13,14 +13,3 @@
 .externalNativeBuild
 .cxx
 local.properties
-
-# Signing credentials and locally generated release bundles
-*.jks
-*.keystore
-*.p12
-*.pfx
-*.aab
-keystore.properties
-
-# Repository-owned verification scripts (override global VS Release/ rule).
-!/release/

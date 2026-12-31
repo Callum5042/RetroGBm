@@ -85,7 +85,11 @@ The Windows app has tools for looking inside the game you're playing, opened fro
 
 **Windows**: Install Visual Studio 2026 and build from the solution file `RetroGBm.sln`.
 
-**Android**: Install Android Studio and open the `android` folder, then build with Android Studio.
+**Android**: Open the `Android` folder in Android Studio. Use the debug build for local play. CI builds the release APK and AAB unsigned; it never needs a signing key.
+
+**Play upload**: Before releasing, increase `versionCode` in `Android/app/build.gradle.kts`. In Android Studio, select **Build → Generate Signed Bundle / APK → Android App Bundle**, choose the `app` module and the upload keystore, then select **release**. For your first release, choose **Create new** and save the keystore outside the repository. Back up the key and password privately and reuse the key for later uploads. With [Play App Signing](https://developer.android.com/studio/publish/app-signing), Google signs the installs delivered to users.
+
+A Play release with a different signing certificate cannot update an existing sideloaded APK in place. Do not uninstall the old app until you have backed up and verified your saves.
 
 ## Compatibility
 

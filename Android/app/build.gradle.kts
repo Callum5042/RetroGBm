@@ -14,8 +14,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Date-based versioning: versionName is YY.MM[.P], versionCode is YYMMP
-        versionCode = 26120
-        versionName = "26.12"
+        versionCode = 26110
+        versionName = "26.11"
 
         externalNativeBuild {
             cmake {
@@ -40,8 +40,6 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Leave release outputs unsigned. The protected signing job signs only the
-            // verified AAB; neither PR builds nor Gradle ever receive the upload key.
             ndk {
                 debugSymbolLevel = "none"
             }
