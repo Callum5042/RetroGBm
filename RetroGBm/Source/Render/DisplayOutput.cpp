@@ -7,11 +7,20 @@ DisplayOutput::DisplayOutput(Render::RenderTexture* render_texture) : m_RenderTe
 void DisplayOutput::Draw(void* pixel_buffer, int width, int height)
 {
 	std::lock_guard<std::mutex> lock(m_Mutex);
-	m_Frame = { pixel_buffer, width, height };
+	const uint32_t* pixels = static_cast<const uint32_t*>(pixel_buffer);
+	m_Drawn.assign(pixels, pixels + width * height);
+	m_Width = width;
+	m_Height = height;
 }
 
 DisplayOutput::Frame DisplayOutput::GetFrame()
 {
 	std::lock_guard<std::mutex> lock(m_Mutex);
-	return m_Frame;
+	if (m_Drawn.empty())
+	{
+		return {};
+	}
+
+	m_Shown = m_Drawn;
+	return { m_Shown.data(), m_Width, m_Height };
 }
