@@ -1,12 +1,11 @@
 #pragma once
 
-#define WIN32_LEAN_AND_MEAN
-#include <Windows.h>
-
+#include "ModalWindow.h"
 #include "SaveStateNameDialog.h"
 
 #include <ctime>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -20,26 +19,19 @@ enum class SaveStateMode
 
 // Emulation > Save State and Load State: the game's save states, to save to or load from, rename or delete.
 // Disables the main window and holds the game while open.
-class SaveStateWindow
+class SaveStateWindow : public ModalWindow
 {
 public:
 	SaveStateWindow(Application* application);
 	virtual ~SaveStateWindow();
 
 	void Show(SaveStateMode mode, const std::filesystem::path& rom_path);
-	void Close();
 
-	inline bool IsOpen() const { return m_Hwnd != NULL; }
-
-	// Handles Tab, Enter and Esc for this window. Returns true if the message was consumed.
-	bool HandleDialogMessage(MSG* msg);
-
-	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+	bool HandleDialogMessage(MSG* msg) override;
+	LRESULT HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) override;
 
 private:
 	Application* m_Application = nullptr;
-	HWND m_Hwnd = NULL;
-	HWND m_Owner = NULL;
 	SaveStateMode m_Mode = SaveStateMode::Save;
 
 	// Holds each of the game's save states as "<name>.state"
@@ -48,34 +40,32 @@ private:
 
 	// The game is only resumed if this window paused it
 	bool m_PausedGame = false;
-	void PauseGame();
-	void ResumeGame();
-
-	static const int m_ClientWidth = 500;
-	static const int m_ClientHeight = 360;
-	static const int m_FooterHeight = 44;
-
-	HFONT m_Font = NULL;
-	HWND m_LastFocus = NULL;
+	void OnClosed() override;
 
 	void CreateControls();
-	void PaintBackground(HDC hdc);
 
-	// The list, newest first
+	// Read from the file's header
+	struct SaveStateInfo
+	{
+		std::time_t modified = 0;
+		double seconds_played = 0;
+	};
+
 	struct SaveState
 	{
 		std::wstring name;
-		std::wstring time_played;
-		std::wstring last_saved;
-		std::time_t modified = 0;
 
-		// A file that isn't a save state is still listed, as it takes up its name
-		bool readable = false;
+		// Empty for a file that isn't a save state. It's still listed, as it takes up its name
+		std::optional<SaveStateInfo> info;
 	};
 
+	// The list, newest first
 	std::vector<SaveState> m_SaveStates;
-	SaveState ReadSaveState(const std::filesystem::path& path) const;
-	void RefreshList();
+	std::vector<SaveState> ReadSaveStates() const;
+	std::optional<SaveStateInfo> ReadInfo(const std::filesystem::path& path) const;
+
+	// Reads the folder again, and selects the save state with this name if there is one
+	void RefreshList(const std::wstring& selected_name = {});
 	void SelectItem(int index);
 	int GetSelectedIndex() const;
 	std::vector<std::wstring> GetNames(int except = -1) const;
@@ -83,6 +73,9 @@ private:
 	// Enables the buttons for the selection and picks the one Enter presses
 	void UpdateButtons();
 	int GetDefaultButtonId() const;
+
+	// "Overwrite" or "Load"
+	const wchar_t* GetUseText() const;
 
 	void ShowContextMenu(LPARAM lParam);
 
@@ -93,8 +86,7 @@ private:
 	void DeleteSelected();
 
 	// Saves or loads, and closes the window if that worked
-	void Save(const std::wstring& name);
-	void Load(const std::wstring& name);
+	void SaveOrLoad(const std::wstring& name);
 
 	SaveStateNameDialog m_NameDialog;
 

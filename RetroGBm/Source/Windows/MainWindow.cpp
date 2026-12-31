@@ -249,14 +249,11 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 		case WM_CLOSE:
 		{
-			CgbEmulator* emulator = m_Application->GetEmulator();
-			const bool gba = m_Application->HasGbaRom();
-			if (gba || emulator->IsRunning())
+			if (m_Application->HasGbaRom() || m_Application->GetEmulator()->IsRunning())
 			{
 				// Hold the game while asking, and put it back as it was if the answer is no
-				auto pause = [&](bool paused) { gba ? m_Application->SetGbaPaused(paused) : emulator->Pause(paused); };
-				const bool was_paused = gba ? m_Application->IsGbaPaused() : emulator->IsPaused();
-				pause(true);
+				const bool was_paused = m_Application->IsGamePaused();
+				m_Application->SetGamePaused(true);
 
 				int result = MessageBox(m_Hwnd, L"Do you want to exit the emulator?", L"Exit Emulator", MB_OKCANCEL | MB_ICONQUESTION);
 				if (result == IDOK)
@@ -265,7 +262,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				}
 				else
 				{
-					pause(was_paused);
+					m_Application->SetGamePaused(was_paused);
 				}
 			}
 			else
@@ -498,10 +495,10 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			}
 			break;
 		case m_MenuEmulationSaveState:
-			ShowSaveStates(SaveStateMode::Save);
+			m_Application->ShowSaveStateWindow(SaveStateMode::Save, m_FilePath);
 			break;
 		case m_MenuEmulationLoadState:
-			ShowSaveStates(SaveStateMode::Load);
+			m_Application->ShowSaveStateWindow(SaveStateMode::Load, m_FilePath);
 			break;
 
 		case m_MenuEmulationDoubleSpeed:
@@ -785,14 +782,6 @@ void MainWindow::ShowGameProperties()
 	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
 	{
 		m_Application->ShowPropertiesWindow(m_FilePath);
-	}
-}
-
-void MainWindow::ShowSaveStates(SaveStateMode mode)
-{
-	if ((m_Application->GetEmulator()->IsRunning() || m_Application->HasGbaRom()) && !m_FilePath.empty())
-	{
-		m_Application->ShowSaveStateWindow(mode, m_FilePath);
 	}
 }
 

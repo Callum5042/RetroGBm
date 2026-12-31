@@ -168,6 +168,7 @@
     <ClCompile Include="Source\Windows\LinkPlayWindow.cpp" />
     <ClCompile Include="Source\Windows\TileExportDialog.cpp" />
     <ClCompile Include="Source\Windows\ControlsWindow.cpp" />
+    <ClCompile Include="Source\Windows\ModalWindow.cpp" />
     <ClCompile Include="Source\Windows\SaveStateNameDialog.cpp" />
     <ClCompile Include="Source\Windows\SaveStateWindow.cpp" />
     <ClCompile Include="Source\Windows\TileSheetView.cpp" />
@@ -206,6 +207,7 @@
     <ClInclude Include="Include\Windows\LinkPlayWindow.h" />
     <ClInclude Include="Include\Windows\TileExportDialog.h" />
     <ClInclude Include="Include\Windows\ControlsWindow.h" />
+    <ClInclude Include="Include\Windows\ModalWindow.h" />
     <ClInclude Include="Include\Windows\SaveStateNameDialog.h" />
     <ClInclude Include="Include\Windows\SaveStateWindow.h" />
     <ClInclude Include="Include\Windows\TileSheetView.h" />

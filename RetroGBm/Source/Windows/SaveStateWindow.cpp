@@ -16,31 +16,7 @@
 
 namespace
 {
-	const wchar_t* ClassName = L"RetroGBmSaveStateWindow";
 	const wchar_t* StateExtension = L".state";
-	const COLORREF DividerColour = RGB(223, 223, 223);
-
-	LRESULT CALLBACK SaveStateWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
-	{
-		SaveStateWindow* window = nullptr;
-		if (msg == WM_NCCREATE)
-		{
-			CREATESTRUCT* create = reinterpret_cast<CREATESTRUCT*>(lParam);
-			window = reinterpret_cast<SaveStateWindow*>(create->lpCreateParams);
-			SetWindowLongPtr(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(window));
-		}
-		else
-		{
-			window = reinterpret_cast<SaveStateWindow*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
-		}
-
-		if (window == nullptr)
-		{
-			return DefWindowProc(hwnd, msg, wParam, lParam);
-		}
-
-		return window->HandleMessage(hwnd, msg, wParam, lParam);
-	}
 
 	// "15 hours 42 minutes"
 	std::wstring FormatTimePlayed(double seconds)
@@ -64,158 +40,80 @@ namespace
 
 		return text;
 	}
+
+	// "31/12/2026", or empty if it isn't a real date
+	std::wstring FormatDate(std::time_t time)
+	{
+		std::tm date = {};
+		wchar_t text[16] = {};
+		if (localtime_s(&date, &time) != 0 || wcsftime(text, std::size(text), L"%d/%m/%Y", &date) == 0)
+		{
+			return {};
+		}
+
+		return text;
+	}
+
+	void ShowError(HWND owner, const wchar_t* text)
+	{
+		MessageBoxW(owner, text, L"Error", MB_OK | MB_ICONERROR);
+	}
 }
 
-SaveStateWindow::SaveStateWindow(Application* application) : m_Application(application)
+SaveStateWindow::SaveStateWindow(Application* application) : ModalWindow(L"RetroGBmSaveStateWindow", 500, 360), m_Application(application)
 {
 }
 
 SaveStateWindow::~SaveStateWindow()
 {
 	Close();
-	UnregisterClass(ClassName, GetModuleHandle(NULL));
-
-	if (m_Font != NULL)
-	{
-		DeleteObject(m_Font);
-	}
 }
 
 void SaveStateWindow::Show(SaveStateMode mode, const std::filesystem::path& rom_path)
 {
-	if (IsOpen())
-	{
-		SetForegroundWindow(m_Hwnd);
-		return;
-	}
-
 	m_Mode = mode;
 	m_Folder = std::filesystem::path("SaveStates") / rom_path.filename();
-	m_Owner = m_Application->GetMainWindow()->GetFrameHwnd();
-	m_LastFocus = NULL;
-
-	if (m_Font == NULL)
-	{
-		NONCLIENTMETRICS metrics = { sizeof(NONCLIENTMETRICS) };
-		SystemParametersInfo(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0);
-		m_Font = CreateFontIndirect(&metrics.lfMessageFont);
-	}
-
-	HINSTANCE hInstance = GetModuleHandle(NULL);
-	WNDCLASS wc = {};
-	wc.lpfnWndProc = SaveStateWndProc;
-	wc.hInstance = hInstance;
-	wc.hCursor = LoadCursor(0, IDC_ARROW);
-	wc.lpszClassName = ClassName;
-	RegisterClass(&wc);
-
-	const DWORD exStyle = WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT;
-	const DWORD dwStyle = WS_CAPTION | WS_POPUP | WS_SYSMENU;
-
-	RECT window_rect = { 0, 0, m_ClientWidth, m_ClientHeight };
-	AdjustWindowRectEx(&window_rect, dwStyle, FALSE, exStyle);
-	const int window_width = window_rect.right - window_rect.left;
-	const int window_height = window_rect.bottom - window_rect.top;
-
-	// Centre over the main window, kept inside the monitor's work area
-	RECT owner_rect;
-	GetWindowRect(m_Owner, &owner_rect);
-	int x = owner_rect.left + ((owner_rect.right - owner_rect.left) - window_width) / 2;
-	int y = owner_rect.top + ((owner_rect.bottom - owner_rect.top) - window_height) / 2;
-
-	MONITORINFO monitor = { sizeof(MONITORINFO) };
-	if (GetMonitorInfo(MonitorFromWindow(m_Owner, MONITOR_DEFAULTTONEAREST), &monitor))
-	{
-		const RECT& work = monitor.rcWork;
-		x = std::clamp(x, static_cast<int>(work.left), (std::max)(static_cast<int>(work.left), static_cast<int>(work.right) - window_width));
-		y = std::clamp(y, static_cast<int>(work.top), (std::max)(static_cast<int>(work.top), static_cast<int>(work.bottom) - window_height));
-	}
 
 	const std::wstring title = (mode == SaveStateMode::Save ? L"Save State - " : L"Load State - ") + rom_path.stem().wstring();
-	m_Hwnd = CreateWindowEx(exStyle, ClassName, title.c_str(), dwStyle, x, y, window_width, window_height, m_Owner, NULL, hInstance, this);
-	if (m_Hwnd == NULL)
+	Create(m_Application->GetMainWindow()->GetFrameHwnd(), title);
+
+	m_PausedGame = !m_Application->IsGamePaused();
+	if (m_PausedGame)
 	{
-		throw std::exception("CreateWindow Failed");
+		m_Application->SetGamePaused(true);
 	}
 
-	PauseGame();
 	CreateControls();
 	RefreshList();
 
 	// Loading starts on the newest. Saving starts on New, so Enter can't overwrite a save state by accident
-	if (mode == SaveStateMode::Load && !m_SaveStates.empty())
+	if (mode == SaveStateMode::Load)
 	{
 		SelectItem(0);
 	}
 
-	// Modal to the main window
-	EnableWindow(m_Owner, FALSE);
-	ShowWindow(m_Hwnd, SW_SHOWNORMAL);
-	SetFocus(mode == SaveStateMode::Save ? m_ButtonNew : m_ListHwnd);
+	ShowModal(mode == SaveStateMode::Save ? m_ButtonNew : m_ListHwnd);
 }
 
-void SaveStateWindow::Close()
+void SaveStateWindow::OnClosed()
 {
-	if (m_Hwnd == NULL)
+	if (m_PausedGame)
 	{
-		return;
+		m_Application->SetGamePaused(false);
 	}
-
-	m_NameDialog.Close();
-
-	// Enable the owner first so it is activated when this window goes
-	EnableWindow(m_Owner, TRUE);
-	DestroyWindow(m_Hwnd);
 }
 
 bool SaveStateWindow::HandleDialogMessage(MSG* msg)
 {
-	if (m_NameDialog.HandleDialogMessage(msg))
-	{
-		return true;
-	}
-
-	return m_Hwnd != NULL && IsDialogMessage(m_Hwnd, msg);
-}
-
-void SaveStateWindow::PauseGame()
-{
-	const bool gba = m_Application->HasGbaRom();
-	CgbEmulator* emulator = m_Application->GetEmulator();
-
-	m_PausedGame = gba ? !m_Application->IsGbaPaused() : !emulator->IsPaused();
-	if (m_PausedGame)
-	{
-		gba ? m_Application->SetGbaPaused(true) : emulator->Pause(true);
-	}
-}
-
-void SaveStateWindow::ResumeGame()
-{
-	if (m_PausedGame)
-	{
-		m_PausedGame = false;
-		m_Application->HasGbaRom() ? m_Application->SetGbaPaused(false) : m_Application->GetEmulator()->Pause(false);
-	}
+	return m_NameDialog.HandleDialogMessage(msg) || ModalWindow::HandleDialogMessage(msg);
 }
 
 void SaveStateWindow::CreateControls()
 {
-	auto create = [this](const wchar_t* type, const wchar_t* text, DWORD style, int id, int x, int y, int w, int h, DWORD ex_style = 0)
-	{
-		HWND control = CreateWindowExW(ex_style, type, text, WS_CHILD | WS_VISIBLE | WS_TABSTOP | style, x, y, w, h, m_Hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), nullptr, nullptr);
-		SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(m_Font), TRUE);
-		return control;
-	};
+	const int buttons_y = m_ClientHeight - FooterHeight - Margin - ButtonHeight;
 
-	INITCOMMONCONTROLSEX icex = { sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES };
-	InitCommonControlsEx(&icex);
-
-	const int footer_top = m_ClientHeight - m_FooterHeight;
-	const int buttons_y = footer_top - 12 - 24;
-
-	m_ListHwnd = create(WC_LISTVIEW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, m_ControlListId,
-		12, 12, m_ClientWidth - 24, buttons_y - 6 - 12, WS_EX_CLIENTEDGE);
+	m_ListHwnd = CreateControl(WC_LISTVIEW, L"", WS_TABSTOP | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER, m_ControlListId,
+		Margin, Margin, m_ClientWidth - 2 * Margin, buttons_y - ButtonGap - Margin, WS_EX_CLIENTEDGE);
 
 	// Explorer theme gives the light blue selection
 	SetWindowTheme(m_ListHwnd, L"Explorer", NULL);
@@ -233,21 +131,23 @@ void SaveStateWindow::CreateControls()
 		ListView_InsertColumn(m_ListHwnd, i, &column);
 	}
 
-	int x = 12;
-	m_ButtonNew = NULL;
-	if (m_Mode == SaveStateMode::Save)
+	int x = Margin;
+	auto create_button = [&](const wchar_t* text, int id)
 	{
-		m_ButtonNew = create(L"BUTTON", L"New", BS_PUSHBUTTON, m_ControlNewId, x, buttons_y, 75, 24);
-		x += 75 + 6;
-	}
+		HWND button = CreateControl(L"BUTTON", text, WS_TABSTOP | BS_PUSHBUTTON, id, x, buttons_y, ButtonWidth, ButtonHeight);
+		x += ButtonWidth + ButtonGap;
+		return button;
+	};
 
-	m_ButtonRename = create(L"BUTTON", L"Rename", BS_PUSHBUTTON, m_ControlRenameId, x, buttons_y, 75, 24);
-	x += 75 + 6;
-	m_ButtonDelete = create(L"BUTTON", L"Delete", BS_PUSHBUTTON, m_ControlDeleteId, x, buttons_y, 75, 24);
+	m_ButtonNew = m_Mode == SaveStateMode::Save ? create_button(L"New", m_ControlNewId) : NULL;
+	m_ButtonRename = create_button(L"Rename", m_ControlRenameId);
+	m_ButtonDelete = create_button(L"Delete", m_ControlDeleteId);
+	m_ButtonUse = CreateFooterButtons(GetUseText(), BS_PUSHBUTTON);
+}
 
-	const int footer_y = footer_top + (m_FooterHeight - 24) / 2;
-	m_ButtonUse = create(L"BUTTON", m_Mode == SaveStateMode::Save ? L"Overwrite" : L"Load", BS_PUSHBUTTON, IDOK, m_ClientWidth - 12 - 75 - 6 - 75, footer_y, 75, 24);
-	create(L"BUTTON", L"Cancel", BS_PUSHBUTTON, IDCANCEL, m_ClientWidth - 12 - 75, footer_y, 75, 24);
+const wchar_t* SaveStateWindow::GetUseText() const
+{
+	return m_Mode == SaveStateMode::Save ? L"Overwrite" : L"Load";
 }
 
 std::filesystem::path SaveStateWindow::GetStatePath(const std::wstring& name) const
@@ -255,25 +155,19 @@ std::filesystem::path SaveStateWindow::GetStatePath(const std::wstring& name) co
 	return m_Folder / (name + StateExtension);
 }
 
-SaveStateWindow::SaveState SaveStateWindow::ReadSaveState(const std::filesystem::path& path) const
+std::optional<SaveStateWindow::SaveStateInfo> SaveStateWindow::ReadInfo(const std::filesystem::path& path) const
 {
-	SaveState state;
-	state.name = path.stem().wstring();
-	state.time_played = L"Unreadable";
-
-	// The date modified and time played, from a GBA or Game Boy header
-	std::time_t modified = 0;
-	double played = 0;
+	SaveStateInfo info;
 	if (m_Application->HasGbaRom())
 	{
-		const auto info = Gba::GbaEmulator::ReadStateFileInfo(path);
-		if (!info)
+		const auto gba_info = Gba::GbaEmulator::ReadStateFileInfo(path);
+		if (!gba_info)
 		{
-			return state;
+			return std::nullopt;
 		}
 
-		modified = std::chrono::system_clock::to_time_t(info->modified);
-		played = info->timePlayed.count();
+		info.modified = std::chrono::system_clock::to_time_t(gba_info->modified);
+		info.seconds_played = gba_info->timePlayed.count();
 	}
 	else
 	{
@@ -281,37 +175,31 @@ SaveStateWindow::SaveState SaveStateWindow::ReadSaveState(const std::filesystem:
 		SaveStateHeader header;
 		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)))
 		{
-			return state;
+			return std::nullopt;
 		}
 
 		const SaveStateHeader expected;
 		if (header.version < 1 || header.version > SaveStateVersion
 			|| !std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(expected.identifier)))
 		{
-			return state;
+			return std::nullopt;
 		}
 
-		modified = header.date_modified;
-		played = header.time_played;
+		info.modified = header.date_modified;
+		info.seconds_played = header.time_played;
 	}
 
-	std::tm date = {};
-	wchar_t date_text[16] = {};
-	if (localtime_s(&date, &modified) != 0 || wcsftime(date_text, std::size(date_text), L"%d/%m/%Y", &date) == 0)
+	if (FormatDate(info.modified).empty())
 	{
-		return state;
+		return std::nullopt;
 	}
 
-	state.modified = modified;
-	state.time_played = FormatTimePlayed(played);
-	state.last_saved = date_text;
-	state.readable = true;
-	return state;
+	return info;
 }
 
-void SaveStateWindow::RefreshList()
+std::vector<SaveStateWindow::SaveState> SaveStateWindow::ReadSaveStates() const
 {
-	m_SaveStates.clear();
+	std::vector<SaveState> states;
 
 	// Stops at the first error, such as there being no folder yet, rather than throwing
 	std::error_code error;
@@ -321,32 +209,48 @@ void SaveStateWindow::RefreshList()
 		std::error_code file_error;
 		if (it->is_regular_file(file_error) && _wcsicmp(it->path().extension().c_str(), StateExtension) == 0)
 		{
-			m_SaveStates.push_back(ReadSaveState(it->path()));
+			states.push_back({ it->path().stem().wstring(), ReadInfo(it->path()) });
 		}
 	}
 
-	std::sort(m_SaveStates.begin(), m_SaveStates.end(), [](const SaveState& a, const SaveState& b)
+	std::sort(states.begin(), states.end(), [](const SaveState& a, const SaveState& b)
 	{
-		if (a.modified != b.modified)
+		const std::time_t a_modified = a.info ? a.info->modified : 0;
+		const std::time_t b_modified = b.info ? b.info->modified : 0;
+		if (a_modified != b_modified)
 		{
-			return a.modified > b.modified;
+			return a_modified > b_modified;
 		}
 
 		return lstrcmpiW(a.name.c_str(), b.name.c_str()) < 0;
 	});
 
+	return states;
+}
+
+void SaveStateWindow::RefreshList(const std::wstring& selected_name)
+{
 	ListView_DeleteAllItems(m_ListHwnd);
+
+	m_SaveStates = ReadSaveStates();
 	for (int i = 0; i < static_cast<int>(m_SaveStates.size()); ++i)
 	{
 		SaveState& state = m_SaveStates[i];
+		std::wstring time_played = state.info ? FormatTimePlayed(state.info->seconds_played) : L"Unreadable";
+		std::wstring last_saved = state.info ? FormatDate(state.info->modified) : L"";
 
 		LVITEM item = {};
 		item.mask = LVIF_TEXT;
 		item.iItem = i;
 		item.pszText = state.name.data();
 		ListView_InsertItem(m_ListHwnd, &item);
-		ListView_SetItemText(m_ListHwnd, i, 1, state.time_played.data());
-		ListView_SetItemText(m_ListHwnd, i, 2, state.last_saved.data());
+		ListView_SetItemText(m_ListHwnd, i, 1, time_played.data());
+		ListView_SetItemText(m_ListHwnd, i, 2, last_saved.data());
+
+		if (state.name == selected_name)
+		{
+			SelectItem(i);
+		}
 	}
 
 	// The name fills what's left, less the scroll bar when it's shown, so there's never a horizontal one
@@ -365,8 +269,7 @@ void SaveStateWindow::SelectItem(int index)
 
 int SaveStateWindow::GetSelectedIndex() const
 {
-	const int index = ListView_GetNextItem(m_ListHwnd, -1, LVNI_SELECTED);
-	return index < static_cast<int>(m_SaveStates.size()) ? index : -1;
+	return ListView_GetNextItem(m_ListHwnd, -1, LVNI_SELECTED);
 }
 
 std::vector<std::wstring> SaveStateWindow::GetNames(int except) const
@@ -394,24 +297,16 @@ void SaveStateWindow::UpdateButtons()
 	const bool selected = index != -1;
 
 	// Any file can be overwritten, but only a save state can be loaded
-	const bool usable = selected && (m_Mode == SaveStateMode::Save || m_SaveStates[index].readable);
-
-	// A disabled button can't keep focus
-	const HWND focus = GetFocus();
-	if (!selected && (focus == m_ButtonRename || focus == m_ButtonDelete || focus == m_ButtonUse))
-	{
-		SetFocus(m_ListHwnd);
-	}
+	const bool usable = selected && (m_Mode == SaveStateMode::Save || m_SaveStates[index].info);
 
 	EnableWindow(m_ButtonRename, selected);
 	EnableWindow(m_ButtonDelete, selected);
 	EnableWindow(m_ButtonUse, usable);
 
 	const int default_id = GetDefaultButtonId();
-	SendMessageW(m_ButtonUse, BM_SETSTYLE, default_id == IDOK ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
-	if (m_ButtonNew != NULL)
+	for (HWND button : { m_ButtonNew, m_ButtonRename, m_ButtonDelete, m_ButtonUse })
 	{
-		SendMessageW(m_ButtonNew, BM_SETSTYLE, default_id == m_ControlNewId ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
+		SendMessageW(button, BM_SETSTYLE, GetDlgCtrlID(button) == default_id ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON, TRUE);
 	}
 }
 
@@ -449,10 +344,8 @@ void SaveStateWindow::ShowContextMenu(LPARAM lParam)
 		SelectItem(row);
 	}
 
-	const bool usable = IsWindowEnabled(m_ButtonUse) != FALSE;
-
 	HMENU menu = CreatePopupMenu();
-	AppendMenuW(menu, MF_STRING | (usable ? MF_ENABLED : MF_GRAYED), IDOK, m_Mode == SaveStateMode::Save ? L"Overwrite" : L"Load");
+	AppendMenuW(menu, MF_STRING | (IsWindowEnabled(m_ButtonUse) ? MF_ENABLED : MF_GRAYED), IDOK, GetUseText());
 	AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
 	AppendMenuW(menu, MF_STRING, m_ControlRenameId, L"Rename\tF2");
 	AppendMenuW(menu, MF_STRING, m_ControlDeleteId, L"Delete\tDel");
@@ -469,37 +362,35 @@ void SaveStateWindow::ShowContextMenu(LPARAM lParam)
 
 void SaveStateWindow::UseSelected()
 {
-	const int index = GetSelectedIndex();
-	if (index == -1 || !IsWindowEnabled(m_ButtonUse))
+	if (IsWindowEnabled(m_ButtonUse))
 	{
-		return;
+		SaveOrLoad(m_SaveStates[GetSelectedIndex()].name);
 	}
-
-	// Copied, as the list can change underneath
-	const std::wstring name = m_SaveStates[index].name;
-	m_Mode == SaveStateMode::Save ? Save(name) : Load(name);
 }
 
 void SaveStateWindow::SaveNew()
 {
 	const std::vector<std::wstring> names = GetNames();
-	m_NameDialog.Show(m_Hwnd, L"New Save State", SaveStateNameDialog::GetNewName(names), L"Save", names, [this](const std::wstring& name) { Save(name); });
+	m_NameDialog.Show(m_Hwnd, L"New Save State", SaveStateNameDialog::GetNewName(names), L"Save", names, [this](const std::wstring& name) { SaveOrLoad(name); });
 }
 
-void SaveStateWindow::Save(const std::wstring& name)
+void SaveStateWindow::SaveOrLoad(const std::wstring& name)
 {
-	std::error_code error;
-	std::filesystem::create_directories(m_Folder, error);
+	const std::string path = Utilities::ConvertToString(GetStatePath(name).wstring());
 
-	if (m_Application->SaveState(Utilities::ConvertToString(GetStatePath(name).wstring())))
+	bool done = false;
+	if (m_Mode == SaveStateMode::Save)
 	{
-		Close();
+		std::error_code error;
+		std::filesystem::create_directories(m_Folder, error);
+		done = m_Application->SaveState(path);
 	}
-}
+	else
+	{
+		done = m_Application->LoadState(path);
+	}
 
-void SaveStateWindow::Load(const std::wstring& name)
-{
-	if (m_Application->LoadState(Utilities::ConvertToString(GetStatePath(name).wstring())))
+	if (done)
 	{
 		Close();
 	}
@@ -517,21 +408,14 @@ void SaveStateWindow::RenameSelected()
 	m_NameDialog.Show(m_Hwnd, L"Rename Save State", old_name, L"Rename", GetNames(index), [this, old_name](const std::wstring& name)
 	{
 		// Unlike std::filesystem::rename, this fails rather than replace a file that has appeared since
-		if (!MoveFileW(GetStatePath(old_name).c_str(), GetStatePath(name).c_str()))
+		const bool renamed = MoveFileW(GetStatePath(old_name).c_str(), GetStatePath(name).c_str());
+		if (!renamed)
 		{
 			Logger::Error("Failed to rename save state, error " + std::to_string(GetLastError()));
-			MessageBoxW(m_Hwnd, L"Unable to rename the save state", L"Error", MB_OK | MB_ICONERROR);
+			ShowError(m_Hwnd, L"Unable to rename the save state");
 		}
 
-		RefreshList();
-		for (int i = 0; i < static_cast<int>(m_SaveStates.size()); ++i)
-		{
-			if (m_SaveStates[i].name == name)
-			{
-				SelectItem(i);
-			}
-		}
-
+		RefreshList(renamed ? name : old_name);
 		SetFocus(m_ListHwnd);
 	});
 }
@@ -572,74 +456,20 @@ void SaveStateWindow::DeleteSelected()
 	if (error)
 	{
 		Logger::Error("Failed to delete save state: " + error.message());
-		MessageBoxW(m_Hwnd, L"Unable to delete the save state", L"Error", MB_OK | MB_ICONERROR);
+		ShowError(m_Hwnd, L"Unable to delete the save state");
 	}
 
 	RefreshList();
 	SetFocus(m_ListHwnd);
 }
 
-void SaveStateWindow::PaintBackground(HDC hdc)
-{
-	RECT client;
-	GetClientRect(m_Hwnd, &client);
-
-	RECT content = client;
-	content.bottom -= m_FooterHeight;
-	FillRect(hdc, &content, GetSysColorBrush(COLOR_WINDOW));
-
-	RECT divider = client;
-	divider.top = content.bottom;
-	divider.bottom = divider.top + 1;
-	SetDCBrushColor(hdc, DividerColour);
-	FillRect(hdc, &divider, reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-
-	RECT footer = client;
-	footer.top = divider.bottom;
-	FillRect(hdc, &footer, GetSysColorBrush(COLOR_BTNFACE));
-}
-
 LRESULT SaveStateWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
 	switch (msg)
 	{
-		case WM_CLOSE:
-			Close();
-			return 0;
-
-		case WM_DESTROY:
-			ResumeGame();
-			m_Hwnd = NULL;
-			return 0;
-
-		case WM_ACTIVATE:
-		{
-			// Remember which control had focus so it is restored when switching back
-			if (LOWORD(wParam) == WA_INACTIVE)
-			{
-				HWND focus = GetFocus();
-				m_LastFocus = IsChild(hwnd, focus) ? focus : NULL;
-			}
-			else
-			{
-				SetFocus(m_LastFocus != NULL ? m_LastFocus : m_ListHwnd);
-			}
-
-			return 0;
-		}
-
 		case DM_GETDEFID:
 			// Tells IsDialogMessage which button Enter presses
 			return MAKELRESULT(GetDefaultButtonId(), DC_HASDEFID);
-
-		case WM_ERASEBKGND:
-			PaintBackground(reinterpret_cast<HDC>(wParam));
-			return 1;
-
-		case WM_PRINTCLIENT:
-			// Themed buttons ask the parent to draw the background behind their rounded corners
-			PaintBackground(reinterpret_cast<HDC>(wParam));
-			return 0;
 
 		case WM_CONTEXTMENU:
 			if (reinterpret_cast<HWND>(wParam) == m_ListHwnd)
@@ -654,9 +484,6 @@ LRESULT SaveStateWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 			{
 				case IDOK:
 					UseSelected();
-					return 0;
-				case IDCANCEL:
-					Close();
 					return 0;
 				case m_ControlNewId:
 					SaveNew();
@@ -681,20 +508,14 @@ LRESULT SaveStateWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 			switch (header->code)
 			{
 				case LVN_ITEMCHANGED:
-				{
-					const NMLISTVIEW* change = reinterpret_cast<NMLISTVIEW*>(lParam);
-					if ((change->uChanged & LVIF_STATE) && ((change->uNewState ^ change->uOldState) & LVIS_SELECTED))
+					if (reinterpret_cast<NMLISTVIEW*>(lParam)->uChanged & LVIF_STATE)
 					{
 						UpdateButtons();
 					}
 					break;
-				}
 
 				case NM_DBLCLK:
-					if (reinterpret_cast<NMITEMACTIVATE*>(lParam)->iItem != -1)
-					{
-						UseSelected();
-					}
+					UseSelected();
 					break;
 
 				case LVN_KEYDOWN:
@@ -725,5 +546,5 @@ LRESULT SaveStateWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 		}
 	}
 
-	return DefWindowProc(hwnd, msg, wParam, lParam);
+	return ModalWindow::HandleMessage(hwnd, msg, wParam, lParam);
 }

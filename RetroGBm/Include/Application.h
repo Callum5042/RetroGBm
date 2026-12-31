@@ -72,6 +72,11 @@ public:
 	// The GBA thread holds the game at the frame it is on while paused
 	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
 	bool IsGbaPaused() const { return m_GbaPaused; }
+
+	// The running game, whichever console it is for
+	bool IsGamePaused() const;
+	void SetGamePaused(bool paused);
+
 	void StopEmulator();
 
 	// Set when the running game stopped because of an error, with the reason

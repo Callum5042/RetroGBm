@@ -12,7 +12,6 @@
 #include "Render/RenderTexture.h"
 
 #include "SettingsParser.h"
-#include "SaveStateWindow.h"
 
 class Application;
 
@@ -187,9 +186,6 @@ private:
 	void HandleKeyboardEvent(UINT msg, WPARAM wParam, LPARAM lParam);
 	void HandleKey(bool state, WORD scancode);
 	void OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
-	// Opens the running game's save states
-	void ShowSaveStates(SaveStateMode mode);
 
 	// ROM Directories
 	std::filesystem::path GetRomDirectory() const;
