@@ -1289,8 +1289,16 @@ void Application::ShowLinkPlayWindow()
 	m_LinkPlayWindow->Show();
 }
 
+std::filesystem::path Application::GetSaveStateFolder(const std::filesystem::path& rom_path)
+{
+	return std::filesystem::path("SaveStates") / rom_path.filename();
+}
+
 bool Application::SaveState(const std::string& path)
 {
+	std::error_code error;
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+
 	bool saved = false;
 	if (HasGbaRom())
 	{

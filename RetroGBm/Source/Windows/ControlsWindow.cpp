@@ -132,6 +132,8 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{ Hotkey::DoubleSpeed, L"Double speed" },
 		{ Hotkey::FrameAdvance, L"Frame advance" },
 		{ Hotkey::Screenshot, L"Screenshot" },
+		{ Hotkey::QuickSave, L"Quick save" },
+		{ Hotkey::QuickLoad, L"Quick load" },
 		{ Hotkey::Rewind, L"Rewind (hold)" },
 	};
 

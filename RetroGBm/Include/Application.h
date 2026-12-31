@@ -143,6 +143,9 @@ public:
 	void ShowSaveStateWindow(SaveStateMode mode, const std::filesystem::path& rom_path);
 	bool IsSaveStateWindowOpen() const { return m_SaveStateWindow != nullptr && m_SaveStateWindow->IsOpen(); }
 
+	// Where a game's save states are kept, each as "<name>.state"
+	static std::filesystem::path GetSaveStateFolder(const std::filesystem::path& rom_path);
+
 	// Show an error and return false if it didn't work
 	bool SaveState(const std::string& path);
 	bool LoadState(const std::string& path);

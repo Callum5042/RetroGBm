@@ -34,7 +34,6 @@ private:
 	Application* m_Application = nullptr;
 	SaveStateMode m_Mode = SaveStateMode::Save;
 
-	// Holds each of the game's save states as "<name>.state"
 	std::filesystem::path m_Folder;
 	std::filesystem::path GetStatePath(const std::wstring& name) const;
 

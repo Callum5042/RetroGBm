@@ -72,7 +72,7 @@ SaveStateWindow::~SaveStateWindow()
 void SaveStateWindow::Show(SaveStateMode mode, const std::filesystem::path& rom_path)
 {
 	m_Mode = mode;
-	m_Folder = std::filesystem::path("SaveStates") / rom_path.filename();
+	m_Folder = Application::GetSaveStateFolder(rom_path);
 
 	const std::wstring title = (mode == SaveStateMode::Save ? L"Save State - " : L"Load State - ") + rom_path.stem().wstring();
 	Create(m_Application->GetMainWindow()->GetFrameHwnd(), title);
@@ -378,19 +378,7 @@ void SaveStateWindow::SaveOrLoad(const std::wstring& name)
 {
 	const std::string path = Utilities::ConvertToString(GetStatePath(name).wstring());
 
-	bool done = false;
-	if (m_Mode == SaveStateMode::Save)
-	{
-		std::error_code error;
-		std::filesystem::create_directories(m_Folder, error);
-		done = m_Application->SaveState(path);
-	}
-	else
-	{
-		done = m_Application->LoadState(path);
-	}
-
-	if (done)
+	if (m_Mode == SaveStateMode::Save ? m_Application->SaveState(path) : m_Application->LoadState(path))
 	{
 		Close();
 	}

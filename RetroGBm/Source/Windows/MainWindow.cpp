@@ -103,6 +103,28 @@ namespace
 		return list;
 	}
 
+	// A game has three quick saves, named as on Android. Saving replaces the oldest and loading uses the newest.
+	// One that doesn't exist yet counts as the oldest
+	std::filesystem::path GetQuickSavePath(const std::filesystem::path& rom_path, bool newest)
+	{
+		std::filesystem::path found;
+		std::filesystem::file_time_type found_time;
+		for (int i = 1; i <= 3; ++i)
+		{
+			const std::filesystem::path path = Application::GetSaveStateFolder(rom_path) / ("Quick Save " + std::to_string(i) + ".state");
+
+			std::error_code error;
+			const auto time = std::filesystem::last_write_time(path, error);
+			if (found.empty() || (newest ? time > found_time : time < found_time))
+			{
+				found = path;
+				found_time = time;
+			}
+		}
+
+		return found;
+	}
+
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		MainWindow* window = nullptr;
@@ -178,14 +200,23 @@ void MainWindow::Update()
 		m_TimeElapsed += 1.0f;
 
 		// Update stats FPS
+		const bool show_stats = m_StatusMessageSeconds == 0;
+		if (!show_stats)
+		{
+			--m_StatusMessageSeconds;
+		}
+
 		CgbEmulator* emulator = m_Application->GetEmulator();
-		if (emulator->IsRunning())
+		if (emulator->IsRunning() && show_stats)
 		{
 			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
 		}
 		else if (gba)
 		{
-			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
+			if (show_stats)
+			{
+				SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
+			}
 			SetStatusBarState(gba->blocked ? "Unsupported" : !gba->running ? "End of ROM" : m_Application->IsGbaPaused() ? "Paused" : "Running");
 		}
 	}
@@ -499,6 +530,12 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			break;
 		case m_MenuEmulationLoadState:
 			m_Application->ShowSaveStateWindow(SaveStateMode::Load, m_FilePath);
+			break;
+		case m_MenuEmulationQuickSave:
+			QuickSave();
+			break;
+		case m_MenuEmulationQuickLoad:
+			QuickLoad();
 			break;
 
 		case m_MenuEmulationDoubleSpeed:
@@ -1040,6 +1077,8 @@ void MainWindow::LoadRom(const std::string& path)
 	}
 	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_ENABLED);
 	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_ENABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickSave, MF_ENABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickLoad, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
@@ -1066,6 +1105,8 @@ void MainWindow::CloseGame()
 	m_Application->StopEmulator();
 	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_DISABLED);
 	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_DISABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickSave, MF_DISABLED);
+	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickLoad, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
@@ -1286,9 +1327,47 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 				TakeScreenshot();
 			}
 			break;
+		case Hotkey::QuickSave:
+			QuickSave();
+			break;
+		case Hotkey::QuickLoad:
+			QuickLoad();
+			break;
 		case Hotkey::Rewind:
 			// Handled by Application while held
 			break;
+	}
+}
+
+void MainWindow::QuickSave()
+{
+	if (m_FilePath.empty())
+	{
+		return;
+	}
+
+	if (m_Application->SaveState(Utilities::ConvertToString(GetQuickSavePath(m_FilePath, false).wstring())))
+	{
+		ShowStatusBarMessage("State saved");
+	}
+}
+
+void MainWindow::QuickLoad()
+{
+	if (m_FilePath.empty())
+	{
+		return;
+	}
+
+	const std::filesystem::path path = GetQuickSavePath(m_FilePath, true);
+	std::error_code error;
+	if (!std::filesystem::exists(path, error))
+	{
+		ShowStatusBarMessage("No quick save yet");
+	}
+	else if (m_Application->LoadState(Utilities::ConvertToString(path.wstring())))
+	{
+		ShowStatusBarMessage("State loaded");
 	}
 }
 
@@ -1440,6 +1519,8 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationSaveState, L"Save State");
 	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationLoadState, L"Load State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationQuickSave, L"Quick Save");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationQuickLoad, L"Quick Load");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationDoubleSpeed, L"Double Speed");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1791,6 +1872,12 @@ void MainWindow::SetStatusBarStats(const std::string& text)
 	int section = 1;
 	std::wstring str = Utilities::ConvertToWString(text);
 	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
+}
+
+void MainWindow::ShowStatusBarMessage(const std::string& text)
+{
+	SetStatusBarStats(text);
+	m_StatusMessageSeconds = 2;
 }
 
 void MainWindow::SetStatusBarState(const std::string& text)

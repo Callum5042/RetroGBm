@@ -50,6 +50,9 @@ public:
 	void SetStatusBarState(const std::string& text);
 	void SetStatusBarLink(const std::string& text);
 
+	// Shown in place of the stats for a couple of seconds
+	void ShowStatusBarMessage(const std::string& text);
+
 	// Called when the link state changes
 	void OnLinkChanged();
 
@@ -138,6 +141,8 @@ private:
 	static const UINT m_MenuEmulationLoadState = 303;
 	static const UINT m_MenuEmulationDoubleSpeed = 304;
 	static const UINT m_MenuEmulationScreenshot = 305;
+	static const UINT m_MenuEmulationQuickSave = 306;
+	static const UINT m_MenuEmulationQuickLoad = 307;
 
 	HMENU m_OptionsMenuItem = NULL;
 	static const UINT m_MenuOptionsEnableAudio = 401;
@@ -181,7 +186,10 @@ private:
 
 	// What the status bar says, so it follows the debugger pausing the game
 	bool m_StatusPaused = false;
+	int m_StatusMessageSeconds = 0;
 	void RestartEmulation();
+	void QuickSave();
+	void QuickLoad();
 
 	void HandleKeyboardEvent(UINT msg, WPARAM wParam, LPARAM lParam);
 	void HandleKey(bool state, WORD scancode);
