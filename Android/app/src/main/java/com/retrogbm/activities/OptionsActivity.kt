@@ -123,6 +123,10 @@ fun ListContent() {
         mutableStateOf(sharedPreferences.getBoolean("enable_sound", true))
     }
 
+    var linearFiltering by remember {
+        mutableStateOf(sharedPreferences.getBoolean("linear_filtering", false))
+    }
+
     var skipBootRom by remember {
         mutableStateOf(sharedPreferences.getBoolean("skip_boot_rom", true))
     }
@@ -162,6 +166,17 @@ fun ListContent() {
                     enableHapticFeedback = it
                     sharedPreferences.edit {
                         putBoolean("haptic_feedback", it)
+                    }
+                }
+            )
+            OptionsDivider()
+            OptionsSwitch(
+                text = "Linear Filtering",
+                value = linearFiltering,
+                onChange = { it ->
+                    linearFiltering = it
+                    sharedPreferences.edit {
+                        putBoolean("linear_filtering", it)
                     }
                 }
             )

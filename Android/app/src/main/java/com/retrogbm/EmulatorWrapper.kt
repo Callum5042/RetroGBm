@@ -48,6 +48,7 @@ class EmulatorWrapper {
         // The sound output is shared, and the last game may have been fast-forwarding
         soundOutput.setSpeed(1)
 
+        displayOutput.clear()
         gbaPtr = 0
         emulatorPtr = createEmulator(
             displayOutput.nativePtr,
@@ -65,6 +66,7 @@ class EmulatorWrapper {
     // Loads a GBA game, and its save from savePath if the file is there.
     // False when the file isn't a GBA ROM.
     fun loadGbaRom(data: ByteArray, savePath: String): Boolean {
+        displayOutput.clear()
         emulatorPtr = 0
         gbaPtr = gbaCreate(displayOutput.nativePtr)
         return gbaLoadRom(gbaPtr, data, savePath)

@@ -55,9 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -75,7 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.createBitmap
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -100,11 +97,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.getFastForwardSpeed
+import com.retrogbm.video.GameScreenView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import java.nio.IntBuffer
 
 // A button in the top bar, filled in while it is on
 @Composable
@@ -807,7 +803,7 @@ fun StartSelectButton(
 
         Text(
             text = label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.LightGray,
             fontSize = 12.sp
         )
     }
@@ -874,46 +870,18 @@ fun BackButtonHandler(onQuit: () -> Unit) {
 
 @Composable
 fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
-    // State to hold the Bitmap
-    val bitmapFlow = remember {
-        MutableStateFlow(createBitmap(160, 144))
-    }
-
-    // Update display on callback
-    LaunchedEffect(Unit) {
-        viewModel.emulator.displayOutput.onDraw { pixels, width, height ->
-            val updatedBitmap = createBitmap(width, height)
-            IntBuffer.wrap(pixels).let { buffer -> updatedBitmap.copyPixelsFromBuffer(buffer) }
-            bitmapFlow.value = updatedBitmap
-        }
-    }
-
-    // Display image
-    val bitmap = bitmapFlow.collectAsState()
-    ViewportContent(bitmap.value.asImageBitmap())
-}
-
-@Composable
-fun ViewportContent(image: ImageBitmap) {
-    val configuration = LocalConfiguration.current
-    when (configuration.orientation) {
-        Configuration.ORIENTATION_LANDSCAPE -> {
-            // Fit rather than fill the height, so a wide GBA screen stays inside its column
-            Image(
-                painter = BitmapPainter(image),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Fit
-            )
-        }
-        else -> {
-            Image(
-                painter = BitmapPainter(image),
-                contentDescription = null,
-                modifier = Modifier.fillMaxWidth(),
-                contentScale = ContentScale.FillWidth
-            )
-        }
+    val emulator = viewModel.emulator
+    var aspect by remember { mutableFloatStateOf(if (emulator.isGba) 240f / 160 else 160f / 144) }
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val owner = LocalLifecycleOwner.current
+    Box(
+        modifier = if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            modifier = Modifier.aspectRatio(aspect),
+            factory = { GameScreenView(it, emulator.displayOutput, owner) { w, h -> aspect = w.toFloat() / h } }
+        )
     }
 }
 
@@ -924,18 +892,6 @@ fun ViewportContent(image: ImageBitmap) {
 //        EmulatorMenuBar()
 //    }
 //}
-
-@Preview(showBackground = true)
-@Composable
-fun ViewportPreview() {
-    val previewBitmap = createBitmap(160, 144).apply {
-        eraseColor(android.graphics.Color.RED)
-    }
-
-    RetroGBmTheme {
-        ViewportContent(previewBitmap.asImageBitmap())
-    }
-}
 
 @Preview(showBackground = true)
 @Composable

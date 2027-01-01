@@ -1,21 +1,22 @@
 package com.retrogbm
 
+import java.nio.ByteBuffer
+
+/** A process-lifetime sink shared by both cores, independent of any Activity/surface. */
 class DisplayOutput {
-    val nativePtr: Long
     private external fun nativeCreate(): Long
+    private external fun nativeCopy(ptr: Long, target: ByteBuffer, dimensions: IntArray)
+    private external fun nativeClear(ptr: Long)
+    val nativePtr = nativeCreate()
 
-    init {
-        nativePtr = nativeCreate()
-    }
+    // Set by the UI thread. When another game opens, the old screen detaches after the new one attaches
+    @Volatile private var listener: Runnable? = null
+    internal fun attach(next: Runnable) { listener = next; next.run() }
+    internal fun detach(old: Runnable) { if (listener === old) listener = null }
 
-    // Called by the emulator every frame. The screen is 160x144, or 256x224 with a Super Game Boy border
-    fun draw(pixels: IntArray, width: Int, height: Int) {
-        onDrawCallback?.invoke(pixels, width, height)
-    }
+    // Called from the emulation thread. Do not run UI or GL work here.
+    fun onFrameAvailable() { listener?.run() }
 
-    fun onDraw(callback: (pixels: IntArray, width: Int, height: Int) -> Unit) {
-        onDrawCallback = callback
-    }
-
-    private var onDrawCallback: ((pixels: IntArray, width: Int, height: Int) -> Unit)? = null
+    internal fun copyLatest(target: ByteBuffer, dimensions: IntArray) = nativeCopy(nativePtr, target, dimensions)
+    internal fun clear() { nativeClear(nativePtr); onFrameAvailable() }
 }

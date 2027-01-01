@@ -83,11 +83,11 @@ void GbaSession::Tick()
         }
     }
 
-    std::vector<uint32_t> frame;
     // Frame times until the next Tick
     int frames = 1;
     bool rewinding = false;
     const auto start = steady_clock::now();
+    steady_clock::duration run_time{};
     {
         std::lock_guard lock(m_Mutex);
         if (!m_Running) return;
@@ -99,7 +99,6 @@ void GbaSession::Tick()
         {
             m_FramesSinceRewindState = 0;
             if (StepRewind()) frames = CgbEmulator::RewindFrameInterval;
-            frame = m_Emulator.GetDisplay().pixels;
         }
         else
         {
@@ -110,8 +109,6 @@ void GbaSession::Tick()
                 Logger::Error("GBA core stopped at PC " + std::to_string(m_Emulator.GetPC()));
                 m_Running = false;
             }
-
-            frame = m_Emulator.GetDisplay().pixels;
 
             // Take the frame's sound even when it isn't played, so the core
             // doesn't hold on to it.
@@ -133,10 +130,13 @@ void GbaSession::Tick()
                 m_FramesSinceRewindState = 0;
             }
         }
-    }
-    const auto run_time = steady_clock::now() - start;
+        run_time = steady_clock::now() - start;
 
-    m_Display->Draw(frame.data(), Gba::Display::Width, Gba::Display::Height);
+        // Draw copies the pixels before it returns, so keep the lock until then.
+        m_Display->Draw(const_cast<uint32_t*>(m_Emulator.GetDisplay().pixels.data()),
+                        Gba::Display::Width, Gba::Display::Height);
+    }
+
     const float multiplier = m_FrameTimeMultiplier;
     if (!rewinding)
     {
