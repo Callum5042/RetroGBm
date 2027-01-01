@@ -5,12 +5,14 @@ import com.retrogbm.composables.BackButtonHandler
 import com.retrogbm.composables.EmulatorMenuBar
 import com.retrogbm.composables.EmulatorScreen
 import com.retrogbm.composables.screenInsets
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -52,7 +54,6 @@ import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.SaveStateType
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.IntBuffer
 import java.security.MessageDigest
@@ -295,34 +296,23 @@ class EmulatorActivity : ComponentActivity() {
                             },
                             onScreenshot = {
                                 viewModel.emulator.pause()
-
-                                // The screen is 160x144, 256x224 with a Super Game Boy border, or 240x160 on a GBA
-                                val pixels = viewModel.emulator.getVideoBuffer()
-                                val bitmap = when (pixels.size) {
-                                    240 * 160 -> createBitmap(240, 160)
-                                    256 * 224 -> createBitmap(256, 224)
-                                    else -> createBitmap(160, 144)
+                                try {
+                                    // Native resolution: GB/GBC, SGB border, or GBA.
+                                    val pixels = viewModel.emulator.getVideoBuffer()
+                                    val bitmap = when (pixels.size) {
+                                        240 * 160 -> createBitmap(240, 160)
+                                        256 * 224 -> createBitmap(256, 224)
+                                        else -> createBitmap(160, 144)
+                                    }
+                                    bitmap.copyPixelsFromBuffer(IntBuffer.wrap(pixels))
+                                    saveScreenshotToGallery(bitmap)
+                                    Toast.makeText(context, "Screenshot saved to Pictures/RetroGBm", Toast.LENGTH_SHORT).show()
+                                } catch (e: Exception) {
+                                    Log.e("EmulatorActivity", "Unable to save screenshot", e)
+                                    Toast.makeText(context, "Could not save screenshot", Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    viewModel.emulator.resume()
                                 }
-                                val screenshotPath = absolutePath?.let { "$it/Screenshots" }
-                                val guid = UUID.randomUUID().toString()
-
-                                val screenshotFolder = File(screenshotPath!!)
-                                if (!screenshotFolder.exists()) {
-                                    screenshotFolder.mkdirs()
-                                }
-
-                                val file = File("$screenshotPath/$guid.png") // Save as PNG
-
-                                val pixelsBuffer = IntBuffer.wrap(pixels)
-                                bitmap.copyPixelsFromBuffer(pixelsBuffer)
-
-                                FileOutputStream(file).use { out ->
-                                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) // Compress and write
-                                }
-
-                                viewModel.emulator.resume()
-
-                                Toast.makeText(context, "Screenshot Saved", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -360,6 +350,40 @@ class EmulatorActivity : ComponentActivity() {
 
         if (!isChangingConfigurations) {
             endGame()
+        }
+    }
+
+    private fun saveScreenshotToGallery(bitmap: Bitmap) {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "RetroGBm-${UUID.randomUUID()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/RetroGBm")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = contentResolver.insert(collection, values)
+            ?: throw IOException("Could not create screenshot")
+
+        try {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw IOException("Could not encode screenshot")
+                }
+            } ?: throw IOException("Could not open screenshot")
+
+            val published = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            if (contentResolver.update(uri, published, null, null) != 1) {
+                throw IOException("Could not publish screenshot")
+            }
+        } catch (e: Exception) {
+            try {
+                contentResolver.delete(uri, null, null)
+            } catch (cleanup: Exception) {
+                e.addSuppressed(cleanup)
+            }
+            throw e
         }
     }
 
