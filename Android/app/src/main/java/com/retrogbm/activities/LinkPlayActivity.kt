@@ -43,6 +43,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,11 +65,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.retrogbm.LinkSession
 import com.retrogbm.LinkState
 import com.retrogbm.LinkStatus
+import com.retrogbm.R
 import com.retrogbm.RecentHost
 import com.retrogbm.RetroGBmApp
 import com.retrogbm.composables.screenInsets
@@ -174,10 +177,15 @@ fun LinkPlayScreen(onBack: () -> Unit) {
                 }
             }
 
+            Text(stringResource(R.string.link_privacy_hint), style = MaterialTheme.typography.bodySmall)
+
             when {
                 status.state == LinkState.Linked -> LinkedContent(status, linkSession)
                 tab == LinkTab.Host -> HostContent(status, ownState, linkSession)
-                else -> JoinContent(status, ownState, address, recentHosts, onAddressChange = { address = it }, onJoin = {
+                else -> JoinContent(status, ownState, address, recentHosts, onAddressChange = { address = it }, onClearRecent = {
+                    RetroGBmApp.getInstance().recentHosts.clear()
+                    address = ""
+                }, onJoin = {
                     if (address.isNotBlank()) linkSession.join(address.trim())
                 })
             }
@@ -306,6 +314,7 @@ private fun JoinContent(
     address: String,
     recentHosts: List<RecentHost>,
     onAddressChange: (String) -> Unit,
+    onClearRecent: () -> Unit,
     onJoin: () -> Unit,
 ) {
     val failed = ownState && status.state == LinkState.Failed
@@ -353,6 +362,7 @@ private fun JoinContent(
         // Recent hosts share the space under the address with the join status. Tapping one fills the address.
         recentHosts.isNotEmpty() -> Column {
             Text("Recent", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
+            TextButton(onClick = onClearRecent) { Text(stringResource(R.string.clear_recent_hosts)) }
             recentHosts.forEach { host ->
                 Surface(
                     onClick = { onAddressChange(host.address) },

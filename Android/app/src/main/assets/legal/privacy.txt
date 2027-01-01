@@ -1,0 +1,23 @@
+RetroGBm privacy policy
+
+RetroGBm for Android (com.retrogbm) needs no account. The app has no ads, analytics, cloud sync or crash reporting service.
+
+Your games and saves
+
+RetroGBm reads games or folders you choose through Android's file picker. It stores your library, file fingerprints, favourites, play history, settings, cheats, screenshots and saves on your device. It does not upload these to a RetroGBm server. A cloud file provider you choose may process the file under its own policy. Diagnostics may be written to the device log.
+
+Optional Link Play
+
+When you host or join a game, the two devices exchange game data directly. The other device sees a network address and may receive game-specific information such as names or trades. The connection is not encrypted or authenticated. Use only trusted peers on a private network. Disconnect to end the session. The other player controls their copy of any data received.
+
+The app remembers up to five joined addresses and their dates. Use Clear recent hosts on the Join screen to erase that history.
+
+Backup and deletion
+
+Android may back up saves and profiles according to your device settings. RetroGBm asks Android to exclude its settings (including recent hosts and the selected folder) and fallback ROM folder from backup and device transfer. Older backups may still contain them.
+
+Clearing app storage or uninstalling removes app-managed data, including local saves. Back up any progress you want to keep first. Games in a separately selected folder and copies already in external backups must be removed separately.
+
+Contact
+
+For a private enquiry use the developer contact under App support on the Google Play listing. For public project questions visit https://github.com/Callum5042/RetroGBm/issues. Do not post personal information or files there.

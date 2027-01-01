@@ -135,7 +135,7 @@ class LinkSession {
             try {
                 s.connect(InetSocketAddress(address, PORT), CONNECT_TIMEOUT_MS)
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to connect to $address", e)
+                Log.w(TAG, "Failed to connect (${e.javaClass.simpleName})")
                 val reason = when (e) {
                     is SocketTimeoutException -> "No answer after ${CONNECT_TIMEOUT_MS / 1000} seconds."
                     is ConnectException -> "The address answered, but nothing is hosting there."

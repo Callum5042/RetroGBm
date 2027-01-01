@@ -35,6 +35,12 @@ class RecentHosts(context: Context) {
         save(_hosts.value)
     }
 
+    @Synchronized
+    fun clear() {
+        _hosts.value = emptyList()
+        prefs.edit().remove(KEY).apply()
+    }
+
     private fun load(): List<RecentHost> {
         val json = prefs.getString(KEY, null) ?: return emptyList()
         return try {
