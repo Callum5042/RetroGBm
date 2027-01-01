@@ -64,6 +64,13 @@ public:
     {
         Fixture f(false); f.display.Write(0xFF47, 0xE4);
         Assert::AreEqual(0xFFAAAAAAu, f.display.GetColourFromBackgroundPalette(0, 1));
+        // Gekkio boot_hwio-C: the CGB latches are visible but locked in compatibility mode.
+        f.display.Write(0xFF68, 0); Assert::AreEqual(0xC8, int(f.display.Read(0xFF68)));
+        Assert::AreEqual(255, int(f.display.Read(0xFF69)));
+        f.ppu.SetVideoRamBank(1); Assert::AreEqual(0xFE, int(f.ppu.GetVideoRamBank()));
+
+        // On a physical DMG none of those CGB registers exist.
+        f.display.Init(false, false);
         f.display.Write(0xFF68, 0); Assert::AreEqual(255, int(f.display.Read(0xFF68)));
         f.ppu.SetVideoRamBank(1); Assert::AreEqual(255, int(f.ppu.GetVideoRamBank()));
     }

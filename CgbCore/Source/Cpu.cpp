@@ -18,52 +18,49 @@ Cpu::Cpu(BaseCartridge* cartridge) : m_Cartridge(cartridge)
 {
 }
 
-void Cpu::Init()
+void Cpu::Init(bool runBootRom, bool cgbHardware)
 {
-	ProgramCounter = 0x100;
-	StackPointer = 0;
-	SetRegister(RegisterType16::REG_SP, 0xFFFE);
+	m_InterruptMasterFlag = false;
+	m_EnablingInterrupts = false;
+	SetInterruptEnable(0);
+	SetInterrupt(runBootRom ? 0 : 1);
+	ProgramCounter = runBootRom ? 0 : 0x0100;
+	StackPointer = runBootRom ? 0 : 0xFFFE;
+	SetRegister(RegisterType16::REG_AF, runBootRom ? 0 : 0x1180);
+	SetRegister(RegisterType16::REG_BC, 0);
+	SetRegister(RegisterType16::REG_DE, 0);
+	SetRegister(RegisterType16::REG_HL, 0);
 
-	if (m_Cartridge->IsColourModeDMG())
+	if (runBootRom) return; // The instructions, not the host, establish handoff registers.
+
+	if (!cgbHardware)
 	{
-		SetRegister(RegisterType8::REG_A, 0x11);
-		SetRegister(RegisterType8::REG_F, 0x0);
-		SetRegister(RegisterType8::REG_B, 0x0);
-		SetRegister(RegisterType8::REG_C, 0x0);
-		SetRegister(RegisterType8::REG_D, 0x0);
-		SetRegister(RegisterType8::REG_E, 0x08);
-		SetRegister(RegisterType8::REG_H, 0x0);
-		SetRegister(RegisterType8::REG_L, 0x7C);
-
-		const CartridgeDataV2 info = m_Cartridge->GetCartridgeData();
-		if (info.old_licensee_code == 0x01 || (info.old_licensee_code == 0x33 && info.new_licensee_code == 0x01))
+		const auto& data = m_Cartridge->GetCartridgeData().data;
+		SetRegister(RegisterType16::REG_AF, data.size() > 0x14D && data[0x14D] ? 0x01B0 : 0x0180);
+		SetRegister(RegisterType16::REG_BC, 0x0013);
+		SetRegister(RegisterType16::REG_DE, 0x00D8);
+		SetRegister(RegisterType16::REG_HL, 0x014D);
+	}
+	else if (m_Cartridge->IsColourModeDMG())
+	{
+		// CGB hardware running a monochrome cartridge (not a physical DMG).
+		const auto& rom = m_Cartridge->GetCartridgeData().data;
+		uint8_t titleSum = 0;
+		if (rom.size() >= 0x150 && (rom[0x14B] == 1 ||
+			(rom[0x14B] == 0x33 && rom[0x144] == '0' && rom[0x145] == '1')))
 		{
-			uint8_t checksum = m_Cartridge->GetTitleChecksum();
-			SetRegister(RegisterType8::REG_B, checksum);
-
-			if (checksum == 0x43 || checksum == 0x58)
-			{
-				SetRegister(RegisterType8::REG_H, 0x99);
-				SetRegister(RegisterType8::REG_L, 0x1A);
-			}
+			// The raw 16-byte title field includes bytes after an embedded NUL.
+			for (size_t i = 0x134; i <= 0x143; ++i) titleSum += rom[i];
 		}
+		SetRegister(RegisterType8::REG_B, titleSum);
+		SetRegister(RegisterType16::REG_DE, 0x0008);
+		SetRegister(RegisterType16::REG_HL, titleSum == 0x43 || titleSum == 0x58 ? 0x991A : 0x007C);
 	}
 	else
 	{
-		SetRegister(RegisterType8::REG_A, 0x11);
-		SetRegister(RegisterType8::REG_F, 0x0);
-		SetRegister(RegisterType8::REG_B, 0x0);
-		SetRegister(RegisterType8::REG_C, 0x0);
-		SetRegister(RegisterType8::REG_D, 0xFF);
-		SetRegister(RegisterType8::REG_E, 0x56);
-		SetRegister(RegisterType8::REG_H, 0x0);
-		SetRegister(RegisterType8::REG_L, 0x0D);
+		SetRegister(RegisterType16::REG_DE, 0xFF56);
+		SetRegister(RegisterType16::REG_HL, 0x000D);
 	}
-
-	SetFlag(CpuFlag::Zero, true);
-	SetFlag(CpuFlag::Subtraction, false);
-	SetFlag(CpuFlag::Carry, false);
-	SetFlag(CpuFlag::HalfCarry, false);
 }
 
 void Cpu::SetRegister(RegisterType8 type, uint8_t data)

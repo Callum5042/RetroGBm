@@ -64,7 +64,7 @@ public:
 	Cpu(BaseCartridge* cartridge);
 	virtual ~Cpu() = default;
 
-	void Init();
+	void Init(bool runBootRom = false, bool cgbHardware = true);
 
 	uint16_t ProgramCounter = 0;
 	uint16_t StackPointer = 0;

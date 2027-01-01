@@ -4,7 +4,8 @@
 
 // Version 3 writes every field at a fixed width, so states move between 32-bit and 64-bit builds
 // Version 2 is still read
-constexpr int SaveStateVersion = 4;
+// Version 5 distinguishes an active RetroGBm startup image from cartridge gameplay.
+constexpr int SaveStateVersion = 5;
 
 #pragma pack(push, 1)
 struct SaveStateHeader

@@ -56,8 +56,20 @@ void Ppu::Init()
 
 	if (m_Display)
 	{
-		SetMode(m_Display->IsLcdEnabled() ? LcdMode::OAM : LcdMode::HBlank);
-		BeginLine();
+		if (!m_Display->IsCgbHardware() && m_Display->IsLcdEnabled())
+		{
+			// Skipping the physical DMG reset program: the last VBlank line
+			// already reports LY=0. This matches our executed DMG handoff.
+			m_Line = 153;
+			m_Dot = 408;
+			SetMode(LcdMode::VBlank);
+			UpdateStat();
+		}
+		else
+		{
+			SetMode(m_Display->IsLcdEnabled() ? LcdMode::OAM : LcdMode::HBlank);
+			BeginLine();
+		}
 	}
 
 	ResetClock();
@@ -118,12 +130,19 @@ void Ppu::UpdateStat()
 	uint8_t ly = m_Line == 153 && m_Dot >= 4 ? 0 : uint8_t(m_Line + (m_Dot >= 452 && m_Line < 153));
 	m_Display->SetStatus(mode, ly, true, m_Dot >= 452 && m_Line < 153);
 	uint8_t stat = m_Display->Read(0xFF41);
+	// No OAM scan actually takes place on line 144, but the mode-2 IRQ source
+	// pulses across the transition. On a CGB this starts one normal-speed
+	// M-cycle before VBlank; on DMG the two IRQs start together. This is a
+	// physical model difference, not affected by CGB compatibility palette mode.
+	const bool vblankOamPulse = m_Display->IsCgbHardware()
+		? (m_Line == 143 && m_Dot >= 452)
+		: (m_Line == 144 && m_Dot < 4);
 	bool signal = m_Display->IsLcdEnabled() &&
 		(((stat & 0x40) && (stat & 4)) ||
 			(mode == LcdMode::HBlank && (stat & 8)) ||
 			(mode == LcdMode::VBlank && (stat & 0x10)) ||
 			(mode == LcdMode::OAM && (stat & 0x20)) ||
-			(!m_Display->IsColour() && m_Line == 144 && m_Dot < 4 && (stat & 0x20)));
+			(vblankOamPulse && (stat & 0x20)));
 	if (signal && !m_StatLine && m_Cpu)
 	{
 		m_Cpu->RequestInterrupt(InterruptFlag::STAT);
@@ -216,7 +235,9 @@ void Ppu::WriteOamDma(uint16_t address, uint8_t value)
 
 uint8_t Ppu::GetVideoRamBank() const
 {
-	return m_Display && m_Display->IsColour() ? uint8_t(0xFE | m_Bank) : 0xFF;
+	if (!m_Display || !m_Display->IsCgbHardware()) return 0xFF;
+	// On a CGB the selector still reads as bank zero inside compatibility mode.
+	return uint8_t(0xFE | (m_Display->IsColour() ? m_Bank : 0));
 }
 
 void Ppu::SetVideoRamBank(uint8_t value)

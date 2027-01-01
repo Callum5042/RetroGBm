@@ -43,6 +43,9 @@ jobs:
       # See https://docs.microsoft.com/visualstudio/msbuild/msbuild-command-line-reference
       run: msbuild /m /p:Configuration=${{env.BUILD_CONFIGURATION}} ${{env.SOLUTION_FILE_PATH}}
 
+    - name: Check Windows application for removed firmware
+      run: python CgbCore/Boot/check_distribution.py .
+
   android:
     runs-on: ubuntu-latest
 
@@ -70,3 +73,7 @@ jobs:
     - name: Build Android release APK
       working-directory: Android
       run: ./gradlew assembleRelease
+
+    - name: Check APK contents for removed firmware
+      working-directory: Android
+      run: python3 ../CgbCore/Boot/check_distribution.py app/build/outputs

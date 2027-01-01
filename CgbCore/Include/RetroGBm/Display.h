@@ -28,8 +28,11 @@ public:
     void SetSgbBorderEnabled(bool enabled) { m_SgbBorderEnabled = enabled; }
     bool GetSgbBorderEnabled() const { return m_SgbBorderEnabled; }
     bool ShowsSgbBorder() const { return m_Sgb && !m_Colour && m_SgbBorderEnabled; }
-    void Init(bool bootRom = false);
+    void Init(bool bootRom = false, bool cgbHardware = true);
+    bool IsCgbHardware() const { return m_CgbHardware; }
     bool IsColour() const { return m_Colour; }
+    void SetColourMode(bool colour) { m_Colour = m_CgbHardware && colour; }
+    void FinishBoot();
     void SetDmgColourisation(bool enabled) { m_DmgColourisation = enabled; }
     bool GetDmgColourisation() const { return m_DmgColourisation; }
     uint8_t Read(uint16_t address) const;
@@ -67,6 +70,7 @@ private:
     BaseCartridge* m_Cartridge = nullptr;
     bool m_DmgColourisation = true;
     uint32_t Colour(const std::array<uint8_t, 64>& ram, uint8_t palette, uint8_t index) const;
+    bool m_CgbHardware = true;
     bool m_Colour = false;
     IDisplayOutput* m_Output = nullptr;
     Ppu* m_Ppu = nullptr;

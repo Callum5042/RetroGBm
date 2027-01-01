@@ -45,7 +45,8 @@ namespace
 
 CgbEmulator* CgbEmulator::Instance = nullptr;
 
-CgbEmulator::CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output)
+CgbEmulator::CgbEmulator(IDisplayOutput* display_output, ISoundOutput* sound_output, INetworkOutput* network_output, GbHardwareModel hardware)
+	: m_Hardware(hardware)
 {
 	m_DisplayOutput = display_output;
 	m_SoundOutput = sound_output;
@@ -119,7 +120,6 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Halted = false;
 	m_HaltBug = false;
 	m_HaltNoJump = false;
-	m_MapBootRom = true;
 	m_UndocumentedRegisters = {};
 	ResetRewind();
 
@@ -141,18 +141,7 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 	m_Context.cpu = m_Cpu.get();
 	m_Context.bus = this;
 
-	// Initialise subsystems
-	m_Cpu->Init();
-	m_Timer->Init(BootDiv(m_Cartridge.get()));
-	m_Display->Init(m_EnableBootRom);
-	m_Display->SetDmgColourisation(m_DmgColourisation);
-	m_Ppu->Init();
-
-	// Run Boot ROM
-	if (m_EnableBootRom)
-	{
-		m_Cpu->ProgramCounter = 0;
-	}
+	ResetStartup();
 
 	// Load RAM if cartridge has a battery
 	if (m_Cartridge->HasBattery())
@@ -220,7 +209,7 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 	}
 
 	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	m_CurrentTimeStamp = std::chrono::steady_clock::now();
 
 	m_Running = true;
 
@@ -240,7 +229,7 @@ void CgbEmulator::Stop()
 
 void CgbEmulator::SetSpeedMode()
 {
-	if (m_Cartridge && !m_Cartridge->IsColourModeDMG())
+	if (m_Display->IsColour())
 	{
 		if ((m_DoubleSpeedMode & 0x1) == 1)
 		{
@@ -339,20 +328,47 @@ void CgbEmulator::PauseForDebugger(PauseInfo info)
 	m_PauseCondition.notify_all();
 }
 
+// Load and restart must make the same decision. The setting controls the *next*
+// reset; changing it cannot remap ROM underneath a game already running.
+void CgbEmulator::ResetStartup()
+{
+	m_MapBootRom = m_EnableBootRom;
+	const bool cgb = m_Hardware == GbHardwareModel::Cgb;
+	m_Cpu->Init(m_MapBootRom, cgb);
+	const bool nativeColour = cgb && !m_Cartridge->IsColourModeDMG();
+	const auto handoffDiv = cgb ? BootDiv(m_Cartridge.get()) : 0xABCC;
+	m_Timer->Init(m_MapBootRom ? 0 : handoffDiv);
+	m_SerialData[0] = 0;
+	m_SerialData[1] = !m_MapBootRom && nativeColour ? 3 : 0;
+	m_Joypad->Write(!m_MapBootRom && cgb && !nativeColour ? 0x30 : 0);
+	m_Ram->SetWorkRamBank(0);
+	m_Display->Init(m_MapBootRom, cgb);
+	m_Display->SetDmgColourisation(m_DmgColourisation);
+	m_Ppu->Init();
+
+	if (!m_MapBootRom)
+	{
+		// CH1 is active at hand-off, but its digital sample is silent.
+		m_Apu->Write(0xFF26, 0x80);
+		m_Apu->Write(0xFF11, 0x80);
+		m_Apu->Write(0xFF12, 0x09);
+		m_Apu->Write(0xFF14, 0x80);
+		m_Apu->Write(0xFF12, 0xF3);
+		m_Apu->Write(0xFF24, 0x77);
+		m_Apu->Write(0xFF25, 0xF3);
+	}
+}
+
 void CgbEmulator::Restart()
 {
 	this->Pause(true);
 	std::lock_guard<std::mutex> lock(m_EmulatorMutex);
 
-	m_Cpu->Init();
-	m_Timer->Init(BootDiv(m_Cartridge.get()));
-
-	// m_Cartridge->Init(); // Do we want to reset the RAM?
+	// Retain cartridge RAM and the current mapper, as before.
 	m_DoubleSpeedMode = 0;
 	m_Halted = false;
 	m_HaltBug = false;
 	m_HaltNoJump = false;
-	m_MapBootRom = true;
 	m_UndocumentedRegisters = {};
 	m_CallStack.Clear();
 	m_BreakPending = false;
@@ -360,20 +376,13 @@ void CgbEmulator::Restart()
 	m_SkipExecuteAt = -1;
 	m_FrameNumber = 0;
 
-	m_Display->Init(m_EnableBootRom);
-	m_Ppu->Init();
-	
 	m_Dma->Reset();
-	if (m_EnableBootRom)
-	{
-		m_Cpu->ProgramCounter = 0;
-	}
-
 	m_Joypad = std::make_unique<Joypad>();
 	m_Apu = std::make_unique<Apu>(m_SoundOutput);
 	m_Sgb = m_Cartridge && m_Cartridge->SupportsSgb() ? std::make_unique<Sgb>() : nullptr;
 	m_Display->AttachSgb(m_Sgb.get());
 	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
+	ResetStartup();
 	ResetRewind();
 
 	this->Pause(false);
@@ -702,7 +711,7 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 	}
 	else if (address == 0xFF02)
 	{
-		return m_SerialData[1];
+		return m_SerialData[1] | (m_Display->IsColour() ? 0x7C : 0x7E);
 	}
 	else if (((address >= 0xFF04) && (address <= 0xFF07)))
 	{
@@ -720,11 +729,16 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 	{
 		return m_Display->Read(address);
 	}
+	else if (address == 0xFF4C || address == 0xFF50)
+	{
+		// Write-only boot controls. Inspect the mapping, not their readback.
+		return 0xFF;
+	}
 	else if (address == 0xFF4D)
 	{
-		if (m_Cartridge && !m_Cartridge->IsColourModeDMG())
+		if (m_Display->IsColour())
 		{
-			return m_DoubleSpeedMode;
+			return uint8_t(0x7E | m_DoubleSpeedMode);
 		}
 
 		return 0xFF;
@@ -751,10 +765,11 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 	}
 	else if (address == 0xFF70)
 	{
-		return m_Ram->GetWorkRamBank();
+		return m_Display->IsColour() ? uint8_t(0xF8 | m_Ram->GetWorkRamSelector()) : 0xFF;
 	}
 	else if (address >= 0xFF72 && address <= 0xFF75)
 	{
+		if (m_Hardware == GbHardwareModel::Dmg) return 0xFF;
 		// $FF72/$FF73 are read/write on CGB hardware in either mode, $FF74 only in CGB mode,
 		// and $FF75 has only bits 4-6 writable
 		uint8_t value = m_UndocumentedRegisters[address - 0xFF72];
@@ -762,6 +777,9 @@ uint8_t CgbEmulator::ReadIO(uint16_t address)
 		if (address == 0xFF75) return uint8_t(0x8F | value);
 		return value;
 	}
+
+	if (address == 0xFF76 || address == 0xFF77)
+		return m_Hardware == GbHardwareModel::Cgb ? m_Apu->Read(address) : 0xFF;
 
 	std::stringstream ss;
 	ss << "Unsupported ReadIO: 0x" << std::hex << address;
@@ -788,10 +806,10 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	}
 	else if (address == 0xFF02)
 	{
-		m_SerialData[1] = value;
+		m_SerialData[1] = value & (m_Display->IsColour() ? 0x83 : 0x81);
 
 		// Transfer started
-		if (value & 0x80)
+		if ((value & 0x80) && m_NetworkOutput)
 		{
 			m_NetworkOutput->SendData(m_SerialData[0]);
 		}
@@ -819,11 +837,26 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 		if (address == 0xFF46) m_Dma->Start(value);
 		return;
 	}
+	else if (address == 0xFF4C)
+	{
+		// KEY0 can only select CGB or compatibility mode before the one-way lock.
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Cgb)
+		{
+			m_Display->SetColourMode((value & 4) == 0);
+			if (!m_Display->IsColour())
+			{
+				m_Ppu->SetVideoRamBank(0);
+				m_Ram->SetWorkRamBank(0);
+				m_DoubleSpeedMode = 0;
+			}
+		}
+		return;
+	}
 	else if (address == 0xFF4D)
 	{
-		if (m_Cartridge && !m_Cartridge->IsColourModeDMG())
+		if (m_Display->IsColour())
 		{
-			m_DoubleSpeedMode |= value & 0x1;
+			m_DoubleSpeedMode = uint8_t((m_DoubleSpeedMode & 0x80) | (value & 1));
 		}
 
 		return;
@@ -835,7 +868,11 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	}
 	else if (address == 0xFF50)
 	{
-		m_MapBootRom = false;
+		if (m_MapBootRom && (value & 1))
+		{
+			m_MapBootRom = false;
+			m_Display->FinishBoot();
+		}
 		return;
 	}
 	else if (address == 0xFF51 || address == 0xFF52)
@@ -865,12 +902,12 @@ void CgbEmulator::WriteIO(uint16_t address, uint8_t value)
 	}
 	else if (address == 0xFF70)
 	{
-		m_Ram->SetWorkRamBank(value);
+		if (m_Display->IsColour()) m_Ram->SetWorkRamBank(value);
 		return;
 	}
 	else if (address >= 0xFF72 && address <= 0xFF75)
 	{
-		if (address == 0xFF74 && !m_Display->IsColour()) return;
+		if (m_Hardware == GbHardwareModel::Dmg || (address == 0xFF74 && !m_Display->IsColour())) return;
 		m_UndocumentedRegisters[address - 0xFF72] = address == 0xFF75 ? uint8_t(value & 0x70) : value;
 		return;
 	}
@@ -909,23 +946,12 @@ uint8_t CgbEmulator::ReadBusDirect(uint16_t address)
 {
 	if (address >= 0x0000 && address <= 0x7FFF)
 	{
-		// Boot ROM mapping
-		if (m_EnableBootRom && m_MapBootRom)
+		// Both chips expose the cartridge header; only CGB has the second boot window.
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Dmg && address < 0x0100)
+			return RetroGBmBoot::Dmg[address];
+		if (m_MapBootRom && m_Hardware == GbHardwareModel::Cgb && (address < 0x0100 || (address >= 0x0200 && address < 0x0900)))
 		{
-			if (m_Cartridge->IsColourModeDMG())
-			{
-				if (m_MapBootRom && address <= 0x00FF)
-				{
-					return dmg_boot[address];
-				}
-			}
-			else
-			{
-				if (address <= 0x00FF || (address >= 0x0200 && address < 0x0900))
-				{
-					return cgb_boot[address];
-				}
-			}
+			return RetroGBmBoot::Cgb[address];
 		}
 
 		// ROM Data, which Game Genie codes can replace
@@ -1124,7 +1150,7 @@ void CgbEmulator::SaveState(const std::string& filepath)
 	header.date_modified = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 
 	// Determine the timestamp
-	auto current_time = std::chrono::high_resolution_clock::now();
+	auto current_time = std::chrono::steady_clock::now();
 	auto timestamp = m_CurrentTimeStamp;
 
 	auto timestamp_iterator = m_StateTimestamps.find(filepath);
@@ -1144,7 +1170,7 @@ void CgbEmulator::SaveState(const std::string& filepath)
 	WriteState(file);
 
 	// Store timestamp data
-	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
+	m_StateTimestamps[filepath] = std::chrono::steady_clock::now();
 }
 
 void CgbEmulator::WriteState(std::ostream& file)
@@ -1161,7 +1187,8 @@ void CgbEmulator::WriteState(std::ostream& file)
 	VideoState::Write(file, m_Halted);
 	VideoState::Write(file, m_HaltBug);
 	VideoState::Write(file, m_HaltNoJump);
-	VideoState::Write(file, m_MapBootRom);
+	// v5: same byte in the stream; keep both the overlay and KEY0 mode.
+	VideoState::Write(file, uint8_t((m_MapBootRom ? 1 : 0) | (m_Display->IsColour() ? 0 : 2)));
 	for (auto value : m_UndocumentedRegisters)
 	{
 		VideoState::Write(file, value);
@@ -1201,7 +1228,12 @@ void CgbEmulator::ReadState(std::istream& file, int version)
 	VideoState::Read(file, m_Halted);
 	VideoState::Read(file, m_HaltBug);
 	VideoState::Read(file, m_HaltNoJump);
-	VideoState::Read(file, m_MapBootRom);
+	uint8_t boot_state;
+	VideoState::Read(file, boot_state);
+	// Before v5, "mapped" was also saved for every game that skipped boot.
+	// Never substitute unrelated firmware for a legacy gameplay snapshot.
+	m_MapBootRom = version >= 5 && (boot_state & 1);
+	m_Display->SetColourMode(version >= 5 ? (boot_state & 2) == 0 : !m_Cartridge->IsColourModeDMG());
 	m_DmgColourisation = m_Display->GetDmgColourisation();
 
 	// Appended after the original version 2 layout; version 2 states saved before have none
@@ -1316,7 +1348,7 @@ void CgbEmulator::LoadState(const std::string& filepath)
 	// Validate the format before any subsystem is changed.
 	if (!file || header.version < 2 || header.version > SaveStateVersion)
 	{
-		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 to 4)");
+		throw std::runtime_error("Unable to load savestate: Unsupported version (requires version 2 to 5)");
 	}
 	char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
 	if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
@@ -1335,12 +1367,12 @@ void CgbEmulator::LoadState(const std::string& filepath)
 	ReadState(file, header.version);
 
 	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	m_CurrentTimeStamp = std::chrono::steady_clock::now();
 
 	auto timestamp_iterator = m_StateTimestamps.find(filepath);
 	if (timestamp_iterator != m_StateTimestamps.end())
 	{
-		timestamp_iterator->second = std::chrono::high_resolution_clock::now();
+		timestamp_iterator->second = std::chrono::steady_clock::now();
 	}
 }
 
@@ -1373,7 +1405,7 @@ void CgbEmulator::ApplyCheats()
 		return;
 	}
 
-	int bank = m_Ram->GetWorkRamBank();
+	const uint8_t bank = m_Ram->GetWorkRamSelector();
 
 	for (const GamesharkToken& token : m_GamesharkTokens)
 	{
