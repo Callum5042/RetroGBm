@@ -70,7 +70,7 @@ public:
 	// How many times faster than real time the GBA runs, e.g. 2 for double speed
 	void SetGbaSpeed(double speed) { m_GbaSpeed = speed; }
 	// The GBA thread holds the game at the frame it is on while paused
-	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
+	void SetGbaPaused(bool paused);
 	bool IsGbaPaused() const { return m_GbaPaused; }
 
 	// The running game, whichever console it is for

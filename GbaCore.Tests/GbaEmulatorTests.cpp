@@ -6313,6 +6313,42 @@ namespace GbaCoreTests
 			std::filesystem::remove(second);
 		}
 
+		TEST_METHOD(StateFile_TimePausedIsNotPlayed)
+		{
+			StateClock clock;
+			GbaEmulator emulator;
+			clock.Use(emulator);
+			Assert::IsTrue(emulator.LoadRom(RomWithLibrary("NONE")));
+			const auto path = TemporaryStatePath(L"Paused");
+			const auto played = [&]
+			{
+				Assert::IsTrue(emulator.SaveStateFile(path));
+				return GbaEmulator::ReadStateFileInfo(path)->timePlayed.count();
+			};
+
+			// Pausing twice changes nothing, as Android does.
+			clock.seconds = 100;
+			emulator.PausePlayTime(true);
+			clock.seconds = 5000;
+			emulator.PausePlayTime(true);
+			Assert::AreEqual(100.0, played());
+
+			emulator.PausePlayTime(false);
+			clock.seconds = 5010;
+			emulator.PausePlayTime(false);
+			clock.seconds = 5020;
+			Assert::AreEqual(120.0, played());
+
+			// A state loaded while paused counts from when the game resumes.
+			emulator.PausePlayTime(true);
+			emulator.LoadStateFile(path);
+			clock.seconds = 9000;
+			emulator.PausePlayTime(false);
+			clock.seconds = 9030;
+			Assert::AreEqual(150.0, played());
+			std::filesystem::remove(path);
+		}
+
 		TEST_METHOD(StateFile_AnotherGamesFileInTheSlotDoesNotGiveItsDate)
 		{
 			StateClock clock;

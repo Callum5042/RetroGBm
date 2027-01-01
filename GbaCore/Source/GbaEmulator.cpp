@@ -377,8 +377,17 @@ namespace Gba
 		m_Bus.LoadState(state);
 	}
 
+	void GbaEmulator::PausePlayTime(bool pause)
+	{
+		if (pause == m_PlayTimePaused) return;
+		if (pause) m_PlayedBefore = TimePlayed();
+		else m_PlayStart = m_StateNow();
+		m_PlayTimePaused = pause;
+	}
+
 	std::chrono::duration<double> GbaEmulator::TimePlayed() const
 	{
+		if (m_PlayTimePaused) return m_PlayedBefore;
 		return m_PlayedBefore + std::max(std::chrono::duration<double>(m_StateNow() - m_PlayStart), std::chrono::duration<double>::zero());
 	}
 

@@ -7,10 +7,13 @@
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/SaveStateHeader.h>
 
+#include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include <vector>
 
 using namespace Microsoft::VisualStudio::CppUnitTestFramework;
@@ -65,6 +68,20 @@ namespace CgbCoreTests
 		{
 			auto data = ReadFile(path);
 			return std::vector<uint8_t>(data.begin() + sizeof(SaveStateHeader), data.end());
+		}
+
+		double TimePlayed(const std::filesystem::path& path)
+		{
+			SaveStateHeader header;
+			std::memcpy(&header, ReadFile(path).data(), sizeof(SaveStateHeader));
+			return header.time_played;
+		}
+
+		void SetTimePlayed(const std::filesystem::path& path, double seconds)
+		{
+			auto data = ReadFile(path);
+			std::memcpy(data.data() + offsetof(SaveStateHeader, time_played), &seconds, sizeof(seconds));
+			WriteFile(path, data);
 		}
 
 		template<class T> void Append(std::vector<uint8_t>& out, T value)
@@ -179,6 +196,52 @@ namespace CgbCoreTests
 			Assert::AreEqual(int(joypad), int(emulator.ReadIO(0xFF00)));
 			Assert::AreEqual(0x37, int(emulator.ReadIO(0xFF01)));
 			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(SaveState_TimePlayed_LeavesOutTimePaused)
+		{
+			// Arrange
+			TestEmulator test;
+			CgbEmulator& emulator = test.emulator;
+			emulator.LoadRom(MakeRom());
+			auto path = std::filesystem::temp_directory_path() / "RetroGBm-played-paused.state";
+
+			// Act - Android saves as it goes into the background, and again the next time
+			emulator.Pause(true);
+			emulator.SaveState(path.string());
+			const double before = TimePlayed(path);
+			std::this_thread::sleep_for(std::chrono::milliseconds(300));
+			emulator.SaveState(path.string());
+			const double after = TimePlayed(path);
+
+			// Assert
+			Assert::AreEqual(before, after);
+			std::filesystem::remove(path);
+		}
+
+		TEST_METHOD(SaveState_TimePlayed_CarriesOnFromTheStateLoaded)
+		{
+			// Arrange
+			TestEmulator test;
+			CgbEmulator& emulator = test.emulator;
+			emulator.LoadRom(MakeRom());
+			emulator.Pause(true);
+
+			auto loaded = std::filesystem::temp_directory_path() / "RetroGBm-played-loaded.state";
+			auto overwritten = std::filesystem::temp_directory_path() / "RetroGBm-played-overwritten.state";
+			emulator.SaveState(loaded.string());
+			emulator.SaveState(overwritten.string());
+			SetTimePlayed(loaded, 3600);
+			SetTimePlayed(overwritten, 36000);
+
+			// Act
+			emulator.LoadState(loaded.string());
+			emulator.SaveState(overwritten.string());
+
+			// Assert - not added to the time of the state it replaced
+			Assert::AreEqual(3600.0, TimePlayed(overwritten));
+			std::filesystem::remove(loaded);
+			std::filesystem::remove(overwritten);
 		}
 
 		TEST_METHOD(LoadState_Version2_LoadsSameState)

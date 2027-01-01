@@ -646,8 +646,14 @@ void Application::RestartGba()
 	m_GbaEmulator->Restart();
 	m_GbaRewind.Clear();
 	// Restarting plays the game, as on the Game Boy
-	m_GbaPaused = false;
+	SetGbaPaused(false);
 	StartGbaThread();
+}
+
+void Application::SetGbaPaused(bool paused)
+{
+	m_GbaPaused = paused;
+	if (m_GbaEmulator) m_GbaEmulator->PausePlayTime(paused);
 }
 
 bool Application::IsGamePaused() const

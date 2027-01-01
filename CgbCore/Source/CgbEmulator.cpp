@@ -219,8 +219,7 @@ bool CgbEmulator::LoadRom(const std::vector<uint8_t>& filedata)
 		});
 	}
 
-	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
+	StartPlayTime(0);
 
 	m_Running = true;
 
@@ -265,11 +264,47 @@ int CgbEmulator::GetFPS()
 	return m_Ppu->GetFPS();
 }
 
+void CgbEmulator::SetPausedLocked(bool pause)
+{
+	if (pause == m_Paused)
+	{
+		return;
+	}
+
+	const auto now = std::chrono::steady_clock::now();
+	if (pause)
+	{
+		m_PlayedBefore += now - m_PlayStart;
+	}
+
+	m_PlayStart = now;
+	m_Paused = pause;
+}
+
+void CgbEmulator::StartPlayTime(double seconds_played)
+{
+	std::lock_guard<std::mutex> lock(m_PauseMutex);
+	m_PlayedBefore = std::chrono::duration<double>(seconds_played >= 0 ? seconds_played : 0);
+	m_PlayStart = std::chrono::steady_clock::now();
+}
+
+double CgbEmulator::GetTimePlayed() const
+{
+	std::lock_guard<std::mutex> lock(m_PauseMutex);
+	std::chrono::duration<double> played = m_PlayedBefore;
+	if (!m_Paused)
+	{
+		played += std::chrono::steady_clock::now() - m_PlayStart;
+	}
+
+	return played.count();
+}
+
 void CgbEmulator::Pause(bool pause)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
-		m_Paused = pause;
+		SetPausedLocked(pause);
 		m_Advance = AdvanceMode::None;
 		m_PauseInfo.reason = PauseReason::None;
 	}
@@ -327,7 +362,7 @@ void CgbEmulator::PauseForDebugger(PauseInfo info)
 {
 	{
 		std::lock_guard<std::mutex> lock(m_PauseMutex);
-		m_Paused = true;
+		SetPausedLocked(true);
 		m_Advance = AdvanceMode::None;
 
 		info.sequence = ++m_PauseSequence;
@@ -375,6 +410,7 @@ void CgbEmulator::Restart()
 	m_Display->AttachSgb(m_Sgb.get());
 	m_Display->SetSgbBorderEnabled(m_SgbBorderEnabled);
 	ResetRewind();
+	StartPlayTime(0);
 
 	this->Pause(false);
 }
@@ -1083,15 +1119,13 @@ uint8_t CgbEmulator::StackPop()
 	return this->ReadBus(m_Cpu->StackPointer++);
 }
 
-bool CgbEmulator::GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated, double* time_played)
+bool CgbEmulator::GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated)
 {
 	std::fstream file(filepath, std::ios::binary | std::ios::in);
 	if (file.is_open())
 	{
 		SaveStateHeader header;
 		file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader));
-
-		*time_played = header.time_played;
 
 		if (header.date_created == 0)
 		{
@@ -1113,8 +1147,7 @@ void CgbEmulator::SaveState(const std::string& filepath)
 
 	// Read header when saving to get the current details
 	time_t date_created = 0;
-	double time_played = 0;
-	bool has_date_created = GetSaveStateDateCreated(filepath, &date_created, &time_played);
+	bool has_date_created = GetSaveStateDateCreated(filepath, &date_created);
 
 	// Write to file
 	std::fstream file(filepath, std::ios::binary | std::ios::out);
@@ -1123,28 +1156,14 @@ void CgbEmulator::SaveState(const std::string& filepath)
 	header.date_created = (has_date_created ? date_created : std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()));
 	header.date_modified = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
 
-	// Determine the timestamp
-	auto current_time = std::chrono::high_resolution_clock::now();
-	auto timestamp = m_CurrentTimeStamp;
-
-	auto timestamp_iterator = m_StateTimestamps.find(filepath);
-	if (timestamp_iterator != m_StateTimestamps.end())
-	{
-		timestamp = timestamp_iterator->second;
-	}
-
-	// Update time played
-	std::chrono::duration<double> duration = (current_time - timestamp);
-	header.time_played = time_played + duration.count();
+	// The running game's time, not the time of the state being overwritten
+	header.time_played = GetTimePlayed();
 
 	// Set file checksum used for validation
 	std::copy(m_FileChecksum.begin(), m_FileChecksum.begin() + sizeof(header.checksum), header.checksum);
 
 	file.write(reinterpret_cast<const char*>(&header), sizeof(SaveStateHeader));
 	WriteState(file);
-
-	// Store timestamp data
-	m_StateTimestamps[filepath] = std::chrono::high_resolution_clock::now();
 }
 
 void CgbEmulator::WriteState(std::ostream& file)
@@ -1333,15 +1352,7 @@ void CgbEmulator::LoadState(const std::string& filepath)
 	}
 
 	ReadState(file, header.version);
-
-	// Store current savestate start time
-	m_CurrentTimeStamp = std::chrono::high_resolution_clock::now();
-
-	auto timestamp_iterator = m_StateTimestamps.find(filepath);
-	if (timestamp_iterator != m_StateTimestamps.end())
-	{
-		timestamp_iterator->second = std::chrono::high_resolution_clock::now();
-	}
+	StartPlayTime(header.time_played);
 }
 
 void* CgbEmulator::GetVideoBuffer()

@@ -179,12 +179,11 @@ void GbaSession::Pause(bool pause)
     m_PauseCondition.notify_all();
     m_Audio.Pause(pause);
 
+    std::lock_guard lock(m_Mutex);
+    m_Emulator.PausePlayTime(pause);
+
     // Android can close a paused app without warning, so keep the save on disk
-    if (pause)
-    {
-        std::lock_guard lock(m_Mutex);
-        WriteSave();
-    }
+    if (pause) WriteSave();
 }
 
 void GbaSession::Restart()

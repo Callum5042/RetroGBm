@@ -118,6 +118,10 @@ namespace Gba
 		static std::optional<StateFileInfo> ReadStateFileInfo(const std::filesystem::path& path);
 		// Identifies the ROM loaded, for save state files.
 		const std::array<uint8_t, 16>& RomChecksum() const { return m_RomChecksum; }
+		// Stops the play time in save state files while the frontend holds the
+		// game. Call it from the thread that saves and loads state files, or
+		// under the same lock.
+		void PausePlayTime(bool pause);
 		// Where save state files get the time. Tests replace it.
 		void SetStateTimeSource(std::function<std::chrono::system_clock::time_point()> now) { m_StateNow = std::move(now); }
 
@@ -145,8 +149,9 @@ namespace Gba
 		std::array<uint8_t, 16> m_RomChecksum = {};
 		std::function<std::chrono::system_clock::time_point()> m_StateNow = [] { return std::chrono::system_clock::now(); };
 		// Play time counts from a restart, or from a state loaded with the
-		// time it had already been played.
+		// time it had already been played, and stops while paused.
 		std::chrono::system_clock::time_point m_PlayStart;
+		bool m_PlayTimePaused = false;
 		std::chrono::duration<double> m_PlayedBefore{};
 		std::chrono::duration<double> TimePlayed() const;
 	};

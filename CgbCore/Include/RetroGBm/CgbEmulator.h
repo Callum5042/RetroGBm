@@ -329,15 +329,19 @@ private:
 
 	std::string m_BatteryPath;
 
-	bool GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated, double* time_played);
+	bool GetSaveStateDateCreated(const std::string& filepath, time_t* dateCreated);
 
 	// Every subsystem's state after the save state header, must be called with m_EmulatorMutex held
 	void WriteState(std::ostream& file);
 	void ReadState(std::istream& file, int version);
 
-	// Save state timestamps
-	std::chrono::steady_clock::time_point m_CurrentTimeStamp;
-	std::map<std::string, std::chrono::steady_clock::time_point> m_StateTimestamps;
+	// Play time counts from a restart, or from a state loaded with the time it had already been played.
+	// The clock is stopped while paused. Guarded by m_PauseMutex.
+	std::chrono::steady_clock::time_point m_PlayStart;
+	std::chrono::duration<double> m_PlayedBefore{};
+	void SetPausedLocked(bool pause);
+	void StartPlayTime(double seconds_played);
+	double GetTimePlayed() const;
 
 	// File Checksum
 	std::vector<uint8_t> m_FileChecksum;
