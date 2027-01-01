@@ -146,6 +146,7 @@ fun EmulatorMenuBar(
     val isGba = viewModel.emulator.isGba
 
     TopAppBar(
+        windowInsets = topBarInsets,
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Color.Black,
             titleContentColor = Color.White,

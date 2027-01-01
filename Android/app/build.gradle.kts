@@ -6,12 +6,12 @@ plugins {
 
 android {
     namespace = "com.retrogbm"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.retrogbm"
         minSdk = 29
-        targetSdk = 34
+        targetSdk = 36
         // Date-based versioning: versionName is YY.MM[.P], versionCode is YYMMP
         versionCode = 26110
         versionName = "26.11"

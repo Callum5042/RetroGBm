@@ -60,6 +60,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.retrogbm.R
+import com.retrogbm.composables.screenInsets
+import com.retrogbm.composables.topBarInsets
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.SaveStateType
 import com.retrogbm.utilities.TimeFormatter
@@ -320,8 +322,10 @@ fun Content(
     var showDialog by remember { mutableStateOf(false) }
 
     Scaffold(
+        contentWindowInsets = screenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = topBarInsets,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black,
                     titleContentColor = Color.White,

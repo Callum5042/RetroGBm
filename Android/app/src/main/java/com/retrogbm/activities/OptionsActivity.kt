@@ -45,6 +45,8 @@ import com.retrogbm.composables.OptionsDivider
 import com.retrogbm.composables.OptionsInfo
 import com.retrogbm.composables.OptionsSlider
 import com.retrogbm.composables.OptionsSwitch
+import com.retrogbm.composables.screenInsets
+import com.retrogbm.composables.topBarInsets
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.FastForwardSpeeds
@@ -70,8 +72,10 @@ fun Content() {
     val context = LocalContext.current as Activity
 
     Scaffold(
+        contentWindowInsets = screenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = topBarInsets,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black,
                     titleContentColor = Color.White,

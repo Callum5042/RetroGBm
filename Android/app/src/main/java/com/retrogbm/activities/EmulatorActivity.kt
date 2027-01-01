@@ -4,6 +4,7 @@ import android.app.Activity
 import com.retrogbm.composables.BackButtonHandler
 import com.retrogbm.composables.EmulatorMenuBar
 import com.retrogbm.composables.EmulatorScreen
+import com.retrogbm.composables.screenInsets
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
@@ -168,6 +169,7 @@ class EmulatorActivity : ComponentActivity() {
 
             RetroGBmTheme {
                 Scaffold(
+                    contentWindowInsets = screenInsets,
                     // Black around the game in both themes, as on Windows
                     containerColor = Color.Black,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
