@@ -7,7 +7,6 @@ plugins {
 android {
     namespace = "com.retrogbm"
     compileSdk = 36
-    ndkVersion = "27.0.12077973"
 
     defaultConfig {
         applicationId = "com.retrogbm"
@@ -16,12 +15,6 @@ android {
         // Date-based versioning: versionName is YY.MM[.P], versionCode is YYMMP
         versionCode = 26110
         versionName = "26.11"
-
-        externalNativeBuild {
-            cmake {
-                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
-            }
-        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -40,6 +33,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = signingConfigs.getByName("debug")
             ndk {
                 debugSymbolLevel = "none"
             }
