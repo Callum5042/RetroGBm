@@ -353,7 +353,6 @@ class EmulatorActivity : ComponentActivity() {
         }
     }
 
-    // Saves and stops the game. Does nothing if it has already ended
     private fun saveScreenshotToGallery(bitmap: Bitmap) {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "RetroGBm-${UUID.randomUUID()}.png")
@@ -388,6 +387,7 @@ class EmulatorActivity : ComponentActivity() {
         }
     }
 
+    // Saves and stops the game. Does nothing if it has already ended
     private fun endGame() {
         viewModel.endGame { game ->
             autoSave(game)
