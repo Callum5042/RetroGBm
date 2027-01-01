@@ -803,7 +803,7 @@ fun StartSelectButton(
 
         Text(
             text = label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = Color.LightGray,
             fontSize = 12.sp
         )
     }

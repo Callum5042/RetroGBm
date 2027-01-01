@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.retrogbm.LinkState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
@@ -167,6 +168,8 @@ class EmulatorActivity : ComponentActivity() {
 
             RetroGBmTheme {
                 Scaffold(
+                    // Black around the game in both themes, as on Windows
+                    containerColor = Color.Black,
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     topBar = {
                         val context = LocalContext.current
