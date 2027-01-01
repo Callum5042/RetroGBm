@@ -7,7 +7,6 @@ import com.retrogbm.composables.EmulatorScreen
 import com.retrogbm.composables.screenInsets
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -38,7 +37,6 @@ import androidx.compose.runtime.setValue
 import com.retrogbm.LinkState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -128,20 +126,11 @@ class EmulatorActivity : ComponentActivity() {
         // Composable view
         setContent {
 
-            // Detect orientation
-            val configuration = LocalConfiguration.current
-            val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            LaunchedEffect(configuration.orientation) {
-                if (isLandscape) {
-                    WindowInsetsControllerCompat(window, window.decorView).apply {
-                        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                        hide(WindowInsetsCompat.Type.systemBars())
-                    }
-                } else {
-                    WindowInsetsControllerCompat(window, window.decorView).apply {
-                        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
-                        show(WindowInsetsCompat.Type.systemBars())
-                    }
+            // Hide the system bars while playing. Swiping from the edge shows them for a moment
+            LaunchedEffect(Unit) {
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
                 }
             }
 
