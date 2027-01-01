@@ -50,9 +50,6 @@ public:
 	void SetStatusBarState(const std::string& text);
 	void SetStatusBarLink(const std::string& text);
 
-	// Shown in place of the stats for a couple of seconds
-	void ShowStatusBarMessage(const std::string& text);
-
 	// Called when the link state changes
 	void OnLinkChanged();
 
@@ -114,8 +111,8 @@ private:
 	void CreateMenuBar();
 	void HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam);
 
-	// Shows a menu item with the key set for it in Controls
-	void SetMenuHotkeyText(HMENU menu, UINT id, std::wstring text, Hotkey hotkey);
+	// Shows an Emulation menu item with the key set for it in Controls
+	void SetMenuHotkeyText(UINT id, std::wstring text, Hotkey hotkey);
 
 	HMENU m_MenuBar = NULL;
 
@@ -190,7 +187,11 @@ private:
 
 	// What the status bar says, so it follows the debugger pausing the game
 	bool m_StatusPaused = false;
+
+	// Shown in place of the stats for a couple of seconds
+	void ShowStatusBarMessage(const std::string& text);
 	int m_StatusMessageSeconds = 0;
+
 	void RestartEmulation();
 	void QuickSave();
 	void QuickLoad();

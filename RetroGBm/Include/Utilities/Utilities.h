@@ -10,6 +10,6 @@ namespace Utilities
 	// "1 minute", "5 minutes"
 	std::wstring CountOf(int64_t count, const std::wstring& unit);
 
-	// "F5", "Space", or "Not set" for 0
+	// "F5", "Space"
 	std::wstring GetKeyName(int vk);
 }

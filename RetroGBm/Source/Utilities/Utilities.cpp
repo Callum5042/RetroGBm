@@ -46,11 +46,6 @@ std::wstring Utilities::CountOf(int64_t count, const std::wstring& unit)
 
 std::wstring Utilities::GetKeyName(int vk)
 {
-	if (vk == 0)
-	{
-		return L"Not set";
-	}
-
 	UINT scan_code = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
 	LONG lparam = static_cast<LONG>((scan_code & 0xFF) << 16);
 	if ((scan_code & 0xFF00) == 0xE000 || IsExtendedKey(vk))

@@ -101,7 +101,7 @@ void SaveStateNameDialog::CreateControls(const std::wstring& name, const std::ws
 	CreateControl(L"STATIC", L"Name:", SS_LEFT, 0, Margin, 10, width, 16);
 	m_EditName = CreateControl(L"EDIT", name.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, m_ControlNameId, Margin, 30, width, 23, WS_EX_CLIENTEDGE);
 	m_LabelError = CreateControl(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 0, Margin, 60, width, 18);
-	m_ButtonConfirm = CreateFooterButtons(confirm_text.c_str(), BS_DEFPUSHBUTTON);
+	m_ButtonConfirm = CreateFooterButtons(confirm_text.c_str());
 }
 
 std::wstring SaveStateNameDialog::GetName() const

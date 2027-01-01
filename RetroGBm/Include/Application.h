@@ -147,8 +147,8 @@ public:
 	static std::filesystem::path GetSaveStateFolder(const std::filesystem::path& rom_path);
 
 	// Show an error and return false if it didn't work
-	bool SaveState(const std::string& path);
-	bool LoadState(const std::string& path);
+	bool SaveState(const std::filesystem::path& path);
+	bool LoadState(const std::filesystem::path& path);
 
 	// Cheats Window
 	std::unique_ptr<CheatsWindow> CheatsWindow = nullptr;

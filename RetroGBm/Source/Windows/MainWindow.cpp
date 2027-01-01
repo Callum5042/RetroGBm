@@ -200,23 +200,18 @@ void MainWindow::Update()
 		m_TimeElapsed += 1.0f;
 
 		// Update stats FPS
-		const bool show_stats = m_StatusMessageSeconds == 0;
-		if (!show_stats)
+		CgbEmulator* emulator = m_Application->GetEmulator();
+		if (m_StatusMessageSeconds > 0)
 		{
 			--m_StatusMessageSeconds;
 		}
-
-		CgbEmulator* emulator = m_Application->GetEmulator();
-		if (emulator->IsRunning() && show_stats)
+		else if (gba || emulator->IsRunning())
 		{
-			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
+			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba ? gba->vps : emulator->GetFPS()));
 		}
-		else if (gba)
+
+		if (gba)
 		{
-			if (show_stats)
-			{
-				SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
-			}
 			SetStatusBarState(gba->blocked ? "Unsupported" : !gba->running ? "End of ROM" : m_Application->IsGbaPaused() ? "Paused" : "Running");
 		}
 	}
@@ -375,12 +370,16 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// The debugger can pause the game too
 			if (reinterpret_cast<HMENU>(wParam) == m_EmulationMenuItem)
 			{
-				CgbEmulator* emulator = m_Application->GetEmulator();
-				const bool paused = m_Application->HasGbaRom() ? m_Application->IsGbaPaused() : emulator->IsRunning() && emulator->IsPaused();
-				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
+				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (m_Application->IsGamePaused() ? MF_CHECKED : MF_UNCHECKED));
 
-				SetMenuHotkeyText(m_EmulationMenuItem, m_MenuEmulationQuickSave, L"Quick Save", Hotkey::QuickSave);
-				SetMenuHotkeyText(m_EmulationMenuItem, m_MenuEmulationQuickLoad, L"Quick Load", Hotkey::QuickLoad);
+				// There is only something to save or load with a game open
+				for (UINT id : { m_MenuEmulationSaveState, m_MenuEmulationLoadState, m_MenuEmulationQuickSave, m_MenuEmulationQuickLoad })
+				{
+					EnableMenuItem(m_EmulationMenuItem, id, m_FilePath.empty() ? MF_DISABLED : MF_ENABLED);
+				}
+
+				SetMenuHotkeyText(m_MenuEmulationQuickSave, L"Quick Save", Hotkey::QuickSave);
+				SetMenuHotkeyText(m_MenuEmulationQuickLoad, L"Quick Load", Hotkey::QuickLoad);
 			}
 			break;
 		}
@@ -1078,10 +1077,6 @@ void MainWindow::LoadRom(const std::string& path)
 		// The new game starts at normal speed, so carry on at the ticked one
 		m_Application->GetEmulator()->SetEmulationSpeedMultipler(m_DoubleSpeed ? 0.5f : 1.0f);
 	}
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_ENABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_ENABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickSave, MF_ENABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickLoad, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_ENABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, gba ? MF_DISABLED : MF_ENABLED);
@@ -1106,10 +1101,6 @@ void MainWindow::CloseGame()
 	EnableMenuItem(m_OptionsMenuItem, m_MenuOptionsFullScreen, MF_DISABLED);
 
 	m_Application->StopEmulator();
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationSaveState, MF_DISABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationLoadState, MF_DISABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickSave, MF_DISABLED);
-	EnableMenuItem(m_EmulationMenuItem, m_MenuEmulationQuickLoad, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsProperties, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsCheats, MF_DISABLED);
 	EnableMenuItem(m_ToolsMenuItem, m_MenuToolsExportAssembly, MF_DISABLED);
@@ -1344,12 +1335,7 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 
 void MainWindow::QuickSave()
 {
-	if (m_FilePath.empty())
-	{
-		return;
-	}
-
-	if (m_Application->SaveState(Utilities::ConvertToString(GetQuickSavePath(m_FilePath, false).wstring())))
+	if (!m_FilePath.empty() && m_Application->SaveState(GetQuickSavePath(m_FilePath, false)))
 	{
 		ShowStatusBarMessage("State saved");
 	}
@@ -1368,7 +1354,7 @@ void MainWindow::QuickLoad()
 	{
 		ShowStatusBarMessage("No quick save yet");
 	}
-	else if (m_Application->LoadState(Utilities::ConvertToString(path.wstring())))
+	else if (m_Application->LoadState(path))
 	{
 		ShowStatusBarMessage("State loaded");
 	}
@@ -1500,7 +1486,7 @@ void MainWindow::CreateMainWindow(const std::string& title, int width, int heigh
 	ShowWindow(m_Hwnd, SW_SHOWNORMAL);
 }
 
-void MainWindow::SetMenuHotkeyText(HMENU menu, UINT id, std::wstring text, Hotkey hotkey)
+void MainWindow::SetMenuHotkeyText(UINT id, std::wstring text, Hotkey hotkey)
 {
 	const int key = m_Application->AppSettings.keyboard_hotkeys[static_cast<size_t>(hotkey)];
 	if (key != 0)
@@ -1511,7 +1497,7 @@ void MainWindow::SetMenuHotkeyText(HMENU menu, UINT id, std::wstring text, Hotke
 	MENUITEMINFOW info = { sizeof(info) };
 	info.fMask = MIIM_STRING;
 	info.dwTypeData = text.data();
-	SetMenuItemInfoW(menu, id, FALSE, &info);
+	SetMenuItemInfoW(m_EmulationMenuItem, id, FALSE, &info);
 }
 
 void MainWindow::CreateMenuBar()
@@ -1534,10 +1520,10 @@ void MainWindow::CreateMenuBar()
 	m_EmulationMenuItem = CreateMenu();
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationPausePlay, L"Pause");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationSaveState, L"Save State");
-	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationLoadState, L"Load State");
-	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationQuickSave, L"Quick Save");
-	AppendMenuW(m_EmulationMenuItem, MF_STRING | MF_DISABLED, m_MenuEmulationQuickLoad, L"Quick Load");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationSaveState, L"Save State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationLoadState, L"Load State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationQuickSave, L"Quick Save");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationQuickLoad, L"Quick Load");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationDoubleSpeed, L"Double Speed");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);

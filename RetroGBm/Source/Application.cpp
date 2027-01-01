@@ -652,7 +652,7 @@ void Application::RestartGba()
 
 bool Application::IsGamePaused() const
 {
-	return HasGbaRom() ? IsGbaPaused() : m_Emulator->IsPaused();
+	return HasGbaRom() ? IsGbaPaused() : m_Emulator->IsRunning() && m_Emulator->IsPaused();
 }
 
 void Application::SetGamePaused(bool paused)
@@ -1294,34 +1294,28 @@ std::filesystem::path Application::GetSaveStateFolder(const std::filesystem::pat
 	return std::filesystem::path("SaveStates") / rom_path.filename();
 }
 
-bool Application::SaveState(const std::string& path)
+bool Application::SaveState(const std::filesystem::path& path)
 {
-	std::error_code error;
-	std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
-
 	bool saved = false;
-	if (HasGbaRom())
+	try
 	{
-		// The core belongs to the GBA thread while it runs.
-		m_GbaThread = {};
-		saved = m_GbaEmulator->SaveStateFile(path);
-		if (!saved)
+		std::filesystem::create_directories(path.parent_path());
+		if (HasGbaRom())
 		{
-			Logger::Error("Failed to write GBA save state: " + path);
+			// The core belongs to the GBA thread while it runs.
+			m_GbaThread = {};
+			saved = m_GbaEmulator->SaveStateFile(path);
+			StartGbaThread();
 		}
-		StartGbaThread();
-	}
-	else if (m_Emulator->IsRunning())
-	{
-		try
+		else if (m_Emulator->IsRunning())
 		{
-			m_Emulator->SaveState(path);
+			m_Emulator->SaveState(path.string());
 			saved = true;
 		}
-		catch (const std::exception& ex)
-		{
-			Logger::Error(ex.what());
-		}
+	}
+	catch (const std::exception& ex)
+	{
+		Logger::Error(ex.what());
 	}
 
 	if (!saved)
@@ -1332,45 +1326,44 @@ bool Application::SaveState(const std::string& path)
 	return saved;
 }
 
-bool Application::LoadState(const std::string& path)
+bool Application::LoadState(const std::filesystem::path& path)
 {
-	bool loaded = false;
-	std::string error;
-	if (HasGbaRom())
+	const bool gba = HasGbaRom();
+	if (gba)
 	{
 		m_GbaThread = {};
-		try
+	}
+
+	std::string error;
+	try
+	{
+		if (gba)
 		{
 			m_GbaEmulator->LoadStateFile(path);
 			m_GbaRewind.Clear();
-			loaded = true;
 		}
-		catch (const std::exception& ex)
+		else
 		{
-			error = ex.what();
+			m_Emulator->LoadState(path.string());
 		}
+	}
+	catch (const std::exception& ex)
+	{
+		error = ex.what();
+	}
+
+	if (gba)
+	{
 		// A stopped game runs again from the state.
 		StartGbaThread();
 	}
-	else if (m_Emulator->IsRunning())
-	{
-		try
-		{
-			m_Emulator->LoadState(path);
-			loaded = true;
-		}
-		catch (const std::exception& ex)
-		{
-			error = ex.what();
-		}
-	}
 
-	if (!loaded)
+	if (!error.empty())
 	{
 		MessageBoxA(GetActiveWindow(), error.c_str(), "Error", MB_OK | MB_ICONERROR);
 	}
 
-	return loaded;
+	return error.empty();
 }
 
 void Application::SetDefaultCheatCodes()

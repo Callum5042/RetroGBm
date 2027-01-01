@@ -27,7 +27,7 @@ protected:
 	HWND CreateControl(const wchar_t* type, const wchar_t* text, DWORD style, int id, int x, int y, int width, int height, DWORD ex_style = 0);
 
 	// The two buttons in the footer. Returns the confirm one, whose id is IDOK
-	HWND CreateFooterButtons(const wchar_t* confirm_text, DWORD confirm_style);
+	HWND CreateFooterButtons(const wchar_t* confirm_text);
 
 	// Shows the window and disables the owner
 	void ShowModal(HWND focus);

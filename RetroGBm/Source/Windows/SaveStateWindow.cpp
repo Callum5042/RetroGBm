@@ -142,7 +142,7 @@ void SaveStateWindow::CreateControls()
 	m_ButtonNew = m_Mode == SaveStateMode::Save ? create_button(L"New", m_ControlNewId) : NULL;
 	m_ButtonRename = create_button(L"Rename", m_ControlRenameId);
 	m_ButtonDelete = create_button(L"Delete", m_ControlDeleteId);
-	m_ButtonUse = CreateFooterButtons(GetUseText(), BS_PUSHBUTTON);
+	m_ButtonUse = CreateFooterButtons(GetUseText());
 }
 
 const wchar_t* SaveStateWindow::GetUseText() const
@@ -376,8 +376,7 @@ void SaveStateWindow::SaveNew()
 
 void SaveStateWindow::SaveOrLoad(const std::wstring& name)
 {
-	const std::string path = Utilities::ConvertToString(GetStatePath(name).wstring());
-
+	const std::filesystem::path path = GetStatePath(name);
 	if (m_Mode == SaveStateMode::Save ? m_Application->SaveState(path) : m_Application->LoadState(path))
 	{
 		Close();

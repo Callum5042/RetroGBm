@@ -95,12 +95,12 @@ HWND ModalWindow::CreateControl(const wchar_t* type, const wchar_t* text, DWORD 
 	return control;
 }
 
-HWND ModalWindow::CreateFooterButtons(const wchar_t* confirm_text, DWORD confirm_style)
+HWND ModalWindow::CreateFooterButtons(const wchar_t* confirm_text)
 {
 	const int y = m_ClientHeight - (FooterHeight + ButtonHeight) / 2;
 	const int cancel_x = m_ClientWidth - Margin - ButtonWidth;
 
-	HWND confirm = CreateControl(L"BUTTON", confirm_text, WS_TABSTOP | confirm_style, IDOK, cancel_x - ButtonGap - ButtonWidth, y, ButtonWidth, ButtonHeight);
+	HWND confirm = CreateControl(L"BUTTON", confirm_text, WS_TABSTOP | BS_DEFPUSHBUTTON, IDOK, cancel_x - ButtonGap - ButtonWidth, y, ButtonWidth, ButtonHeight);
 	CreateControl(L"BUTTON", L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, IDCANCEL, cancel_x, y, ButtonWidth, ButtonHeight);
 	return confirm;
 }
