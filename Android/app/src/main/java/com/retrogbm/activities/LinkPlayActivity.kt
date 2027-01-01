@@ -8,11 +8,16 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -66,6 +71,8 @@ import com.retrogbm.LinkState
 import com.retrogbm.LinkStatus
 import com.retrogbm.RecentHost
 import com.retrogbm.RetroGBmApp
+import com.retrogbm.composables.screenInsets
+import com.retrogbm.composables.topBarInsets
 import com.retrogbm.joinedLabel
 import com.retrogbm.models.Emulator
 import com.retrogbm.ui.theme.RetroGBmTheme
@@ -118,8 +125,10 @@ fun LinkPlayScreen(onBack: () -> Unit) {
     val ownState = status.state != LinkState.None && status.isHost == (tab == LinkTab.Host)
 
     Scaffold(
+        contentWindowInsets = screenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = topBarInsets,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black,
                     titleContentColor = Color.White,
@@ -180,6 +189,8 @@ fun LinkPlayScreen(onBack: () -> Unit) {
 private fun ActionButton(status: LinkStatus, tab: LinkTab, ownState: Boolean, address: String, linkSession: LinkSession) {
     val modifier = Modifier
         .fillMaxWidth()
+        // Above the keyboard while typing an address
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
         .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)
         .height(48.dp)
 

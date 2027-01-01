@@ -90,6 +90,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.documentfile.provider.DocumentFile
 import com.retrogbm.FeatureFlags
 import com.retrogbm.R
+import com.retrogbm.composables.screenInsets
+import com.retrogbm.composables.topBarInsets
 import com.retrogbm.profile.ProfileGameData
 import com.retrogbm.profile.ProfileRepository
 import com.retrogbm.ui.theme.RetroGBmTheme
@@ -409,8 +411,10 @@ fun Content(previewRomData: ProfileRomData, emptyRomList: EmptyRomList) {
     )
 
     Scaffold(
+        contentWindowInsets = screenInsets,
         topBar = {
             TopAppBar(
+                windowInsets = topBarInsets,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = Color.Black,
                     titleContentColor = Color.White,
