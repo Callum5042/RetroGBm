@@ -877,7 +877,7 @@ fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val owner = LocalLifecycleOwner.current
     Box(
-        modifier = (if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).background(Color.Black),
+        modifier = if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
         key(display, owner, isGba) {
