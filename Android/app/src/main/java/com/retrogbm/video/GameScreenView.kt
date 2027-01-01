@@ -6,7 +6,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import com.retrogbm.DisplayOutput
 
-/** The surface is a child of the existing Compose layout, not a separate activity. */
+/** Shows the running game, drawing only when there is a new frame. */
 internal class GameScreenView(
     context: Context,
     private val frames: DisplayOutput,

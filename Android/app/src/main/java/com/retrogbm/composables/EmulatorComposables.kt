@@ -44,7 +44,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,8 +53,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.viewinterop.AndroidView
-import com.retrogbm.video.GameScreenView
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
@@ -75,6 +72,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -99,6 +97,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import com.retrogbm.ui.theme.RetroGBmTheme
 import com.retrogbm.utilities.getFastForwardSpeed
+import com.retrogbm.video.GameScreenView
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -871,21 +870,18 @@ fun BackButtonHandler(onQuit: () -> Unit) {
 
 @Composable
 fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
-    val display = viewModel.emulator.displayOutput
-    val isGba = viewModel.emulator.isGba
-    var aspect by remember(display, isGba) { mutableFloatStateOf(if (isGba) 240f / 160 else 160f / 144) }
+    val emulator = viewModel.emulator
+    var aspect by remember { mutableFloatStateOf(if (emulator.isGba) 240f / 160 else 160f / 144) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val owner = LocalLifecycleOwner.current
     Box(
         modifier = if (landscape) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
     ) {
-        key(display, owner, isGba) {
-            AndroidView(
-                modifier = Modifier.aspectRatio(aspect),
-                factory = { GameScreenView(it, display, owner) { w, h -> aspect = w.toFloat() / h } }
-            )
-        }
+        AndroidView(
+            modifier = Modifier.aspectRatio(aspect),
+            factory = { GameScreenView(it, emulator.displayOutput, owner) { w, h -> aspect = w.toFloat() / h } }
+        )
     }
 }
 
@@ -896,14 +892,6 @@ fun Viewport(viewModel: EmulatorViewModel = viewModel()) {
 //        EmulatorMenuBar()
 //    }
 //}
-
-@Preview(showBackground = true)
-@Composable
-fun ViewportPreview() {
-    RetroGBmTheme {
-        Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f).background(Color.Red))
-    }
-}
 
 @Preview(showBackground = true)
 @Composable

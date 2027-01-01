@@ -16,5 +16,5 @@ public:
 
 private:
     jobject javaDisplayOutput;
-    jmethodID methodDraw;
+    jmethodID methodFrameAvailable;
 };

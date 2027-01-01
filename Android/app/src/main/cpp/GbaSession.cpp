@@ -132,8 +132,7 @@ void GbaSession::Tick()
         }
         run_time = steady_clock::now() - start;
 
-        // Draw takes a snapshot before returning. Keep the core pixels protected
-        // until then instead of allocating a full-size vector on every GBA tick.
+        // Draw copies the pixels before it returns, so keep the lock until then.
         m_Display->Draw(const_cast<uint32_t*>(m_Emulator.GetDisplay().pixels.data()),
                         Gba::Display::Width, Gba::Display::Height);
     }
