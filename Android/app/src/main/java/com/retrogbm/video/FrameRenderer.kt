@@ -11,18 +11,23 @@ import javax.microedition.khronos.opengles.GL10
 /**
  * The surface is sized by Compose, so a game pixel rarely covers a whole number of screen pixels.
  * The shader keeps game pixels sharp, and blends only the screen pixels that straddle two of them,
- * so they all look the same size.
+ * so they all look the same size. Linear filtering blends across the whole game pixel instead.
  */
 internal class FrameRenderer(
     private val display: DisplayOutput,
     private val frameSizeChanged: (Int, Int) -> Unit
 ) : GLSurfaceView.Renderer {
+    // Set by the UI thread
+    @Volatile var linearFiltering = false
+
     private val pixels = ByteBuffer.allocateDirect(256 * 224 * 4)
     private val size = IntArray(2)
     private var textureWidth = 0
     private var textureHeight = 0
     private var frameSizeUniform = 0
-    private var surfaceSizeUniform = 0
+    private var blendScaleUniform = 0
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     private val vertices = ByteBuffer.allocateDirect(6 * 4).order(ByteOrder.nativeOrder())
         .asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)); rewind() }
 
@@ -54,12 +59,12 @@ internal class FrameRenderer(
             #endif
             uniform sampler2D frame;
             uniform vec2 frameSize;
-            uniform vec2 surfaceSize;
+            uniform vec2 blendScale;
             varying vec2 uv;
             void main() {
                 vec2 pixel = uv * frameSize;
                 vec2 edge = floor(pixel + 0.5);
-                vec2 blend = clamp((pixel - edge) * surfaceSize / frameSize, -0.5, 0.5);
+                vec2 blend = clamp((pixel - edge) * blendScale, -0.5, 0.5);
                 gl_FragColor = texture2D(frame, (edge + blend) / frameSize);
             }
         """)
@@ -69,7 +74,7 @@ internal class FrameRenderer(
         check(result[0] == GL_TRUE) { glGetProgramInfoLog(program) }
         glUseProgram(program)
         frameSizeUniform = glGetUniformLocation(program, "frameSize")
-        surfaceSizeUniform = glGetUniformLocation(program, "surfaceSize")
+        blendScaleUniform = glGetUniformLocation(program, "blendScale")
         val position = glGetAttribLocation(program, "position")
         glEnableVertexAttribArray(position)
         glVertexAttribPointer(position, 2, GL_FLOAT, false, 0, vertices)
@@ -86,7 +91,8 @@ internal class FrameRenderer(
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
         glViewport(0, 0, width, height)
-        glUniform2f(surfaceSizeUniform, width.toFloat(), height.toFloat())
+        surfaceWidth = width
+        surfaceHeight = height
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -105,6 +111,9 @@ internal class FrameRenderer(
         } else {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
         }
+        // At a scale of 1 this is plain linear filtering
+        if (linearFiltering) glUniform2f(blendScaleUniform, 1f, 1f)
+        else glUniform2f(blendScaleUniform, surfaceWidth.toFloat() / width, surfaceHeight.toFloat() / height)
         glDrawArrays(GL_TRIANGLES, 0, 3)
     }
 }

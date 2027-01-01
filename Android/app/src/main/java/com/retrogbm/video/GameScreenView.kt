@@ -14,11 +14,12 @@ internal class GameScreenView(
     onFrameSize: (Int, Int) -> Unit
 ) : GLSurfaceView(context), DefaultLifecycleObserver {
     private val signal = Runnable { requestRender() }
+    private val renderer = FrameRenderer(frames) { w, h -> post { onFrameSize(w, h) } }
 
     init {
         setEGLContextClientVersion(2)
         setEGLConfigChooser(8, 8, 8, 0, 0, 0)
-        setRenderer(FrameRenderer(frames) { w, h -> post { onFrameSize(w, h) } })
+        setRenderer(renderer)
         renderMode = RENDERMODE_WHEN_DIRTY
     }
 
@@ -28,6 +29,10 @@ internal class GameScreenView(
     }
 
     override fun onResume(owner: LifecycleOwner) {
+        // It may have been changed in the settings
+        renderer.linearFiltering = context.getSharedPreferences("retrogbm_settings_prefs", Context.MODE_PRIVATE)
+            .getBoolean("linear_filtering", false)
+
         super<GLSurfaceView>.onResume()
         frames.attach(signal)
     }
