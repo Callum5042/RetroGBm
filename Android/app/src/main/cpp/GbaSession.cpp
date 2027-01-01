@@ -87,6 +87,7 @@ void GbaSession::Tick()
     int frames = 1;
     bool rewinding = false;
     const auto start = steady_clock::now();
+    steady_clock::duration run_time{};
     {
         std::lock_guard lock(m_Mutex);
         if (!m_Running) return;
@@ -129,12 +130,14 @@ void GbaSession::Tick()
                 m_FramesSinceRewindState = 0;
             }
         }
+        run_time = steady_clock::now() - start;
+
         // Draw takes a snapshot before returning. Keep the core pixels protected
         // until then instead of allocating a full-size vector on every GBA tick.
         m_Display->Draw(const_cast<uint32_t*>(m_Emulator.GetDisplay().pixels.data()),
                         Gba::Display::Width, Gba::Display::Height);
     }
-    const auto run_time = steady_clock::now() - start;
+
     const float multiplier = m_FrameTimeMultiplier;
     if (!rewinding)
     {
