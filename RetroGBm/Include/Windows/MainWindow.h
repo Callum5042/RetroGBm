@@ -110,6 +110,10 @@ private:
 	// Menu bar
 	void CreateMenuBar();
 	void HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam);
+
+	// Shows an Emulation menu item with the key set for it in Controls
+	void SetMenuHotkeyText(UINT id, std::wstring text, Hotkey hotkey);
+
 	HMENU m_MenuBar = NULL;
 
 	HMENU m_FileMenuItem = NULL;
@@ -138,6 +142,8 @@ private:
 	static const UINT m_MenuEmulationLoadState = 303;
 	static const UINT m_MenuEmulationDoubleSpeed = 304;
 	static const UINT m_MenuEmulationScreenshot = 305;
+	static const UINT m_MenuEmulationQuickSave = 306;
+	static const UINT m_MenuEmulationQuickLoad = 307;
 
 	HMENU m_OptionsMenuItem = NULL;
 	static const UINT m_MenuOptionsEnableAudio = 401;
@@ -151,12 +157,6 @@ private:
 	static const UINT m_MenuOptionsFullScreen = 411;
 
 	HMENU m_GameBoyMenuItem = NULL;
-
-	HMENU m_SaveSlotMenuItem = NULL;
-	static const UINT m_MenuSaveSlot1 = 2100;
-
-	HMENU m_LoadSlotMenuItem = NULL;
-	static const UINT m_MenuLoadSlot1 = 3100;
 
 	// Status bar
 	void CreateStatusBar();
@@ -187,16 +187,18 @@ private:
 
 	// What the status bar says, so it follows the debugger pausing the game
 	bool m_StatusPaused = false;
+
+	// Shown in place of the stats for a couple of seconds
+	void ShowStatusBarMessage(const std::string& text);
+	int m_StatusMessageSeconds = 0;
+
 	void RestartEmulation();
+	void QuickSave();
+	void QuickLoad();
 
 	void HandleKeyboardEvent(UINT msg, WPARAM wParam, LPARAM lParam);
 	void HandleKey(bool state, WORD scancode);
 	void OnResized(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
-
-	void UpdateSaveStateDetails();
-
-	// The date and play time of a slot's state, for its menu label
-	std::wstring GetSaveStateDetails(const std::filesystem::path& savestate_path) const;
 
 	// ROM Directories
 	std::filesystem::path GetRomDirectory() const;

@@ -1,6 +1,7 @@
 #include "Windows/ControlsWindow.h"
 #include "Application.h"
 #include "FeatureFlags.h"
+#include "Utilities/Utilities.h"
 
 #include <CommCtrl.h>
 #include <windowsx.h>
@@ -50,52 +51,6 @@ namespace
 
 		return static_cast<int>(MapVirtualKeyW(scan_code, MAPVK_VSC_TO_VK_EX));
 	}
-
-	bool IsExtendedKey(int vk)
-	{
-		switch (vk)
-		{
-			case VK_UP: case VK_DOWN: case VK_LEFT: case VK_RIGHT:
-			case VK_PRIOR: case VK_NEXT: case VK_HOME: case VK_END:
-			case VK_INSERT: case VK_DELETE: case VK_DIVIDE: case VK_NUMLOCK:
-			case VK_RCONTROL: case VK_RMENU: case VK_LWIN: case VK_RWIN: case VK_APPS:
-				return true;
-		}
-
-		return false;
-	}
-
-	std::wstring GetKeyName(int vk)
-	{
-		if (vk == 0)
-		{
-			return L"Not set";
-		}
-
-		UINT scan_code = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
-		LONG lparam = static_cast<LONG>((scan_code & 0xFF) << 16);
-		if ((scan_code & 0xFF00) == 0xE000 || IsExtendedKey(vk))
-		{
-			lparam |= 1 << 24;
-		}
-
-		wchar_t buffer[64] = {};
-		if (GetKeyNameTextW(lparam, buffer, 64) > 0)
-		{
-			// Windows gives names like "PAGE UP", so show them as "Page Up"
-			std::wstring name = buffer;
-			bool word_start = true;
-			for (wchar_t& c : name)
-			{
-				c = word_start ? towupper(c) : towlower(c);
-				word_start = (c == L' ');
-			}
-
-			return name;
-		}
-
-		return L"Key " + std::to_wstring(vk);
-	}
 }
 
 namespace
@@ -132,6 +87,8 @@ ControlsWindow::ControlsWindow(Application* application) : m_Application(applica
 		{ Hotkey::DoubleSpeed, L"Double speed" },
 		{ Hotkey::FrameAdvance, L"Frame advance" },
 		{ Hotkey::Screenshot, L"Screenshot" },
+		{ Hotkey::QuickSave, L"Quick save" },
+		{ Hotkey::QuickLoad, L"Quick load" },
 		{ Hotkey::Rewind, L"Rewind (hold)" },
 	};
 
@@ -442,7 +399,7 @@ std::wstring ControlsWindow::GetBindingName(const Row& row)
 		return L"Not set";
 	}
 
-	return row.device == Device::Controller ? Widen(GetControllerButtonName(binding)) : GetKeyName(binding);
+	return row.device == Device::Controller ? Widen(GetControllerButtonName(binding)) : Utilities::GetKeyName(binding);
 }
 
 void ControlsWindow::RefreshRows()

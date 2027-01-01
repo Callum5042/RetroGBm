@@ -10,7 +10,6 @@
 
 #include <RetroGBm/CgbEmulator.h>
 #include <RetroGBm/Joypad.h>
-#include <RetroGBm/SaveStateHeader.h>
 #include <RetroGBm/Cpu.h>
 #include <RetroGBm/Cartridge/BaseCartridge.h>
 #include <RetroGBm/Disassembler.h>
@@ -104,10 +103,26 @@ namespace
 		return list;
 	}
 
-	// "1 minute", "5 minutes"
-	std::wstring CountOf(int64_t count, const std::wstring& unit)
+	// A game has three quick saves, named as on Android. Saving replaces the oldest and loading uses the newest.
+	// One that doesn't exist yet counts as the oldest
+	std::filesystem::path GetQuickSavePath(const std::filesystem::path& rom_path, bool newest)
 	{
-		return std::to_wstring(count) + L" " + unit + (count == 1 ? L"" : L"s");
+		std::filesystem::path found;
+		std::filesystem::file_time_type found_time;
+		for (int i = 1; i <= 3; ++i)
+		{
+			const std::filesystem::path path = Application::GetSaveStateFolder(rom_path) / ("Quick Save " + std::to_string(i) + ".state");
+
+			std::error_code error;
+			const auto time = std::filesystem::last_write_time(path, error);
+			if (found.empty() || (newest ? time > found_time : time < found_time))
+			{
+				found = path;
+				found_time = time;
+			}
+		}
+
+		return found;
 	}
 
 	MainWindow* GetWindow(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
@@ -186,13 +201,17 @@ void MainWindow::Update()
 
 		// Update stats FPS
 		CgbEmulator* emulator = m_Application->GetEmulator();
-		if (emulator->IsRunning())
+		if (m_StatusMessageSeconds > 0)
 		{
-			this->SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, emulator->GetFPS()));
+			--m_StatusMessageSeconds;
 		}
-		else if (gba)
+		else if (gba || emulator->IsRunning())
 		{
-			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba->vps));
+			SetStatusBarStats(std::format("FPS: {} - VPS: {}", m_FramesPerSecond, gba ? gba->vps : emulator->GetFPS()));
+		}
+
+		if (gba)
+		{
 			SetStatusBarState(gba->blocked ? "Unsupported" : !gba->running ? "End of ROM" : m_Application->IsGbaPaused() ? "Paused" : "Running");
 		}
 	}
@@ -256,14 +275,11 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 
 		case WM_CLOSE:
 		{
-			CgbEmulator* emulator = m_Application->GetEmulator();
-			const bool gba = m_Application->HasGbaRom();
-			if (gba || emulator->IsRunning())
+			if (m_Application->HasGbaRom() || m_Application->GetEmulator()->IsRunning())
 			{
 				// Hold the game while asking, and put it back as it was if the answer is no
-				auto pause = [&](bool paused) { gba ? m_Application->SetGbaPaused(paused) : emulator->Pause(paused); };
-				const bool was_paused = gba ? m_Application->IsGbaPaused() : emulator->IsPaused();
-				pause(true);
+				const bool was_paused = m_Application->IsGamePaused();
+				m_Application->SetGamePaused(true);
 
 				int result = MessageBox(m_Hwnd, L"Do you want to exit the emulator?", L"Exit Emulator", MB_OKCANCEL | MB_ICONQUESTION);
 				if (result == IDOK)
@@ -272,7 +288,7 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 				}
 				else
 				{
-					pause(was_paused);
+					m_Application->SetGamePaused(was_paused);
 				}
 			}
 			else
@@ -354,9 +370,16 @@ LRESULT MainWindow::HandleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
 			// The debugger can pause the game too
 			if (reinterpret_cast<HMENU>(wParam) == m_EmulationMenuItem)
 			{
-				CgbEmulator* emulator = m_Application->GetEmulator();
-				const bool paused = m_Application->HasGbaRom() ? m_Application->IsGbaPaused() : emulator->IsRunning() && emulator->IsPaused();
-				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (paused ? MF_CHECKED : MF_UNCHECKED));
+				CheckMenuItem(m_EmulationMenuItem, m_MenuEmulationPausePlay, MF_BYCOMMAND | (m_Application->IsGamePaused() ? MF_CHECKED : MF_UNCHECKED));
+
+				// There is only something to save or load with a game open
+				for (UINT id : { m_MenuEmulationSaveState, m_MenuEmulationLoadState, m_MenuEmulationQuickSave, m_MenuEmulationQuickLoad })
+				{
+					EnableMenuItem(m_EmulationMenuItem, id, m_FilePath.empty() ? MF_DISABLED : MF_ENABLED);
+				}
+
+				SetMenuHotkeyText(m_MenuEmulationQuickSave, L"Quick Save", Hotkey::QuickSave);
+				SetMenuHotkeyText(m_MenuEmulationQuickLoad, L"Quick Load", Hotkey::QuickLoad);
 			}
 			break;
 		}
@@ -505,10 +528,16 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 			}
 			break;
 		case m_MenuEmulationSaveState:
-			// m_Application->SaveState();
+			m_Application->ShowSaveStateWindow(SaveStateMode::Save, m_FilePath);
 			break;
 		case m_MenuEmulationLoadState:
-			// m_Application->LoadState();
+			m_Application->ShowSaveStateWindow(SaveStateMode::Load, m_FilePath);
+			break;
+		case m_MenuEmulationQuickSave:
+			QuickSave();
+			break;
+		case m_MenuEmulationQuickLoad:
+			QuickLoad();
 			break;
 
 		case m_MenuEmulationDoubleSpeed:
@@ -698,46 +727,6 @@ void MainWindow::HandleMenu(UINT msg, WPARAM wParam, LPARAM lParam)
 				m_Application->CheatsWindow->Create();
 			}
 			break;
-		}
-	}
-
-	// Handle save state
-	if (menu_id > m_MenuSaveSlot1 && menu_id <= m_MenuSaveSlot1 + 9)
-	{
-		int slot = menu_id - m_MenuSaveSlot1;
-
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-
-		std::filesystem::create_directories(savestate_path);
-		savestate_path.append("Save-" + std::to_string(slot) + ".state");
-		m_Application->SaveState(savestate_path.string());
-
-		UpdateSaveStateDetails();
-	}
-
-	// Handle load state
-	if (menu_id > m_MenuLoadSlot1 && menu_id <= m_MenuLoadSlot1 + 9)
-	{
-		int slot = menu_id - m_MenuLoadSlot1;
-
-		std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-		std::filesystem::path savestate_path = "SaveStates";
-		savestate_path.append(filename);
-
-		savestate_path.append("Save-" + std::to_string(slot) + ".state");
-
-		if (std::filesystem::exists(savestate_path))
-		{
-			m_Application->LoadState(savestate_path.string());
-		}
-		else
-		{
-			// The file has gone since the menu was filled in
-			UpdateSaveStateDetails();
 		}
 	}
 }
@@ -1100,9 +1089,6 @@ void MainWindow::LoadRom(const std::string& path)
 	this->SetStatusBarState(gba ? "Running" : "Playing");
 	m_StatusPaused = false;
 
-	// Show savestate details
-	UpdateSaveStateDetails();
-
 	// Show render window
 	ShowWindow(m_ListHwnd, SW_HIDE);
 	ShowWindow(m_RenderHwnd, SW_SHOW);
@@ -1122,9 +1108,7 @@ void MainWindow::CloseGame()
 	this->SetStatusBarStats("");
 	this->SetStatusBarState("");
 
-	// The slots belong to the game that was closed
 	m_FilePath.clear();
-	UpdateSaveStateDetails();
 
 	ShowWindow(m_RenderHwnd, SW_HIDE);
 	ShowWindow(m_ListHwnd, SW_SHOW);
@@ -1143,109 +1127,6 @@ void MainWindow::OnGameFailed()
 	const std::wstring message = L"The game stopped because of a problem and can't carry on.\n\nDetails: "
 		+ Utilities::ConvertToWString(m_Application->GetGameError());
 	MessageBoxW(m_Hwnd, message.c_str(), L"Game stopped", MB_OK | MB_ICONERROR);
-}
-
-void MainWindow::UpdateSaveStateDetails()
-{
-	const bool has_game = !m_FilePath.empty();
-	const std::string filename = std::filesystem::path(m_FilePath).filename().string();
-
-	for (int i = 1; i <= 9; ++i)
-	{
-		const std::filesystem::path savestate_path = std::filesystem::path("SaveStates") / filename / ("Save-" + std::to_string(i) + ".state");
-
-		std::error_code error;
-		const bool used = has_game && std::filesystem::exists(savestate_path, error);
-		const std::wstring details = used ? GetSaveStateDetails(savestate_path) : L"Empty";
-		const std::wstring title = L"Slot " + std::to_wstring(i) + L" - " + details;
-
-		// Saving needs a game, and loading needs a state in the slot
-		ModifyMenuW(m_SaveSlotMenuItem, m_MenuSaveSlot1 + i, MF_STRING | (has_game ? MF_ENABLED : MF_GRAYED), m_MenuSaveSlot1 + i, title.c_str());
-		ModifyMenuW(m_LoadSlotMenuItem, m_MenuLoadSlot1 + i, MF_STRING | (used ? MF_ENABLED : MF_GRAYED), m_MenuLoadSlot1 + i, title.c_str());
-	}
-}
-
-std::wstring MainWindow::GetSaveStateDetails(const std::filesystem::path& savestate_path) const
-{
-	// A state that can't be read still fills its slot, so it must not look empty
-	const std::wstring unreadable = L"Unreadable";
-
-	// The date modified and time played, from a GBA or Game Boy header
-	std::time_t modified = 0;
-	double played = 0;
-	if (m_Application->HasGbaRom())
-	{
-		const auto info = Gba::GbaEmulator::ReadStateFileInfo(savestate_path);
-		if (!info)
-		{
-			return unreadable;
-		}
-		modified = std::chrono::system_clock::to_time_t(info->modified);
-		played = info->timePlayed.count();
-	}
-	else
-	{
-		std::ifstream file(savestate_path, std::ios::binary | std::ios::in);
-
-		SaveStateHeader header;
-		if (!file.read(reinterpret_cast<char*>(&header), sizeof(SaveStateHeader)))
-		{
-			return unreadable;
-		}
-
-		if (header.version < 1 || header.version > SaveStateVersion)
-		{
-			return unreadable;
-		}
-
-		const char identifier[8] = { 'R', 'E', 'T', 'R', 'O', 'G', 'B', 'M' };
-		if (!std::equal(std::begin(header.identifier), std::end(header.identifier), std::begin(identifier)))
-		{
-			return unreadable;
-		}
-		modified = header.date_modified;
-		played = header.time_played;
-	}
-
-	// Date modified string
-	const std::tm* date_modified = std::localtime(&modified);
-	if (date_modified == nullptr)
-	{
-		return unreadable;
-	}
-
-	char date_modified_str[11]; // Enough space for "yyyy/mm/dd\0"
-	std::strftime(date_modified_str, sizeof(date_modified_str), "%Y/%m/%d", date_modified);
-
-	// Time played
-	std::chrono::duration<double> time_played(played);
-	auto duration_in_hours = std::chrono::duration_cast<std::chrono::hours>(time_played);
-	auto duration_in_minutes = std::chrono::duration_cast<std::chrono::minutes>(time_played) - duration_in_hours;
-
-	std::wstringstream ss;
-	ss << date_modified_str << " - ";
-
-	// Hours and minutes
-	const auto hours = duration_in_hours.count();
-	const auto minutes = duration_in_minutes.count();
-	if (hours == 0 && minutes == 0)
-	{
-		ss << L"Less than a minute";
-	}
-	else
-	{
-		if (hours != 0)
-		{
-			ss << CountOf(hours, L"hour") << (minutes != 0 ? L" " : L"");
-		}
-
-		if (minutes != 0)
-		{
-			ss << CountOf(minutes, L"minute");
-		}
-	}
-
-	return ss.str();
 }
 
 bool MainWindow::OpenFileDialog(std::string* filepath)
@@ -1409,6 +1290,12 @@ void MainWindow::OnKeyPressed(UINT virtual_key_code)
 
 void MainWindow::RunHotkey(Hotkey hotkey)
 {
+	// The controller still gets here, and the save state window holds the game while it is open
+	if (m_Application->IsSaveStateWindowOpen())
+	{
+		return;
+	}
+
 	CgbEmulator* emulator = m_Application->GetEmulator();
 
 	switch (hotkey)
@@ -1434,9 +1321,42 @@ void MainWindow::RunHotkey(Hotkey hotkey)
 				TakeScreenshot();
 			}
 			break;
+		case Hotkey::QuickSave:
+			QuickSave();
+			break;
+		case Hotkey::QuickLoad:
+			QuickLoad();
+			break;
 		case Hotkey::Rewind:
 			// Handled by Application while held
 			break;
+	}
+}
+
+void MainWindow::QuickSave()
+{
+	if (!m_FilePath.empty() && m_Application->SaveState(GetQuickSavePath(m_FilePath, false)))
+	{
+		ShowStatusBarMessage("State saved");
+	}
+}
+
+void MainWindow::QuickLoad()
+{
+	if (m_FilePath.empty())
+	{
+		return;
+	}
+
+	const std::filesystem::path path = GetQuickSavePath(m_FilePath, true);
+	std::error_code error;
+	if (!std::filesystem::exists(path, error))
+	{
+		ShowStatusBarMessage("No quick save yet");
+	}
+	else if (m_Application->LoadState(path))
+	{
+		ShowStatusBarMessage("State loaded");
 	}
 }
 
@@ -1566,6 +1486,20 @@ void MainWindow::CreateMainWindow(const std::string& title, int width, int heigh
 	ShowWindow(m_Hwnd, SW_SHOWNORMAL);
 }
 
+void MainWindow::SetMenuHotkeyText(UINT id, std::wstring text, Hotkey hotkey)
+{
+	const int key = m_Application->AppSettings.keyboard_hotkeys[static_cast<size_t>(hotkey)];
+	if (key != 0)
+	{
+		text += L"\t" + Utilities::GetKeyName(key);
+	}
+
+	MENUITEMINFOW info = { sizeof(info) };
+	info.fMask = MIIM_STRING;
+	info.dwTypeData = text.data();
+	SetMenuItemInfoW(m_EmulationMenuItem, id, FALSE, &info);
+}
+
 void MainWindow::CreateMenuBar()
 {
 	m_MenuBar = CreateMenu();
@@ -1582,28 +1516,14 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_FileMenuItem, MF_STRING, m_MenuFileExitId, L"Exit");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_FileMenuItem), L"&File");
 
-	// Saveslot menu
-	m_SaveSlotMenuItem = CreateMenu();
-	for (int i = 1; i <= 9; ++i)
-	{
-		std::wstring title = L"Slot " + std::to_wstring(i) + L" - Empty";
-		AppendMenuW(m_SaveSlotMenuItem, MF_STRING, m_MenuSaveSlot1 + i, title.c_str());
-	}
-
-	// m_LoadSlotMenuItem menu
-	m_LoadSlotMenuItem = CreateMenu();
-	for (int i = 1; i <= 9; ++i)
-	{
-		std::wstring title = L"Slot " + std::to_wstring(i) + L" - Empty";
-		AppendMenuW(m_LoadSlotMenuItem, MF_STRING, m_MenuLoadSlot1 + i, title.c_str());
-	}
-
 	// Emulation menu
 	m_EmulationMenuItem = CreateMenu();
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationPausePlay, L"Pause");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
-	AppendMenuW(m_EmulationMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_SaveSlotMenuItem), L"Save State");
-	AppendMenuW(m_EmulationMenuItem, MF_POPUP, reinterpret_cast<UINT_PTR>(m_LoadSlotMenuItem), L"Load State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationSaveState, L"Save State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationLoadState, L"Load State");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationQuickSave, L"Quick Save");
+	AppendMenuW(m_EmulationMenuItem, MF_STRING, m_MenuEmulationQuickLoad, L"Quick Load");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_EmulationMenuItem, MF_UNCHECKED, m_MenuEmulationDoubleSpeed, L"Double Speed");
 	AppendMenuW(m_EmulationMenuItem, MF_SEPARATOR, NULL, NULL);
@@ -1647,9 +1567,6 @@ void MainWindow::CreateMenuBar()
 	AppendMenuW(m_ToolsMenuItem, MF_SEPARATOR, NULL, NULL);
 	AppendMenuW(m_ToolsMenuItem, MF_STRING | MF_DISABLED, m_MenuToolsExportAssembly, L"Export Assembly");
 	AppendMenuW(m_MenuBar, MF_POPUP, reinterpret_cast<UINT_PTR>(m_ToolsMenuItem), L"Tools");
-
-	// No game is loaded yet, so there is nothing to save or load
-	UpdateSaveStateDetails();
 
 	// Assign menubar to window
 	SetMenu(m_Hwnd, m_MenuBar);
@@ -1736,15 +1653,15 @@ void MainWindow::CreateRomListWindow()
 						int time_played = gameData.totalPlayTimeMinutes;
 						if (time_played >= 120)
 						{
-							total_time_played = CountOf(time_played / 60, L"hour");
+							total_time_played = Utilities::CountOf(time_played / 60, L"hour");
 							if (time_played % 60 != 0)
 							{
-								total_time_played += L" " + CountOf(time_played % 60, L"minute");
+								total_time_played += L" " + Utilities::CountOf(time_played % 60, L"minute");
 							}
 						}
 						else if (time_played > 0)
 						{
-							total_time_played = CountOf(time_played, L"minute");
+							total_time_played = Utilities::CountOf(time_played, L"minute");
 						}
 						else
 						{
@@ -1958,6 +1875,12 @@ void MainWindow::SetStatusBarStats(const std::string& text)
 	int section = 1;
 	std::wstring str = Utilities::ConvertToWString(text);
 	SendMessage(m_HwndStatusbar, SB_SETTEXT, section | SBT_POPOUT, reinterpret_cast<LPARAM>(str.data()));
+}
+
+void MainWindow::ShowStatusBarMessage(const std::string& text)
+{
+	SetStatusBarStats(text);
+	m_StatusMessageSeconds = 2;
 }
 
 void MainWindow::SetStatusBarState(const std::string& text)

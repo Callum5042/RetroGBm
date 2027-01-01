@@ -19,6 +19,8 @@ enum class Hotkey
 	DoubleSpeed,
 	FrameAdvance,
 	Screenshot,
+	QuickSave,
+	QuickLoad,
 
 	// Works while held, rather than once per press
 	Rewind,
@@ -29,7 +31,7 @@ constexpr size_t GameBoyButtonCount = 8;
 constexpr size_t GbaButtonL = 8;
 constexpr size_t GbaButtonR = 9;
 constexpr size_t JoypadButtonCount = 10;
-constexpr size_t HotkeyCount = 6;
+constexpr size_t HotkeyCount = 8;
 
 // Controller bindings are XInput button bits. The triggers are analog, so they get bits above the 16-bit button range
 constexpr int ControllerLeftTrigger = 0x10000;
@@ -59,7 +61,7 @@ struct Settings
 
 	// Keyboard, as virtual key codes. Indexed by button and Hotkey
 	ButtonBindings keyboard_buttons = { 'X', 'Z', VK_RETURN, VK_TAB, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'A', 'S' };
-	HotkeyBindings keyboard_hotkeys = { 'P', 'R', VK_SPACE, 'F', VK_F9, VK_BACK };
+	HotkeyBindings keyboard_hotkeys = { 'P', 'R', VK_SPACE, 'F', VK_F9, VK_F5, VK_F8, VK_BACK };
 
 	// Controller, as XInput button bits. Indexed by button and Hotkey
 	int controller_index = 0;
@@ -70,7 +72,7 @@ struct Settings
 		XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER
 	};
 	// The shoulder buttons are the GBA's L and R, so only the triggers have hotkeys
-	HotkeyBindings controller_hotkeys = { 0, 0, ControllerRightTrigger, 0, 0, ControllerLeftTrigger };
+	HotkeyBindings controller_hotkeys = { 0, 0, ControllerRightTrigger, 0, 0, 0, 0, ControllerLeftTrigger };
 
 	bool stick_as_dpad = true;
 	int stick_deadzone = 24; // Percent of the stick's travel

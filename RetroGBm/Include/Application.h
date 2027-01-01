@@ -17,6 +17,7 @@
 #include "Windows/DebuggerWindow.h"
 #include "Windows/CheatsWindow.h"
 #include "Windows/ControlsWindow.h"
+#include "Windows/SaveStateWindow.h"
 
 #include "Render/RenderDevice.h"
 #include "Render/RenderShader.h"
@@ -71,6 +72,11 @@ public:
 	// The GBA thread holds the game at the frame it is on while paused
 	void SetGbaPaused(bool paused) { m_GbaPaused = paused; }
 	bool IsGbaPaused() const { return m_GbaPaused; }
+
+	// The running game, whichever console it is for
+	bool IsGamePaused() const;
+	void SetGamePaused(bool paused);
+
 	void StopEmulator();
 
 	// Set when the running game stopped because of an error, with the reason
@@ -133,9 +139,17 @@ public:
 	// Opens Options > Controls
 	void ShowControlsWindow();
 
-	void SaveState(const std::string& path);
-	void LoadState(const std::string& path);
-	
+	// Opens Emulation > Save State or Load State for the running game
+	void ShowSaveStateWindow(SaveStateMode mode, const std::filesystem::path& rom_path);
+	bool IsSaveStateWindowOpen() const { return m_SaveStateWindow != nullptr && m_SaveStateWindow->IsOpen(); }
+
+	// Where a game's save states are kept, each as "<name>.state"
+	static std::filesystem::path GetSaveStateFolder(const std::filesystem::path& rom_path);
+
+	// Show an error and return false if it didn't work
+	bool SaveState(const std::filesystem::path& path);
+	bool LoadState(const std::filesystem::path& path);
+
 	// Cheats Window
 	std::unique_ptr<CheatsWindow> CheatsWindow = nullptr;
 
@@ -186,6 +200,9 @@ private:
 
 	// Controls window
 	std::unique_ptr<ControlsWindow> m_ControlsWindow = nullptr;
+
+	// Save State and Load State window
+	std::unique_ptr<SaveStateWindow> m_SaveStateWindow = nullptr;
 
 	// Link Play window
 	std::unique_ptr<LinkPlayWindow> m_LinkPlayWindow = nullptr;
